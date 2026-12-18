@@ -1,10 +1,23 @@
-//! The live plan, parked tasks and background work.
+//! The live plan, parked tasks and background work; or, compact, just the step in hand.
 
 use super::widgets::{card, section};
 use super::Panel;
 use crate::theme::{self, font};
 use glide_core::{BgStatus, StepStatus};
 use rune::{col, el, row, text, El};
+
+/// Compact: the task and the step under way, on one line.
+pub fn current_step(s: &Panel) -> Option<El> {
+    let task = s.snap.task.as_ref()?;
+    let now = task.active_step().map_or_else(|| task.title.clone(), |(_, st)| st.text.clone());
+    let extra = s.snap.paused_tasks.len() + s.snap.background.iter().filter(|b| b.status == BgStatus::Running).count();
+    Some(
+        row().key("now").w_full().gap(8.0).center_y()
+            .child(text(now).font(font::BODY).color(theme::text_dim()).truncate().shrink().grow(1.0))
+            .children((extra > 0).then(|| text(format!("+{extra} more")).font(font::SMALL).color(theme::text_faint())))
+            .transition(super::widgets::appear()),
+    )
+}
 
 pub fn view(s: &Panel) -> Option<El> {
     let snap = &s.snap;

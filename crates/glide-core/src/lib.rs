@@ -18,5 +18,5 @@ pub use geometry::{Point, Rect};
 pub use intent::{classify, Command, IntentContext};
 pub use review::{Review, ReviewKind, Risk, Verdict};
 pub use snapshot::{Permissions, Phase, ProviderView, Snapshot};
-pub use stage::{Annotation, Stage};
+pub use stage::{Annotation, Caption, Stage};
 pub use task::{Step, StepStatus, Task, TaskStack};

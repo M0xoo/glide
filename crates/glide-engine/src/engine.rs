@@ -225,14 +225,14 @@ pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
     }
 }
 
-/// Expires on-screen marks on time (nothing else would trigger a refresh).
+/// Expires on-screen marks and captions on time (nothing else would trigger a refresh).
 fn spawn_ticker(inner: Arc<Inner>) {
     std::thread::Builder::new()
         .name("glide-ticker".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_millis(200));
             let now = inner.now_ms();
-            let stale = inner.read(|s| s.stage.annotations.iter().any(|a| a.until_ms <= now) || s.stage.target.as_ref().is_some_and(|t| t.until_ms <= now));
+            let stale = inner.read(|s| s.stage.has_expired(now));
             if stale {
                 inner.update(|s| s.stage.expire(now));
             }

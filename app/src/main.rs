@@ -23,9 +23,6 @@ use std::sync::{Arc, OnceLock};
 
 static PANEL: OnceLock<OverlayHandle<Panel>> = OnceLock::new();
 
-/// Height the panel may grow to; also the band treated as "the user is using Glide".
-const PANEL_MAX_H: f32 = 620.0;
-
 fn panel_spec() -> OverlaySpec<Panel> {
     OverlaySpec::new("panel", (theme::size::PANEL_W, 120.0), panel::view)
         .options(OverlayOptions {
@@ -59,19 +56,13 @@ fn stage_spec() -> OverlaySpec<StageView> {
 }
 
 fn on_panel_focus(s: &mut Panel, focused: bool, _: &mut Tx) {
-    let screen = glide_desktop_screen();
-    let band = glide_core::Rect::new(
-        (screen.w - f64::from(theme::size::PANEL_W)) / 2.0,
-        screen.h - f64::from(PANEL_MAX_H) - f64::from(theme::size::BOTTOM_MARGIN),
-        f64::from(theme::size::PANEL_W),
-        f64::from(PANEL_MAX_H),
-    );
-    s.with_engine(|e| e.set_panel(Some(band), focused));
+    s.set_focused(focused);
 }
 
-fn glide_desktop_screen() -> glide_core::Rect {
+fn screen_size() -> (f32, f32) {
     use glide_desktop::Desktop;
-    glide_desktop::macos::MacDesktop::new().screen()
+    let r = glide_desktop::macos::MacDesktop::new().screen();
+    (r.w as f32, r.h as f32)
 }
 
 /// ⌥Space: show the panel and put the cursor in its field, or hide it.
@@ -99,7 +90,7 @@ fn main() {
         let mut app = App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel);
         let engine = start_engine();
         let panel = app.overlay(panel_spec(), Panel::new(engine.as_ref().map(|(e, _)| e.clone())));
-        let stage = app.overlay(stage_spec(), StageView::default());
+        let stage = app.overlay(stage_spec(), StageView { screen: screen_size(), ..StageView::default() });
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stage.clone()));
             engine.start();

@@ -1,14 +1,25 @@
 //! The full-screen, click-through layer over everything: an edge glow while Glide drives,
-//! its ghost cursor, the target of the next action, and marks it draws to point things out.
+//! its ghost cursor, the target of the next action, marks it draws to point things out, and
+//! a caption with what it is saying, next to where it is working.
 
 use crate::theme::{self, font};
-use glide_core::{Annotation, Stage};
-use rune::{el, row, text, Cx, El, Shadow, Transition};
+use glide_core::{Annotation, Caption, Stage};
+use rune::{col, el, row, text, Cx, El, Shadow, Transition};
 
-#[derive(Default)]
+const CAPTION_W: f32 = 340.0;
+const EDGE: f32 = 16.0;
+
 pub struct StageView {
     pub stage: Stage,
     pub paused: bool,
+    /// The display's size in points, to keep captions on screen.
+    pub screen: (f32, f32),
+}
+
+impl Default for StageView {
+    fn default() -> Self {
+        Self { stage: Stage::default(), paused: false, screen: (1440.0, 900.0) }
+    }
 }
 
 pub fn view(s: &StageView, _cx: &mut Cx<StageView>) -> El {
@@ -25,7 +36,43 @@ pub fn view(s: &StageView, _cx: &mut Cx<StageView>) -> El {
     if let (Some(c), true) = (s.stage.cursor, s.stage.driving) {
         root = root.child(cursor(c.x as f32, c.y as f32));
     }
+    if let Some(c) = &s.stage.caption {
+        root = root.child(caption(c, s.screen));
+    }
     root
+}
+
+/// The agent's words: beside its cursor or target, flipping left near the right edge, or as a
+/// subtitle at the top when it isn't pointing at anything.
+fn caption(c: &Caption, (sw, sh): (f32, f32)) -> El {
+    let dot = el().size(7.0, 7.0).radius(3.5).fill(theme::accent());
+    let dot = if c.live { dot.looping(rune::LoopSpec::opacity(1.0, 0.0, 0.3, 1.0)) } else { dot };
+    let bubble = row()
+        .key("caption-bubble")
+        .max_w(CAPTION_W)
+        .gap(9.0)
+        .items_start()
+        .px(12.0)
+        .py(9.0)
+        .radius(12.0)
+        .continuous_corners()
+        .fill(theme::BLACK.alpha(0.8))
+        .border(1.0, theme::accent().alpha(0.45))
+        .shadow(0.0, 18.0, theme::BLACK.alpha(0.45))
+        .child(el().pt(6.0).child(dot))
+        .child(text(c.text.clone()).font(font::CAPTION).color(theme::text()).wrap().max_lines(5).shrink());
+    let lane = match c.anchor {
+        Some(p) => {
+            let (x, y) = (p.x as f32, p.y as f32);
+            let right = x + 22.0 + CAPTION_W <= sw - EDGE;
+            let left = if right { x + 22.0 } else { (x - 22.0 - CAPTION_W).max(EDGE) };
+            let top = (y + 34.0).min(sh - 140.0).max(EDGE);
+            let lane = col().absolute(left, top).w(CAPTION_W);
+            if right { lane.items_start() } else { lane.items_end() }
+        }
+        None => col().absolute(0.0, 54.0).w(sw).items_center(),
+    };
+    lane.key("caption").motion(theme::SNAPPY).transition(Transition::opacity().combined(Transition::offset(0.0, 6.0))).child(bubble)
 }
 
 /// A soft inner glow around the screen edge: Glide has the controls (accent) or is paused (amber).

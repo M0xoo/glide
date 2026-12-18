@@ -96,11 +96,22 @@ fn apply(inner: &Inner, ev: AgentEvent) {
             }
             s.provider.ready = true;
         }),
-        AgentEvent::TextDelta(t) => inner.update(|s| s.narration.push_str(&t)),
-        AgentEvent::Text(t) => inner.update(|s| {
-            s.narration.clear();
-            s.feed.push(FeedKind::Agent, t);
-        }),
+        AgentEvent::TextDelta(t) => {
+            let now = inner.now_ms();
+            inner.update(|s| {
+                s.narration.push_str(&t);
+                let live = s.narration.clone();
+                s.stage.say(&live, false, now);
+            });
+        }
+        AgentEvent::Text(t) => {
+            let now = inner.now_ms();
+            inner.update(|s| {
+                s.narration.clear();
+                s.stage.say(&t, true, now);
+                s.feed.push(FeedKind::Agent, t);
+            });
+        }
         AgentEvent::ToolUse { name, .. } => {
             if let Some(note) = builtin_tool_note(&name) {
                 inner.update(|s| s.feed.push(FeedKind::Action, note));
@@ -108,6 +119,9 @@ fn apply(inner: &Inner, ev: AgentEvent) {
         }
         AgentEvent::TurnEnd { ok, interrupted, text, .. } => inner.update(|s| {
             s.narration.clear();
+            if let Some(c) = s.stage.caption.as_mut() {
+                c.live = false;
+            }
             s.stage.driving = false;
             s.stage.target = None;
             if !ok && !interrupted && !text.is_empty() {

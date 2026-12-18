@@ -53,6 +53,16 @@ pub fn working(p: &mut Panel) {
     ]);
 }
 
+pub fn details(p: &mut Panel) {
+    working(p);
+    p.expanded = true;
+}
+
+pub fn typing(p: &mut Panel) {
+    working(p);
+    p.draft = rune::TextEdit::new("Actually, skip the email for now.\nJust save the sheet and tell me the new total.");
+}
+
 pub fn review(p: &mut Panel) {
     working(p);
     p.snap.phase = Phase::Waiting;
@@ -88,5 +98,11 @@ pub fn stage_acting(s: &mut StageView) {
         target: Some(Annotation { id: 1, rect: Rect::new(560.0, 392.0, 160.0, 36.0), label: "Click “Export”".into(), until_ms: u64::MAX }),
         annotations: vec![Annotation { id: 2, rect: Rect::new(980.0, 220.0, 220.0, 120.0), label: "Total: $4,120".into(), until_ms: u64::MAX }],
         driving: true,
+        caption: Some(Caption {
+            text: "Found the March invoice: $4,120. Exporting it as a PDF next.".into(),
+            anchor: Some(Point { x: 640.0, y: 410.0 }),
+            live: true,
+            until_ms: u64::MAX,
+        }),
     };
 }

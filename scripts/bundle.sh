@@ -1,8 +1,10 @@
 #!/bin/sh
 # Build Glide.app so macOS lists it under its own name in Privacy & Security.
-# Usage: scripts/bundle.sh [debug|release]   (default: release)
+# Usage: scripts/bundle.sh [debug|release] [--install]   (default: release)
+#   --install copies it to /Applications and restarts it.
 set -eu
 profile="${1:-release}"
+install="${2:-}"
 cd "$(dirname "$0")/.."
 if [ "$profile" = release ]; then cargo build -q --release -p glide; else cargo build -q -p glide; fi
 
@@ -27,6 +29,23 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSScreenCaptureUsageDescription</key><string>Glide looks at the screen when an app has no accessibility info.</string>
 </dict></plist>
 PLIST
-# Ad-hoc signature with a stable identifier so grants survive rebuilds of the same bundle.
-codesign --force --sign - --identifier dev.glide.Glide "$app" >/dev/null 2>&1
-echo "$app"
+# Sign with a stable identity when there is one, so macOS keeps Accessibility and Screen
+# Recording grants across rebuilds. An ad-hoc signature changes with every build, and macOS
+# then treats each build as a new app. Override with GLIDE_SIGN_IDENTITY.
+identity="${GLIDE_SIGN_IDENTITY:-}"
+if [ -z "$identity" ]; then
+  for name in "Developer ID Application" "Apple Development" "Glide Local Signing"; do
+    if security find-identity -p codesigning | grep -q "\"$name"; then identity="$name"; break; fi
+  done
+fi
+codesign --force --sign "${identity:--}" --identifier dev.glide.Glide "$app" >/dev/null
+echo "$app (signed: ${identity:-ad-hoc})"
+
+if [ "$install" = "--install" ]; then
+  pkill -f "Glide.app/Contents/MacOS/glide" 2>/dev/null || true
+  sleep 0.5
+  rm -rf /Applications/Glide.app
+  cp -R "$app" /Applications/Glide.app
+  open /Applications/Glide.app
+  echo "installed /Applications/Glide.app"
+fi

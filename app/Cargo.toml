@@ -2,9 +2,14 @@
 name = "glide"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
+description = "Glide: a live computer-use agent for macOS on the subscription you already have."
 
 [dependencies]
 rune = { workspace = true }
+glide-core = { workspace = true }
+glide-engine = { workspace = true }
+glide-desktop = { workspace = true }
 
 [lints]
 workspace = true

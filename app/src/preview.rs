@@ -1,0 +1,36 @@
+//! Headless previews: each overlay view as its own window over a wallpaper-like backdrop,
+//! so Rune's tooling can render it:
+//! `GLIDE_PREVIEW=panel glide --snap out.png --scene working` (or `GLIDE_PREVIEW=stage`).
+
+use crate::panel::{self, Panel};
+use crate::scenes;
+use crate::stage::{self, StageView};
+use rune::{col, oklch, AppSpec, Cx, El};
+
+/// Which view to preview, from `GLIDE_PREVIEW`.
+pub fn requested() -> Option<String> {
+    std::env::var("GLIDE_PREVIEW").ok()
+}
+
+pub fn run(which: &str) {
+    if which == "stage" {
+        rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
+    } else {
+        rune::run(AppSpec {
+            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("review", scenes::review), ("paused", scenes::paused), ("setup", scenes::setup)],
+            ..AppSpec::new("panel", (660.0, 720.0), || Panel::new(None), panel_view)
+        });
+    }
+}
+
+fn wallpaper() -> El {
+    col().w_full().h_full().linear_gradient(2.2, [(0.0, oklch(0.32, 0.09, 250.0)), (0.55, oklch(0.24, 0.07, 300.0)), (1.0, oklch(0.18, 0.05, 20.0))])
+}
+
+fn panel_view(s: &Panel, cx: &mut Cx<Panel>) -> El {
+    wallpaper().padding(40.0).justify_end().child(panel::view(s, cx))
+}
+
+fn stage_view(s: &StageView, cx: &mut Cx<StageView>) -> El {
+    wallpaper().child(stage::view(s, cx))
+}

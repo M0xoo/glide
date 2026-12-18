@@ -1,0 +1,92 @@
+//! Fixed states for headless snapshots (`--window panel --snap out.png --scene working`) and
+//! for checking the views without an agent.
+
+use crate::panel::Panel;
+use crate::stage::StageView;
+use glide_core::*;
+
+fn task() -> Task {
+    let mut stack = TaskStack::default();
+    let steps = [
+        ("Open the Stripe dashboard", StepStatus::Done),
+        ("Find the March invoice for Acme", StepStatus::Done),
+        ("Copy the total into the budget sheet", StepStatus::Active),
+        ("Email Sam the updated sheet", StepStatus::Pending),
+    ]
+    .map(|(t, s)| Step { text: t.into(), status: s })
+    .to_vec();
+    stack.set_plan(Some("Update the Q1 budget".into()), Some(steps), vec![("invoice_total".into(), "$4,120".into()), ("month".into(), "March".into())]);
+    stack.current().cloned().expect("plan set")
+}
+
+fn feed(items: &[(FeedKind, &str)]) -> Vec<FeedItem> {
+    let mut f = Feed::default();
+    for (k, t) in items {
+        f.push(*k, *t);
+    }
+    f.items()
+}
+
+fn base(p: &mut Panel) {
+    p.snap.permissions = Permissions { accessibility: true, screen_recording: true };
+    p.snap.provider = ProviderView { label: "Claude".into(), model: "sonnet".into(), ready: true, detail: String::new() };
+}
+
+pub fn idle(p: &mut Panel) {
+    base(p);
+    p.snap.phase = Phase::Idle;
+}
+
+pub fn working(p: &mut Panel) {
+    base(p);
+    p.snap.phase = Phase::Acting;
+    p.snap.task = Some(task());
+    p.snap.narration = "Copying the March total into cell C14 of the budget sheet.".into();
+    p.snap.background = vec![BgTask { id: 9, title: "Hotel prices in Lisbon, 12–14 April".into(), status: BgStatus::Running, result: None, delivered: false }];
+    p.snap.feed = feed(&[
+        (FeedKind::User, "Update the Q1 budget with the March Acme invoice and send it to Sam"),
+        (FeedKind::Action, "Open dashboard.stripe.com/invoices"),
+        (FeedKind::Action, "Click [14]"),
+        (FeedKind::User, "also check hotel prices in Lisbon for 12–14 April"),
+        (FeedKind::Notice, "Started in the background: Hotel prices in Lisbon, 12–14 April"),
+        (FeedKind::Action, "Open Numbers"),
+    ]);
+}
+
+pub fn review(p: &mut Panel) {
+    working(p);
+    p.snap.phase = Phase::Waiting;
+    p.snap.narration.clear();
+    p.snap.review = Some(Review {
+        id: 3,
+        kind: ReviewKind::Confirm { risk: Risk::High, auto_approve_at_ms: None },
+        prompt: "Send the email to Sam with Q1-budget.numbers attached".into(),
+        detail: Some("To: sam@acme.co · Subject: Updated Q1 budget".into()),
+    });
+}
+
+pub fn paused(p: &mut Panel) {
+    working(p);
+    p.snap.phase = Phase::Paused { took_over: true };
+    p.snap.narration.clear();
+    let mut stack = TaskStack::default();
+    stack.set_plan(Some("Update the Q1 budget".into()), Some(task().steps), vec![]);
+    stack.push("Reply to Dana on Slack".into());
+    p.snap.paused_tasks = stack.paused().to_vec();
+    p.snap.task = stack.current().cloned();
+    p.snap.feed.push(FeedItem { id: 99, kind: FeedKind::Route, text: "You took over, so Glide paused. Say “continue” when you're done.".into() });
+}
+
+pub fn setup(p: &mut Panel) {
+    p.snap.phase = Phase::Idle;
+    p.snap.permissions = Permissions { accessibility: true, screen_recording: false };
+}
+
+pub fn stage_acting(s: &mut StageView) {
+    s.stage = Stage {
+        cursor: Some(Point { x: 640.0, y: 410.0 }),
+        target: Some(Annotation { id: 1, rect: Rect::new(560.0, 392.0, 160.0, 36.0), label: "Click “Export”".into(), until_ms: u64::MAX }),
+        annotations: vec![Annotation { id: 2, rect: Rect::new(980.0, 220.0, 220.0, 120.0), label: "Total: $4,120".into(), until_ms: u64::MAX }],
+        driving: true,
+    };
+}

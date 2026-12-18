@@ -1,11 +1,14 @@
 //! Glide: a native, GPU-rendered (Rune) front for the engine.
 //!
 //! One windowless accessory app with two overlays on the main display:
-//! - `panel`: the floating glass panel (takes keys on demand, never activates the app);
-//! - `stage`: a full-screen, click-through layer for the cursor, targets and marks.
+//! - `panel`: one slim glass line you type into (takes keys on demand, never activates the
+//!   app; drag it anywhere and it stays there);
+//! - `stage`: a full-screen, click-through layer where the work shows: the agent's cursor,
+//!   targets, marks and what it says.
 //!
 //! Both are excluded from screen capture, so the agent never sees Glide itself.
 
+mod dock;
 mod panel;
 mod preview;
 mod scenes;
@@ -23,10 +26,15 @@ use std::sync::{Arc, OnceLock};
 
 static PANEL: OnceLock<OverlayHandle<Panel>> = OnceLock::new();
 
+/// Where the panel starts: bottom centre.
+fn home() -> OverlayPlacement {
+    OverlayPlacement::Edge { edge: ScreenEdge::Bottom, margin: theme::size::BOTTOM_MARGIN, align: Align::Center, inset: 0.0 }
+}
+
 fn panel_spec() -> OverlaySpec<Panel> {
-    OverlaySpec::new("panel", (theme::size::PANEL_W, 120.0), panel::view)
+    OverlaySpec::new("panel", (theme::size::PANEL_W, 44.0), panel::view)
         .options(OverlayOptions {
-            placement: Some(OverlayPlacement::Edge { edge: ScreenEdge::Bottom, margin: theme::size::BOTTOM_MARGIN, align: Align::Center, inset: 0.0 }),
+            placement: Some(home()),
             display: DisplayTarget::Primary,
             level: OverlayLevel::AboveStatus,
             exclude_from_capture: true,
@@ -98,6 +106,7 @@ fn main() {
             stage.show();
             panel.request_keys();
         }
+        dock::start(panel.clone(), screen_size().1, home());
         let _ = PANEL.set(panel);
         vec![WindowSpec::from_app("glide", app)]
     });

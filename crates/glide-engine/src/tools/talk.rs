@@ -77,8 +77,11 @@ fn wait_for_user(
     wait: impl FnOnce(&std::sync::mpsc::Receiver<Verdict>) -> Verdict,
 ) -> ToolOutput {
     let (tx, rx) = channel();
+    let now = inner.now_ms();
     let id = inner.update(|s| {
         s.close_review(Verdict::Denied);
+        // The question shows on screen, next to what it is about.
+        s.stage.say(prompt, true, now);
         let id = s.next_id();
         s.review = Some(PendingReview { review: Review { id, kind, prompt: prompt.into(), detail: detail.map(Into::into) }, reply: tx });
         s.phase = Phase::Waiting;

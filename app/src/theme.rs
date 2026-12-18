@@ -43,20 +43,14 @@ pub fn danger() -> Color {
 }
 
 pub mod size {
-    pub const PANEL_W: f32 = 440.0;
-    pub const PANEL_RADIUS: f32 = 18.0;
-    pub const PAD: f32 = 12.0;
-    pub const ROW_RADIUS: f32 = 11.0;
+    pub const PANEL_W: f32 = 276.0;
+    pub const PANEL_RADIUS: f32 = 22.0;
     pub const BOTTOM_MARGIN: f32 = 22.0;
 }
 
 pub mod font {
     use super::TextStyle;
-    pub const TITLE: TextStyle = TextStyle::new(15.0, 620.0);
-    pub const BODY: TextStyle = TextStyle::new(13.5, 440.0);
     pub const LABEL: TextStyle = TextStyle::new(12.5, 560.0);
-    pub const SMALL: TextStyle = TextStyle::new(12.0, 450.0);
-    pub const TINY: TextStyle = TextStyle::new(10.5, 600.0);
     pub const INPUT: TextStyle = TextStyle::new(14.0, 450.0);
     pub const CAPTION: TextStyle = TextStyle::new(14.0, 520.0);
 }

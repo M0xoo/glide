@@ -53,11 +53,6 @@ pub fn working(p: &mut Panel) {
     ]);
 }
 
-pub fn details(p: &mut Panel) {
-    working(p);
-    p.expanded = true;
-}
-
 pub fn typing(p: &mut Panel) {
     working(p);
     p.draft = rune::TextEdit::new("Actually, skip the email for now.\nJust save the sheet and tell me the new total.");

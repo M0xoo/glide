@@ -8,7 +8,7 @@ fn main() {
     let opts = ObserveOptions { query: std::env::args().nth(1), ..Default::default() };
     let started = std::time::Instant::now();
     match desk.observe(&opts) {
-        Ok(o) => print!("{}took {:?}\n", format::observation(&o), started.elapsed()),
+        Ok(o) => println!("{}took {:?}", format::observation(&o), started.elapsed()),
         Err(e) => eprintln!("observe failed: {e}"),
     }
 }

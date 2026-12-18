@@ -30,6 +30,21 @@ const PLACEHOLDER: usize = 10;
 const MAX_VISITED: usize = 5000;
 const MAX_DEPTH: usize = 64;
 
+const EVERYWHERE: Rect = Rect::new(-1e6, -1e6, 2e6, 2e6);
+
+/// `GLIDE_AX_DEBUG=1` prints every visited element (role, child count, frame) to stderr.
+fn debug_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GLIDE_AX_DEBUG").is_some())
+}
+
+fn debug_line(v: &[Option<Cf>], frame: Option<Rect>, depth: usize) {
+    let role = v[ROLE].as_ref().and_then(Cf::to_string).unwrap_or_default();
+    let kids = v[CHILDREN].as_ref().and_then(Cf::to_vec).map_or(0, |c| c.len());
+    let f = frame.map(|f| format!("@{:.0},{:.0} {:.0}×{:.0}", f.x, f.y, f.w, f.h)).unwrap_or_default();
+    eprintln!("{}{role} kids={kids} {f}", "  ".repeat(depth.min(30)));
+}
+
 pub struct Walk {
     pub nodes: Vec<Node>,
     pub elements: Vec<Ax>,
@@ -46,10 +61,13 @@ pub struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
+    /// `clip` limits the walk to what is visible; a text query searches everything instead,
+    /// so the agent can read a long page without scrolling it.
     pub fn new(opts: &'a ObserveOptions, clip: Rect) -> Self {
         let keys: Vec<Cf> = ATTRS.iter().map(|a| cf::string(a)).collect();
         let names = cf::array(&keys.iter().collect::<Vec<_>>());
         let query = opts.query.as_ref().map(|q| q.to_lowercase()).filter(|q| !q.is_empty());
+        let clip = if query.is_some() { EVERYWHERE } else { clip };
         Self { opts, clip, names, query, out: Walk { nodes: Vec::new(), elements: Vec::new(), truncated: false }, visited: 0 }
     }
 
@@ -64,6 +82,9 @@ impl<'a> Walker<'a> {
             self.visited += 1;
             let v = el.attrs(&self.names, ATTRS.len());
             let frame = frame_of(v[POS].as_ref(), v[SIZE].as_ref());
+            if debug_enabled() {
+                debug_line(&v, frame, depth);
+            }
             // A visible box that misses the window can't hold anything visible either.
             if frame.is_some_and(|f| !f.is_empty() && !f.intersects(&self.clip)) {
                 continue;
@@ -112,7 +133,7 @@ impl<'a> Walker<'a> {
     /// Continue with the same element list but a new visibility clip (menus use the whole
     /// screen, the window uses its own frame).
     pub fn reclip(mut self, clip: Rect) -> Self {
-        self.clip = clip;
+        self.clip = if self.query.is_some() { EVERYWHERE } else { clip };
         self
     }
 

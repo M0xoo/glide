@@ -1,0 +1,96 @@
+//! User settings, persisted as JSON in Glide's support folder.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// How visibly Glide moves: the pause before each action that shows where it will land.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pace {
+    Fast,
+    #[default]
+    Balanced,
+    Deliberate,
+}
+
+impl Pace {
+    pub fn preview_ms(self) -> u64 {
+        match self {
+            Self::Fast => 0,
+            Self::Balanced => 160,
+            Self::Deliberate => 450,
+        }
+    }
+
+    pub const ALL: [Pace; 3] = [Self::Fast, Self::Balanced, Self::Deliberate];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "Fast",
+            Self::Balanced => "Balanced",
+            Self::Deliberate => "Deliberate",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub provider: String,
+    pub model: String,
+    /// Reasoning effort passed to the provider (`low` keeps steps quick).
+    pub effort: Option<String>,
+    pub pace: Pace,
+    /// Countdown before a normal-risk confirmation proceeds on its own.
+    pub confirm_countdown_ms: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            provider: "claude".into(),
+            model: "sonnet".into(),
+            effort: Some("low".into()),
+            pace: Pace::Balanced,
+            confirm_countdown_ms: 4000,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self).map_err(std::io::Error::other)?)
+    }
+}
+
+/// `~/Library/Application Support/Glide`.
+pub fn support_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join("Library/Application Support/Glide")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_fills_missing_fields() {
+        let dir = std::env::temp_dir().join(format!("glide-settings-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let s = Settings { model: "opus".into(), pace: Pace::Fast, ..Default::default() };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        std::fs::write(&path, r#"{"model":"haiku"}"#).unwrap();
+        let partial = Settings::load(&path);
+        assert_eq!(partial.model, "haiku");
+        assert_eq!(partial.provider, "claude");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

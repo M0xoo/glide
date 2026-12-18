@@ -1,0 +1,50 @@
+//! Glide's MCP tools: the agent's hands, voice and notebook.
+
+mod desk;
+mod parse;
+mod plan;
+mod schema;
+mod talk;
+
+use crate::inner::Inner;
+use glide_mcp::{ToolDef, ToolHandler, ToolOutput};
+use serde_json::Value;
+use std::sync::Arc;
+
+pub struct Tools {
+    inner: Arc<Inner>,
+}
+
+impl Tools {
+    pub fn new(inner: Arc<Inner>) -> Self {
+        Self { inner }
+    }
+}
+
+impl ToolHandler for Tools {
+    fn tools(&self) -> Vec<ToolDef> {
+        schema::all()
+    }
+
+    fn call(&self, name: &str, args: &Value) -> ToolOutput {
+        let inner = &self.inner;
+        let out = match name {
+            "observe" => desk::observe(inner, args),
+            "screenshot" => desk::screenshot(inner),
+            "act" => desk::act(inner, args),
+            "plan" => plan::plan(inner, args),
+            "switch_task" => plan::switch_task(inner, args),
+            "finish_task" => plan::finish_task(inner, args),
+            "annotate" => talk::annotate(inner, args),
+            "confirm" => talk::confirm(inner, args),
+            "ask_user" => talk::ask_user(inner, args),
+            "spawn_background" => talk::spawn_background(inner, args),
+            other => ToolOutput::error(format!("unknown tool {other}")),
+        };
+        // Whatever the user said, and finished background work, rides along with any result.
+        match inner.update(|s| s.take_notices()) {
+            Some(notices) => out.prepend_text(notices),
+            None => out,
+        }
+    }
+}

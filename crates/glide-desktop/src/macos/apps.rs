@@ -30,7 +30,7 @@ pub fn frontmost_pid() -> Option<i32> {
 
 fn parse_pid(info: &str) -> Option<i32> {
     let rest = &info[info.find("pid")? + 3..];
-    rest.trim_start_matches(|c: char| c == ' ' || c == '=' || c == '"').split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    rest.trim_start_matches([' ', '=', '"']).split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 #[cfg(test)]

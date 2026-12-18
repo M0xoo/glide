@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/glide-core",
+    "crates/glide-provider",
+    "crates/glide-mcp",
+    "crates/glide-desktop",
+    "crates/glide-engine",
+    "app",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+glide-core = { path = "crates/glide-core" }
+glide-provider = { path = "crates/glide-provider" }
+glide-mcp = { path = "crates/glide-mcp" }
+glide-desktop = { path = "crates/glide-desktop" }
+glide-engine = { path = "crates/glide-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+tiny_http = "0.12"
+rune = { git = "https://github.com/anomalyco/rune", rev = "222767328379a55b5e55a9f2b671f54f5a777eda" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

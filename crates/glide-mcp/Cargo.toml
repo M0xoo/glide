@@ -1,0 +1,13 @@
+[package]
+name = "glide-mcp"
+edition.workspace = true
+version.workspace = true
+description = "A small MCP (Model Context Protocol) server over streamable HTTP for in-process tools."
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+tiny_http = { workspace = true }

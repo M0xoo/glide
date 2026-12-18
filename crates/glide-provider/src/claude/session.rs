@@ -1,0 +1,131 @@
+//! The `claude` child process: a stdin writer, and reader threads that turn its output
+//! into [`AgentEvent`]s on a channel.
+
+use super::parse;
+use crate::cli_env::child_path;
+use crate::{AgentEvent, Session, Started};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+
+const STDERR_TAIL_LINES: usize = 20;
+
+pub fn spawn(binary: &str, args: &[String], cwd: &Path) -> Result<Started, String> {
+    std::fs::create_dir_all(cwd).map_err(|e| format!("can't create {}: {e}", cwd.display()))?;
+    let mut child = Command::new(binary)
+        .args(args)
+        .current_dir(cwd)
+        .env("PATH", child_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("can't start {binary}: {e}"))?;
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
+        let _ = child.kill();
+        return Err("claude started without stdio pipes".into());
+    };
+    let (tx, rx) = channel();
+    let child = Arc::new(Mutex::new(child));
+    let alive = Arc::new(AtomicBool::new(true));
+    let tail = Arc::new(Mutex::new(VecDeque::new()));
+    read_stderr(stderr, tail.clone());
+    read_stdout(stdout, tx, Exit { child: child.clone(), alive: alive.clone(), tail });
+    Ok((Box::new(ClaudeSession { stdin: Mutex::new(Some(stdin)), child, alive, next_request: AtomicU64::new(1) }), rx))
+}
+
+struct ClaudeSession {
+    stdin: Mutex<Option<ChildStdin>>,
+    child: Arc<Mutex<Child>>,
+    alive: Arc<AtomicBool>,
+    next_request: AtomicU64,
+}
+
+impl ClaudeSession {
+    fn write(&self, line: Value) {
+        let mut guard = self.stdin.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(stdin) = guard.as_mut() else { return };
+        if writeln!(stdin, "{line}").and_then(|()| stdin.flush()).is_err() {
+            *guard = None; // The process is gone; the reader reports how it ended.
+        }
+    }
+}
+
+impl Session for ClaudeSession {
+    fn send(&self, text: &str) {
+        self.write(json!({
+            "type": "user",
+            "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+        }));
+    }
+
+    fn interrupt(&self) {
+        let id = self.next_request.fetch_add(1, Ordering::Relaxed);
+        self.write(json!({
+            "type": "control_request",
+            "request_id": format!("glide-{id}"),
+            "request": { "subtype": "interrupt" },
+        }));
+    }
+
+    fn kill(&self) {
+        self.stdin.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let _ = self.child.lock().unwrap_or_else(|p| p.into_inner()).kill();
+        self.alive.store(false, Ordering::Release);
+    }
+
+    fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for ClaudeSession {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// What the stdout reader needs to report the process's end.
+struct Exit {
+    child: Arc<Mutex<Child>>,
+    alive: Arc<AtomicBool>,
+    tail: Arc<Mutex<VecDeque<String>>>,
+}
+
+fn read_stderr(stderr: std::process::ChildStderr, tail: Arc<Mutex<VecDeque<String>>>) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut t = tail.lock().unwrap_or_else(|p| p.into_inner());
+            t.push_back(line);
+            if t.len() > STDERR_TAIL_LINES {
+                t.pop_front();
+            }
+        }
+    });
+}
+
+fn read_stdout(stdout: std::process::ChildStdout, tx: Sender<AgentEvent>, exit: Exit) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+            for ev in parse::event(&v) {
+                if tx.send(ev).is_err() {
+                    return; // Nobody listens any more.
+                }
+            }
+        }
+        exit.alive.store(false, Ordering::Release);
+        let code = exit.child.lock().unwrap_or_else(|p| p.into_inner()).wait().ok().and_then(|s| s.code());
+        let tail = exit.tail.lock().unwrap_or_else(|p| p.into_inner()).iter().cloned().collect::<Vec<_>>().join("\n");
+        if code != Some(0) && !tail.trim().is_empty() {
+            let _ = tx.send(AgentEvent::Error(tail));
+        }
+        let _ = tx.send(AgentEvent::Exited(code));
+    });
+}

@@ -1,0 +1,38 @@
+//! Eyes and hands on the computer.
+//!
+//! [`Desktop`] is the portable contract the engine uses; `macos` implements it with the
+//! Accessibility API (structure first: cheap, exact, addressable by id), CoreGraphics
+//! events (tagged so Glide can tell its own input from the user's) and `screencapture`
+//! for pixels when structure isn't enough.
+
+mod action;
+pub mod format;
+pub mod keys;
+mod types;
+
+#[cfg(target_os = "macos")]
+pub mod macos;
+
+pub use action::{Action, Button, Target};
+pub use types::*;
+
+use glide_core::{Permissions, Point, Rect};
+
+pub trait Desktop: Send + Sync {
+    fn permissions(&self) -> Permissions;
+    /// Ask the OS for the permissions Glide needs (shows the system prompts / settings).
+    fn request_permissions(&self);
+    /// The frontmost app's window as a list of addressable elements.
+    fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError>;
+    /// The main display as a JPEG, at most `max_width` pixels wide.
+    fn screenshot(&self, max_width: u32) -> Result<Screenshot, DesktopError>;
+    /// Where an element from the latest observation is now (it may have moved).
+    fn element_frame(&self, id: ElementId) -> Option<Rect>;
+    /// Do one action. Returns a short note on what happened.
+    fn perform(&self, action: &Action) -> Result<String, DesktopError>;
+    fn pointer(&self) -> Point;
+    /// Main display bounds in points.
+    fn screen(&self) -> Rect;
+    /// Report the user's own mouse and keyboard input (never Glide's).
+    fn watch_user(&self, on_signal: Box<dyn Fn(UserSignal) + Send + Sync>) -> Result<(), DesktopError>;
+}

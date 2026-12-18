@@ -1,0 +1,22 @@
+//! Glide's domain model. Pure data and rules, no I/O and no clocks (time comes in as
+//! milliseconds), so every rule here is unit-tested and shared by the engine and the UI.
+
+pub mod background;
+pub mod feed;
+pub mod gate;
+pub mod geometry;
+pub mod intent;
+pub mod review;
+pub mod snapshot;
+pub mod stage;
+pub mod task;
+
+pub use background::{BgStatus, BgTask};
+pub use feed::{Feed, FeedItem, FeedKind};
+pub use gate::InterjectionGate;
+pub use geometry::{Point, Rect};
+pub use intent::{classify, Command, IntentContext};
+pub use review::{Review, ReviewKind, Risk, Verdict};
+pub use snapshot::{Permissions, Phase, ProviderView, Snapshot};
+pub use stage::{Annotation, Stage};
+pub use task::{Step, StepStatus, Task, TaskStack};

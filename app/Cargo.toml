@@ -1,0 +1,10 @@
+[package]
+name = "glide"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+rune = { workspace = true }
+
+[lints]
+workspace = true

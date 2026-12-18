@@ -1,0 +1,12 @@
+[package]
+name = "glide-desktop"
+edition.workspace = true
+version.workspace = true
+description = "Eyes and hands: observe the screen (accessibility tree first, pixels second) and act on it."
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glide-core = { workspace = true }

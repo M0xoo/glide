@@ -1,0 +1,12 @@
+[package]
+name = "glide-provider"
+edition.workspace = true
+version.workspace = true
+description = "Agent providers: run an agent session on a subscription the user already has (Claude Code CLI today)."
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

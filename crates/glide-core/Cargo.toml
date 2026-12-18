@@ -1,0 +1,11 @@
+[package]
+name = "glide-core"
+edition.workspace = true
+version.workspace = true
+description = "Glide domain model: tasks, plan stack, interjection gate, reviews, stage and the UI snapshot. Pure, no I/O."
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -41,6 +41,10 @@ impl Engine {
         let inner = self.inner.clone();
         let permissions = inner.desktop.permissions();
         inner.update(|s| s.permissions = permissions);
+        if !permissions.accessibility || !permissions.screen_recording {
+            // Registers Glide in Privacy & Security and opens the pane for what's missing.
+            inner.desktop.request_permissions();
+        }
         let watcher = inner.clone();
         if let Err(e) = inner.desktop.watch_user(Box::new(move |sig| takeover::on_signal(&watcher, sig))) {
             inner.update(|s| s.feed.push(FeedKind::Notice, format!("Takeover detection is off: {e}")));

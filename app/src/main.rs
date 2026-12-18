@@ -31,10 +31,15 @@ fn home() -> OverlayPlacement {
     OverlayPlacement::Edge { edge: ScreenEdge::Bottom, margin: theme::size::BOTTOM_MARGIN, align: Align::Center, inset: 0.0 }
 }
 
+/// Where the user left the panel last time, else home.
+fn start_at() -> OverlayPlacement {
+    dock::saved(screen_size(), (theme::size::PANEL_W, 44.0)).unwrap_or_else(home)
+}
+
 fn panel_spec() -> OverlaySpec<Panel> {
     OverlaySpec::new("panel", (theme::size::PANEL_W, 44.0), panel::view)
         .options(OverlayOptions {
-            placement: Some(home()),
+            placement: Some(start_at()),
             display: DisplayTarget::Primary,
             level: OverlayLevel::AboveStatus,
             exclude_from_capture: true,
@@ -106,7 +111,7 @@ fn main() {
             stage.show();
             panel.request_keys();
         }
-        dock::start(panel.clone(), screen_size().1, home());
+        dock::start(panel.clone(), screen_size().1);
         let _ = PANEL.set(panel);
         vec![WindowSpec::from_app("glide", app)]
     });

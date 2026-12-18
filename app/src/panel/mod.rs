@@ -86,7 +86,6 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
         .window_drag_only()
         .motion(theme::SNAPPY)
         .on_screen_layout(|s: &mut Panel, [x, y, w, h]: [f32; 4]| {
-            crate::dock::moved(x, y, w, h);
             let frame = Some(Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h)));
             if s.frame != frame {
                 s.frame = frame;

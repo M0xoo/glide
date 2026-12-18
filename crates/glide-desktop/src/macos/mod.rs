@@ -9,6 +9,9 @@ mod input;
 mod permissions;
 mod tree;
 mod watch;
+mod windows;
+
+pub use windows::{primary_button_down, window_frame};
 
 use crate::{keys, Action, Desktop, DesktopError, ElementId, ObserveOptions, Observation, Screenshot, Target, UserSignal};
 use ax::Ax;

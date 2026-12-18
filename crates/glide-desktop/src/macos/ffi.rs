@@ -116,6 +116,7 @@ extern "C" {
     pub fn CFArrayGetCount(a: CFArrayRef) -> CFIndex;
     pub fn CFArrayGetValueAtIndex(a: CFArrayRef, i: CFIndex) -> CFTypeRef;
     pub fn CFBooleanGetValue(b: CFTypeRef) -> Boolean;
+    pub fn CFDictionaryGetValue(d: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
     pub fn CFNumberGetValue(n: CFTypeRef, kind: isize, out: *mut c_void) -> Boolean;
     pub fn CFDictionaryCreate(
         alloc: CFAllocatorRef,
@@ -157,6 +158,9 @@ extern "C" {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    pub fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFArrayRef;
+    pub fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
+    pub fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     pub fn CGMainDisplayID() -> CGDirectDisplayID;
     pub fn CGDisplayBounds(d: CGDirectDisplayID) -> CGRect;
     pub fn CGPreflightScreenCaptureAccess() -> bool;

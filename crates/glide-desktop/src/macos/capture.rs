@@ -47,13 +47,63 @@ fn image_size(path: &str) -> Option<(u32, u32)> {
 }
 
 fn run(cmd: &str, args: &[&str]) -> Result<(), DesktopError> {
-    let out = Command::new(cmd).args(args).output().map_err(|e| DesktopError::Failed(format!("{cmd}: {e}")))?;
-    if out.status.success() {
+    run_within(cmd, args, RUN_MAX)
+}
+
+fn run_within(cmd: &str, args: &[&str], max: std::time::Duration) -> Result<(), DesktopError> {
+    let mut child = Command::new(cmd)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| DesktopError::Failed(format!("{cmd}: {e}")))?;
+    // A capture takes ~150 ms; one that hangs mustn't hold up the agent (or the user's answer).
+    let deadline = std::time::Instant::now() + max;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(DesktopError::Failed(format!("{cmd} took over {} ms", max.as_millis())));
+            }
+            Err(e) => return Err(DesktopError::Failed(format!("{cmd}: {e}"))),
+        }
+    };
+    if status.success() {
         return Ok(());
     }
-    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let mut err = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut e, &mut err);
+    }
+    let err = err.trim().to_string();
     if cmd == "screencapture" {
         return Err(DesktopError::Permission(format!("Screen Recording for Glide ({err})")));
     }
     Err(DesktopError::Failed(format!("{cmd}: {err}")))
+}
+
+/// The longest a `screencapture` or `sips` run may take.
+const RUN_MAX: std::time::Duration = std::time::Duration::from_secs(4);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_hung_tool_is_stopped() {
+        let started = Instant::now();
+        let r = run_within("/bin/sleep", &["5"], Duration::from_millis(150));
+        assert!(matches!(r, Err(DesktopError::Failed(ref m)) if m.contains("took over")), "{r:?}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_quick_tool_runs_as_before() {
+        assert!(run_within("/usr/bin/true", &[], Duration::from_secs(2)).is_ok());
+        assert!(matches!(run_within("/usr/bin/false", &[], Duration::from_secs(2)), Err(DesktopError::Failed(_))));
+    }
 }

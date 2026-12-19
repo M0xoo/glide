@@ -76,6 +76,36 @@ pub fn ask_user(inner: &Inner, args: &Value) -> ToolOutput {
     ToolOutput::text(wait_for_user(inner, ReviewKind::Ask { options }, question, None, |rx| rx.recv_timeout(QUESTION_WAIT).unwrap_or(Verdict::TimedOut)).for_agent())
 }
 
+/// Ask the user to point at something; answered by their pick (with its elements and a
+/// picture), or in words.
+pub fn ask_user_to_point(inner: &Inner, args: &Value) -> ToolOutput {
+    let Some(question) = args["question"].as_str() else { return ToolOutput::error("ask_user_to_point needs `question`") };
+    let verdict = wait_for_user(inner, ReviewKind::Point, question, None, |rx| rx.recv_timeout(QUESTION_WAIT).unwrap_or(Verdict::TimedOut));
+    let Verdict::Picked { pick, .. } = &verdict else {
+        return ToolOutput::text(match verdict {
+            // Stopped or took over: not a no to pointing.
+            Verdict::Denied if inner.read(|s| s.is_paused()) => "Paused by the user. Don't continue; wait for their next message.".into(),
+            Verdict::Denied => "The user let go without pointing at anything. Don't ask them to point again; ask in words if you must, or go on without it.".into(),
+            other => other.for_agent(),
+        });
+    };
+    let picture = super::picture_of(inner, pick);
+    // From after the picture: a slow capture mustn't cost the ids.
+    let keep_by = std::time::Instant::now() + Duration::from_millis(1500);
+    let mut text = verdict.for_agent();
+    if let Some(p) = &picture {
+        text = format!("{} The image attached shows it (screen @{:.0},{:.0} {:.0}×{:.0}).", text, p.1.x, p.1.y, p.1.w, p.1.h);
+    }
+    if let Some(screen) = super::screen_now(inner, keep_by, Some(pick)) {
+        text = format!("{text}\n\n[Screen now] Current: its ids are good for your next act.\n{screen}");
+    }
+    let out = ToolOutput::text(text);
+    match picture {
+        Some((jpeg, _)) => out.with(glide_mcp::Content::Image { mime: "image/jpeg", data: jpeg }),
+        None => out,
+    }
+}
+
 /// Open a review, block this tool call until `wait` returns, then close it.
 fn wait_for_user(
     inner: &Inner,
@@ -86,11 +116,17 @@ fn wait_for_user(
 ) -> Verdict {
     let confirmed = match &kind {
         ReviewKind::Confirm { risk, .. } => Some(*risk),
-        ReviewKind::Ask { .. } => None,
+        ReviewKind::Ask { .. } | ReviewKind::Point => None,
     };
     let (tx, rx) = channel();
+    let point = kind == ReviewKind::Point;
     let id = inner.update(|s| {
         s.close_review(Verdict::Denied);
+        // Asked to point, the mouse is the user's until Glide's next action takes it back
+        // (moving it there and away again isn't taking over).
+        if point {
+            s.stage.driving = false;
+        }
         // The question opens in the panel, in full, until it's answered (a caption would time
         // out while the question is still open).
         let id = s.next_id();
@@ -111,6 +147,7 @@ fn wait_for_user(
             Verdict::Approved => "Approved",
             Verdict::Denied => "Declined",
             Verdict::Answer(_) => "Answered",
+            Verdict::Picked { .. } => "Pointed",
             Verdict::TimedOut => "No answer",
         };
         s.feed.push(FeedKind::Route, format!("{note}: {prompt}"));
@@ -151,5 +188,136 @@ pub fn remember(inner: &Inner, args: &Value) -> ToolOutput {
         Remembered::NoMatch if fact.is_some() => ToolOutput::text("Kept. Nothing matched `replaces`: pass the old fact's exact text to drop it."),
         Remembered::NoMatch => ToolOutput::error("Nothing kept matches `replaces`: pass the fact's exact text."),
         Remembered::Rejected(why) => ToolOutput::error(format!("Not kept: {why}.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glide_core::{Pick, Point};
+    use glide_desktop::{DesktopError, Node, Observation, Screenshot};
+    use glide_mcp::Content;
+
+    /// A screen with one button at 100,100 (40×20) whose area pictures are three bytes.
+    struct Screen;
+
+    impl glide_desktop::Desktop for Screen {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<Observation, DesktopError> {
+            let save = Node { id: 7, role: "Button".into(), label: "Save".into(), value: None, frame: Rect::new(100.0, 100.0, 40.0, 20.0), enabled: true, focused: false };
+            Ok(Observation { app: "Notes".into(), nodes: vec![save], ..Default::default() })
+        }
+        fn screenshot(&self, _: u32) -> Result<Screenshot, DesktopError> {
+            Err(DesktopError::Failed("no".into()))
+        }
+        fn screenshot_area(&self, area: Rect, _: u32) -> Result<Screenshot, DesktopError> {
+            Ok(Screenshot { jpeg: vec![1, 2, 3], width: area.w as u32, height: area.h as u32, points_per_pixel: 1.0 })
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<Rect> {
+            None
+        }
+        fn perform(&self, _: &glide_desktop::Action) -> Result<String, DesktopError> {
+            Err(DesktopError::Failed("no".into()))
+        }
+        fn pointer(&self) -> Point {
+            Point::default()
+        }
+        fn screen(&self) -> Rect {
+            Rect::new(0.0, 0.0, 1440.0, 900.0)
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), DesktopError> {
+            Ok(())
+        }
+    }
+
+    /// Ask to point, let `user` act once the request is open, and return the tool's output.
+    fn ask(user: impl FnOnce(&mut crate::state::State)) -> (ToolOutput, Arc<Inner>) {
+        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), std::env::temp_dir()));
+        let asking = inner.clone();
+        let call = std::thread::spawn(move || ask_user_to_point(&asking, &serde_json::json!({ "question": "Which button?" })));
+        let started = std::time::Instant::now();
+        while !inner.read(|s| s.asked_to_point()) {
+            assert!(started.elapsed() < Duration::from_secs(3), "the request never opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        inner.update(user);
+        (call.join().unwrap(), inner)
+    }
+
+    fn text_of(out: &ToolOutput) -> String {
+        out.content.iter().filter_map(|c| if let Content::Text(t) = c { Some(t.as_str()) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_pick_answers_with_its_place_elements_and_picture() {
+        let (out, inner) = ask(|s| {
+            s.picked(Pick::Area(Rect::new(90.0, 90.0, 80.0, 40.0)));
+        });
+        let text = text_of(&out);
+        assert!(text.contains("[Picked] The user selected an area of the screen, @90,90 80×40"), "{text}");
+        assert!(text.contains("Picked elements: [7]"), "{text}");
+        assert!(out.content.iter().any(|c| matches!(c, Content::Image { data, .. } if data == "AQID")));
+        assert_eq!(inner.read(|s| s.stage.picked), Some(Pick::Area(Rect::new(90.0, 90.0, 80.0, 40.0))), "ringed");
+        assert!(inner.read(|s| s.pick_sent), "an answer, not kept for the next message");
+    }
+
+    #[test]
+    fn moving_the_mouse_to_point_when_asked_isnt_taking_over() {
+        // Glide clicked something earlier in the turn, then asked the user to point: they move
+        // the mouse to the thing (before the picker is up) and away again after picking.
+        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), std::env::temp_dir()));
+        inner.update(|s| {
+            s.phase = glide_core::Phase::Acting;
+            s.stage.driving = true;
+            s.stage.cursor = Some(Point { x: 10.0, y: 10.0 });
+        });
+        let asking = inner.clone();
+        let call = std::thread::spawn(move || ask_user_to_point(&asking, &serde_json::json!({ "question": "Which button?" })));
+        let started = std::time::Instant::now();
+        while !inner.read(|s| s.asked_to_point()) {
+            assert!(started.elapsed() < Duration::from_secs(3), "the request never opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let far = glide_desktop::UserSignal::Pointer(Point { x: 600.0, y: 400.0 });
+        crate::takeover::on_signal(&inner, far);
+        assert!(inner.read(|s| s.asked_to_point()), "still asking, not paused");
+        inner.update(|s| s.picked(Pick::Point(Point { x: 120.0, y: 110.0 })));
+        call.join().unwrap();
+        crate::takeover::on_signal(&inner, glide_desktop::UserSignal::Pointer(Point { x: 900.0, y: 700.0 }));
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Thinking, "the agent goes on");
+    }
+
+    #[test]
+    fn letting_go_is_a_no_not_a_retry() {
+        let (out, _) = ask(|s| s.pick_cancelled());
+        assert!(text_of(&out).contains("Don't ask them to point again"), "{}", text_of(&out));
+        assert!(!out.content.iter().any(|c| matches!(c, Content::Image { .. })));
+    }
+
+    #[test]
+    fn stopping_while_asked_to_point_is_a_pause_not_a_no() {
+        let (out, _) = ask(|s| {
+            s.phase = Phase::Paused { took_over: false };
+            s.close_review(Verdict::Denied);
+        });
+        let text = text_of(&out);
+        assert!(text.starts_with("Paused by the user"), "{text}");
+        assert!(!text.contains("Don't ask them to point again"), "{text}");
+    }
+
+    #[test]
+    fn words_answer_it_too() {
+        let (out, _) = ask(|s| s.close_review(Verdict::Answer("the blue one".into())));
+        assert_eq!(text_of(&out), "The user answered: the blue one");
+    }
+
+    #[test]
+    fn a_pick_with_nothing_asked_waits_for_the_next_message() {
+        let mut s = crate::state::State::default();
+        s.picked(Pick::Point(Point { x: 1.0, y: 2.0 }));
+        assert!(!s.pick_sent);
     }
 }

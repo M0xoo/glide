@@ -163,6 +163,14 @@ pub fn stage_picking(s: &mut StageView) {
 /// Picking, before the drag: the one-line hint.
 pub fn stage_pick_hint(s: &mut StageView) {
     s.picking = true;
+    s.pick_keys = true;
+}
+
+/// The agent asked the user to point: its question leads the hint.
+pub fn stage_pick_asked(s: &mut StageView) {
+    s.picking = true;
+    s.pick_keys = true;
+    s.pick_hint = Some("Which of these photos should go in the album?".into());
 }
 
 const PICKED: glide_core::Pick = glide_core::Pick::Area(Rect::new(520.0, 300.0, 360.0, 180.0));

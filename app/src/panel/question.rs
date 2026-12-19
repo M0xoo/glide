@@ -38,6 +38,8 @@ fn answers(r: &Review) -> El {
                 chip(&format!("opt-{i}"), o, i == 0, move |s: &mut Panel| s.with_engine(|e| e.answer(Verdict::Answer(answer.clone()))))
             })
             .collect(),
+        // Answered on screen (the picker shows the question) or in the line.
+        ReviewKind::Point => vec![],
     };
     row().key("answers").w_full().flex_wrap().gap(6.0).children(chips)
 }

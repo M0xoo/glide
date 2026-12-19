@@ -7,7 +7,7 @@ mod plan;
 mod schema;
 mod talk;
 
-pub use desk::{press_keys, screen_now};
+pub use desk::{picture_of, press_keys, screen_now};
 
 use crate::inner::Inner;
 use glide_mcp::{ToolDef, ToolHandler, ToolOutput};
@@ -42,6 +42,7 @@ impl ToolHandler for Tools {
             "annotate" => talk::annotate(inner, args),
             "confirm" => talk::confirm(inner, args),
             "ask_user" => talk::ask_user(inner, args),
+            "ask_user_to_point" => talk::ask_user_to_point(inner, args),
             "spawn_background" => talk::spawn_background(inner, args),
             "remember" => talk::remember(inner, args),
             other => ToolOutput::error(format!("unknown tool {other}")),

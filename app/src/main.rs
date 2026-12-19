@@ -62,6 +62,7 @@ fn panel_spec() -> OverlaySpec<Panel> {
 
 fn on_panel_focus(s: &mut Panel, focused: bool, _: &mut Tx) {
     s.set_focused(focused);
+    picker::panel_keys(focused);
 }
 
 fn screen_size() -> (f32, f32) {
@@ -178,6 +179,8 @@ fn start_engine() -> Option<(Engine, Arc<OnceLock<Handles>>)> {
         let Some((panel, stages)) = targets.get() else { return };
         let paused = matches!(snap.phase, glide_core::Phase::Paused { .. });
         stages.show(&snap.stage, paused, snap.panel);
+        // The agent asked the user to point: picking opens with its question.
+        picker::asked(snap.review.as_ref().filter(|r| r.kind == glide_core::ReviewKind::Point).map(|r| (r.id, r.prompt.clone())));
         panel.update(move |s, _| s.snap = snap);
     });
     match engine {

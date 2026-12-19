@@ -183,12 +183,14 @@ impl Engine {
 
     /// The user picked an area or a spot: it goes with their next message (and replaces any
     /// earlier pick).
-    pub fn pick(&self, pick: glide_core::Pick) {
-        self.inner.update(|s| {
-            s.stage.picked = Some(pick);
-            s.pick_sent = false;
-            s.picking = false;
-        });
+    /// When the agent asked the user to point, it's the answer instead (returns true).
+    pub fn pick(&self, pick: glide_core::Pick) -> bool {
+        self.inner.update(|s| s.picked(pick))
+    }
+
+    /// The user let go without picking (Esc): a request to point is declined.
+    pub fn pick_cancelled(&self) {
+        self.inner.update(|s| s.pick_cancelled());
     }
 
     /// Drop the pick (the × on its chip).

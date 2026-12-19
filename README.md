@@ -140,6 +140,7 @@ Signing`, and set its type to *Code Signing*. You can also use your own identity
 | **⌥Space** | Show the panel, ready to type. The Dock icon does the same. |
 | **⌥⇧Space** | Point Glide at something: drag over an area or click a thing (or use the panel's ⌜⌟ button), then ask, *"what's this?"*. Esc lets go. |
 | **"this", "here"** | With nothing picked, Glide takes what's under your pointer. |
+| **"Point at it"** | When words won't do ("which photo?"), Glide asks you to point: the picker opens with its question. Drag or click to answer, or just say it. |
 | **Return** | Send what you typed. |
 | **Talk** | The mic is on by default: just speak. Turn it off with the panel's mic button or from the menu bar. |
 | **Hold right ⌥** | Push to talk, when the mic is off. |

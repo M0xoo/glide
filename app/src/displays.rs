@@ -51,18 +51,23 @@ impl Stages {
 
     /// Picking (see `crate::picker`): every stage takes the mouse, the main one the keys too
     /// (Esc); else they're click-through again.
-    pub fn picking(&self, on: bool) {
+    /// `hint`: the agent's question, when it asked for the pick. `keys`: the main stage asks
+    /// for the keyboard (for Esc). Ending, it always gives it back: a click on it takes it too.
+    pub fn picking(&self, on: bool, hint: Option<String>, keys: bool) {
         for (i, h) in self.0.iter().enumerate() {
             h.set_input(if on { OverlayInput::All } else { OverlayInput::None });
+            let hint = hint.clone();
             h.update(move |s, _| {
                 s.picking = on;
                 s.drag = None;
+                s.pick_hint = hint;
+                s.pick_keys = on && keys && i == 0;
             });
             if i == 0 {
-                if on {
+                if on && keys {
                     h.request_keys();
                     h.after_presented(|_, _, tx| tx.focus("pick", false));
-                } else {
+                } else if !on {
                     // On macOS releasing alone leaves the (invisible) stage the key window, eating
                     // the user's typing; only a hide resigns it. Shown again once hidden.
                     h.release_keys();
@@ -71,6 +76,14 @@ impl Stages {
                     h.after_hidden(move |_, _| again.show());
                 }
             }
+        }
+    }
+
+    /// The line shown while picking: the agent's question, or the default.
+    pub fn hint(&self, hint: Option<String>) {
+        for h in &self.0 {
+            let hint = hint.clone();
+            h.update(move |s, _| s.pick_hint = hint);
         }
     }
 

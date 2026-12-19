@@ -89,7 +89,15 @@ impl Run {
         while started.elapsed() < TASK_MAX {
             let s = self.engine.snapshot();
             if let Some(r) = &s.review {
-                self.engine.answer(answer(&r.prompt));
+                match (answer(&r.prompt), &r.kind) {
+                    // As the picker does: the user's drag or click.
+                    (Verdict::Picked { pick, .. }, glide_core::ReviewKind::Point) => {
+                        self.engine.pick(pick);
+                    }
+                    // A pick can't answer anything else.
+                    (Verdict::Picked { .. }, _) => self.engine.answer(Verdict::Denied),
+                    (v, _) => self.engine.answer(v),
+                }
             }
             let idle = matches!(s.phase, Phase::Idle | Phase::Offline { .. } | Phase::Paused { .. });
             idle_since = if idle { idle_since.or(Some(Instant::now())) } else { None };
@@ -360,4 +368,24 @@ fn this_means_what_the_pointer_is_on() {
     let passed = reply.contains("95") && !reply.contains("12") && !reply.contains("48");
     run.record(passed, json!({ "reply": reply }));
     assert!(passed, "reply: {reply:?}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn asks_the_user_to_point_when_words_wont_do() {
+    // "the one I'll show you": only pointing says which. The user drags over the middle line.
+    let desk = SimDesktop::default();
+    desk.open_text(PLANS);
+    let run = Run::start("ask-point", desk);
+    run.engine.submit("What would one of these plans cost for a whole year? I'll show you which one.");
+    let asked = std::sync::Mutex::new(vec![]);
+    run.finish(|prompt| {
+        asked.lock().unwrap().push(prompt.to_string());
+        Verdict::Picked { pick: glide_core::Pick::Area(glide_core::Rect::new(212.0, 182.0, 356.0, 18.0)), said: None }
+    });
+    let reply = run.reply();
+    let pointed = run.events().iter().any(|e| e["name"] == "ask_user_to_point");
+    let passed = pointed && reply.contains("576");
+    run.record(passed, json!({ "reply": reply, "asked": *asked.lock().unwrap(), "pointed": pointed }));
+    assert!(passed, "pointed: {pointed}; asked {:?}; reply {reply:?}", asked.lock().unwrap());
 }

@@ -84,6 +84,14 @@ pub fn all() -> Vec<ToolDef> {
             read_only: true,
         },
         ToolDef {
+            name: "ask_user_to_point",
+            description: "Ask the user to point at something on screen, when that's quicker than describing it (which photo, which part of a chart, where something should go). Their screen turns into a picker: they drag over an area or click a spot. You get its position, the ids of the elements in it, and a picture of it. They may answer in words instead.",
+            input_schema: json!({"type": "object", "required": ["question"], "properties": {
+                "question": {"type": "string", "description": "Short, e.g. “Which photo? Point at it.”"}
+            }}),
+            read_only: true,
+        },
+        ToolDef {
             name: "switch_task",
             description: "Park the current task (with its plan) and start another one that needs the screen now. Call finish_task when it's done to go back.",
             input_schema: json!({"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}),

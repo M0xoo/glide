@@ -7,7 +7,6 @@ use crate::inner::Inner;
 use crate::engine::pause;
 use crate::prompts;
 use glide_core::{classify, quiet, Command, FeedKind, IntentContext, Phase, ReviewKind, Verdict};
-use base64::Engine as _;
 use std::sync::Arc;
 
 pub fn submit(inner: &Arc<Inner>, text: &str) {
@@ -52,6 +51,8 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         }
     }
     let also = heard.as_ref().and_then(crate::learning::other_readings_note);
+    // Asked to point, the user may point and say "this one": where the pointer is goes too.
+    let pointing = glide_core::points_at(text).then(|| inner.desktop.pointer());
     // An open question takes the text as its answer; an open confirmation is declined
     // and the text goes to the agent as new instructions.
     let answered = inner.update(|s| {
@@ -62,6 +63,20 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         match s.review.as_ref().map(|r| &r.review.kind) {
             Some(ReviewKind::Ask { .. }) => {
                 s.close_review(Verdict::Answer(text.into()));
+                true
+            }
+            Some(ReviewKind::Point) => {
+                let on_panel = |p: &glide_core::Point| s.panel.is_some_and(|r| r.intersects(&glide_core::Rect::around(*p, 1.0)));
+                let verdict = match pointing.filter(|p| !on_panel(p)) {
+                    Some(p) => {
+                        let pick = glide_core::Pick::Point(p);
+                        s.stage.picked = Some(pick);
+                        s.pick_sent = true;
+                        Verdict::Picked { pick, said: Some(text.into()) }
+                    }
+                    None => Verdict::Answer(text.into()),
+                };
+                s.close_review(verdict);
                 true
             }
             Some(ReviewKind::Confirm { .. }) => {
@@ -172,11 +187,7 @@ fn picture_within(inner: &Arc<Inner>, pick: (glide_core::Pick, bool), budget: st
     let (tx, rx) = std::sync::mpsc::channel();
     let inner = inner.clone();
     std::thread::spawn(move || {
-        let (p, _) = pick;
-        let screen = inner.desktop.display_at(p.ring().center());
-        let crop = p.crop(screen);
-        let shot = inner.desktop.screenshot_area(crop, PICTURE_MAX_WIDTH);
-        let _ = tx.send(shot.ok().map(|s| (base64::engine::general_purpose::STANDARD.encode(&s.jpeg), crop)));
+        let _ = tx.send(crate::tools::picture_of(&inner, &pick.0));
     });
     rx.recv_timeout(budget).ok().flatten()
 }
@@ -191,9 +202,6 @@ fn send_picked(session: &Arc<dyn glide_provider::Session>, message: String, pick
     }
 }
 
-/// A picture of a pick is sharp enough to read small text at this width, and costs ~1.6k tokens
-/// at most.
-const PICTURE_MAX_WIDTH: u32 = 1024;
 /// The longest a message waits for its picture (`screencapture` takes ~150 ms).
 const PICTURE_BUDGET: std::time::Duration = std::time::Duration::from_millis(900);
 
@@ -455,6 +463,33 @@ mod tests {
         let (text, picture) = &sent_after(&inner, &session)[0];
         assert!(!text.contains("Picked"), "{text}");
         assert_eq!(picture, &None);
+    }
+
+    fn asked_to_point(inner: &Arc<Inner>) -> std::sync::mpsc::Receiver<Verdict> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        inner.update(|s| {
+            let review = glide_core::Review { id: 1, kind: ReviewKind::Point, prompt: "Which one?".into(), detail: None };
+            s.review = Some(crate::state::PendingReview { review, reply: tx });
+        });
+        rx
+    }
+
+    #[test]
+    fn this_one_said_when_asked_to_point_is_the_pointers_spot() {
+        let inner = inner(0);
+        let rx = asked_to_point(&inner);
+        submit(&inner, "this one");
+        let pick = glide_core::Pick::Point(glide_core::Point::default());
+        assert_eq!(rx.try_recv(), Ok(Verdict::Picked { pick, said: Some("this one".into()) }));
+        assert_eq!(inner.read(|s| s.stage.picked), Some(pick), "ringed");
+    }
+
+    #[test]
+    fn a_named_answer_when_asked_to_point_is_just_words() {
+        let inner = inner(0);
+        let rx = asked_to_point(&inner);
+        submit(&inner, "the March invoice");
+        assert_eq!(rx.try_recv(), Ok(Verdict::Answer("the March invoice".into())));
     }
 
     #[test]

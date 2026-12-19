@@ -31,11 +31,15 @@ pub struct StageView {
     pub picking: bool,
     /// The box being dragged out, in this display's points.
     pub drag: Option<[f32; 4]>,
+    /// The agent's question, when it asked the user to point.
+    pub pick_hint: Option<String>,
+    /// This stage has the keyboard while picking, so Esc lets go (else only a right-click does).
+    pub pick_keys: bool,
 }
 
 impl Default for StageView {
     fn default() -> Self {
-        Self { stage: Stage::default(), paused: false, display: Rect::new(0.0, 0.0, 1440.0, 900.0), primary: true, avoid: None, picking: false, drag: None }
+        Self { stage: Stage::default(), paused: false, display: Rect::new(0.0, 0.0, 1440.0, 900.0), primary: true, avoid: None, picking: false, drag: None, pick_hint: None, pick_keys: false }
     }
 }
 
@@ -88,7 +92,8 @@ fn picking(s: &StageView, mut root: El) -> El {
         root = root.child(el().key("pick-box").absolute(x, y).size(w, h).radius(4.0).fill(theme::accent().alpha(0.08)).border(1.5, theme::accent()));
     }
     if s.primary && s.drag.is_none() {
-        let (w, h) = (PICK_HINT_W, 28.0);
+        let line = hint_line(s.pick_hint.as_deref(), s.pick_keys);
+        let (w, h) = (hint_width(&line), 28.0);
         let [x, y, _, _] = clear_of([(s.size().0 - w) / 2.0, 44.0, w, h], s.avoid(), s.size().1);
         root = root.child(
             row()
@@ -99,7 +104,7 @@ fn picking(s: &StageView, mut root: El) -> El {
                 .radius(14.0)
                 .continuous_corners()
                 .fill(theme::BLACK.alpha(0.72))
-                .child(text(PICK_HINT).font(font::LABEL).color(theme::text()))
+                .child(text(line).font(font::LABEL).color(theme::text()))
                 .transition(Transition::opacity()),
         );
     }
@@ -119,7 +124,24 @@ fn picking(s: &StageView, mut root: El) -> El {
 }
 
 const PICK_HINT: &str = "Drag over an area, or click something · esc";
-const PICK_HINT_W: f32 = 318.0;
+/// The longest question shown in the hint (it's one line).
+const HINT_MAX_CHARS: usize = 72;
+
+/// The hint's one line: the agent's question (cut to fit), else how to pick.
+/// `esc`: the stage has the keys; without them, a right-click is the way out.
+fn hint_line(question: Option<&str>, esc: bool) -> String {
+    let out = if esc { "esc" } else { "right-click to skip" };
+    let Some(q) = question.map(str::trim).filter(|q| !q.is_empty()) else {
+        return if esc { PICK_HINT.into() } else { format!("Drag over an area, or click something · {out}") };
+    };
+    let q: String = if q.chars().count() > HINT_MAX_CHARS { format!("{}…", q.chars().take(HINT_MAX_CHARS - 1).collect::<String>().trim_end()) } else { q.into() };
+    format!("{q} · drag or click · {out}")
+}
+
+/// Wide enough for `line` at the label font (≈6.9 pt a character, measured on the default hint).
+fn hint_width(line: &str) -> f32 {
+    28.0 + 6.3 * line.chars().count() as f32
+}
 
 fn on_pick_drag(s: &mut StageView, d: &mut rune::Drag, _: &mut rune::Tx) {
     let (a, b) = ((d.start_x, d.start_y), (d.x, d.y));
@@ -306,6 +328,24 @@ mod tests {
         let top_panel = Rect::new(580.0, 20.0, 276.0, 44.0);
         let [_, y, _, _] = clear_of([600.0, 30.0, 340.0, 60.0], Some(top_panel), 900.0);
         assert!(y >= (top_panel.y + top_panel.h) as f32 + GAP - 0.01);
+    }
+
+    #[test]
+    fn without_the_keys_the_hint_doesnt_offer_esc() {
+        // Asked while the user typed to the panel, the keys stay there: Esc does nothing, and a
+        // second press reads as Esc Esc (stop the task).
+        let line = hint_line(Some("Which photo?"), false);
+        assert!(!line.contains("esc"), "{line}");
+        assert!(line.contains("right-click"), "{line}");
+    }
+
+    #[test]
+    fn the_agents_question_leads_the_hint_and_is_kept_to_one_line() {
+        assert_eq!(hint_line(None, true), PICK_HINT);
+        assert_eq!(hint_line(Some("Which photo?"), true), "Which photo? · drag or click · esc");
+        let long = hint_line(Some(&"word ".repeat(40)), true);
+        assert!(long.chars().count() <= HINT_MAX_CHARS + " · drag or click · esc".len(), "{long}");
+        assert!(long.contains('…'));
     }
 
     #[test]

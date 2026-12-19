@@ -179,6 +179,33 @@ impl State {
         matches!(self.phase, Phase::Paused { .. })
     }
 
+    /// The user picked something: the answer to an open request to point, else it waits for
+    /// their next message.
+    /// Returns whether it answered the agent.
+    pub fn picked(&mut self, pick: glide_core::Pick) -> bool {
+        self.stage.picked = Some(pick);
+        self.picking = false;
+        let asked = self.asked_to_point();
+        // An answer is with the agent already: its ring goes when the turn ends.
+        self.pick_sent = asked;
+        if asked {
+            self.close_review(Verdict::Picked { pick, said: None });
+        }
+        asked
+    }
+
+    /// The user let go without picking: an open request to point is declined.
+    pub fn pick_cancelled(&mut self) {
+        self.picking = false;
+        if self.asked_to_point() {
+            self.close_review(Verdict::Denied);
+        }
+    }
+
+    pub fn asked_to_point(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.review.kind == glide_core::ReviewKind::Point)
+    }
+
     /// Resolve an open review (no-op if none).
     pub fn close_review(&mut self, verdict: Verdict) {
         if let Some(p) = self.review.take() {

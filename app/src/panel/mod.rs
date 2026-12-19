@@ -74,6 +74,7 @@ impl Panel {
             return match r.kind {
                 ReviewKind::Confirm { .. } => "Or say what to change",
                 ReviewKind::Ask { .. } => "Or type an answer",
+                ReviewKind::Point => "Point at it, or type",
             }
             .into();
         }
@@ -108,6 +109,10 @@ fn card(s: &Panel, below: bool) -> Option<El> {
     // A drag that starts where a reply's text was must not count as on text once it's gone.
     if s.snap.review.is_some() || s.snap.reply.is_none() {
         crate::drag::set_reply_rect(None);
+    }
+    // Asked to point: the question is on screen with the picker, not in a card too.
+    if s.snap.review.as_ref().is_some_and(|r| r.kind == glide_core::ReviewKind::Point) {
+        return None;
     }
     match (&s.snap.review, &s.snap.reply) {
         (Some(r), _) => Some(question::view(r, below)),

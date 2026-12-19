@@ -42,6 +42,18 @@ pub fn observe(inner: &Inner, args: &Value) -> ToolOutput {
 
 /// The screen as `observe` would report it, to hand the model with a message instead of
 /// leaving it to ask (a round trip, ~1.3 s). Its element ids are good for the next act.
+/// A picture of what the user picked (JPEG, base64) and the part of the screen it shows.
+pub fn picture_of(inner: &Inner, pick: &glide_core::Pick) -> Option<(String, Rect)> {
+    let screen = inner.desktop.display_at(pick.ring().center());
+    let crop = pick.crop(screen);
+    let shot = inner.desktop.screenshot_area(crop, PICTURE_MAX_WIDTH).ok()?;
+    Some((base64::engine::general_purpose::STANDARD.encode(&shot.jpeg), crop))
+}
+
+/// A picture of a pick is sharp enough to read small text at this width, and costs ~1.6k tokens
+/// at most.
+pub const PICTURE_MAX_WIDTH: u32 = 1024;
+
 /// The user's app as it is now, for a message; with the elements they picked, if they did.
 pub fn screen_now(inner: &Inner, keep_by: std::time::Instant, pick: Option<&glide_core::Pick>) -> Option<String> {
     let o = inner.desktop.observe_users_app(&ObserveOptions::default(), keep_by).ok()?;

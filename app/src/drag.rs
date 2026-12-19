@@ -8,8 +8,10 @@
 //!
 //! - Text (the input, a reply or question card) keeps short drags for selecting: a move starts
 //!   only after [`TEXT_SLOP`]. Anywhere else, after [`SLOP`].
-//! - The press that became a move ends, for Rune, outside the window: no button fires on
-//!   release and no selection stays held.
+//! - When a press becomes a move, Rune sees its pointer leave the window (one drag event far
+//!   outside), so the release lands off the panel and no button it began on fires (Rune takes
+//!   a release where it last saw the pointer, not where the mouse-up says). The input is the
+//!   exception: a release there only places the caret, and the far drag would select the line.
 //! - Where it lands is pinned and saved by the dock, as after any drag.
 
 use rune_objc::app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
@@ -40,6 +42,8 @@ struct Press {
     from: NSPoint,
     origin: NSPoint,
     slop: f64,
+    /// Begun on the input: its pointer stays put for Rune (see the module notes).
+    in_input: bool,
     moving: bool,
 }
 
@@ -51,10 +55,12 @@ thread_local! {
 /// Whether a press at `(x, y)` (window points, top-left origin) in a window `h` tall is on
 /// text: the input, or the card above the line.
 pub fn on_text(x: f64, y: f64, h: f64, input: Option<[f32; 4]>) -> bool {
-    if y < h - LINE_H {
-        return true;
-    }
-    input.is_some_and(|[ix, iy, iw, ih]| {
+    y < h - LINE_H || in_rect(x, y, input)
+}
+
+/// Whether `(x, y)` is inside `rect` (`[x, y, w, h]`).
+pub fn in_rect(x: f64, y: f64, rect: Option<[f32; 4]>) -> bool {
+    rect.is_some_and(|[ix, iy, iw, ih]| {
         let (ix, iy, iw, ih) = (f64::from(ix), f64::from(iy), f64::from(iw), f64::from(ih));
         x >= ix && x <= ix + iw && y >= iy && y <= iy + ih
     })
@@ -90,6 +96,9 @@ pub fn install(panel: fn() -> Option<u32>) {
 fn handle(event: &NSEvent, panel: fn() -> Option<u32>) -> Option<*mut NSEvent> {
     let kind = event.event_type();
     if kind == NSEventType::LeftMouseDown {
+        // A new press ends any old one whose mouse-up never came (a tracking loop took it):
+        // its drags must not move the panel from a press elsewhere.
+        PRESS.with(|p| *p.borrow_mut() = None);
         let window = event.window()?;
         if panel().map(i64::from) != Some(event.window_number() as i64) {
             return None;
@@ -97,9 +106,10 @@ fn handle(event: &NSEvent, panel: fn() -> Option<u32>) -> Option<*mut NSEvent> {
         let frame = window.frame();
         let at = event.location_in_window();
         let input = *INPUT.lock().unwrap_or_else(|p| p.into_inner());
-        let text = on_text(at.x, frame.size.height - at.y, frame.size.height, input);
-        let slop = if text { TEXT_SLOP } else { SLOP };
-        PRESS.with(|p| *p.borrow_mut() = Some(Press { window, from: NSEvent::mouse_location(), origin: frame.origin, slop, moving: false }));
+        let (x, y) = (at.x, frame.size.height - at.y);
+        let slop = if on_text(x, y, frame.size.height, input) { TEXT_SLOP } else { SLOP };
+        let in_input = in_rect(x, y, input);
+        PRESS.with(|p| *p.borrow_mut() = Some(Press { window, from: NSEvent::mouse_location(), origin: frame.origin, slop, in_input, moving: false }));
         return None;
     }
     PRESS.with(|p| {
@@ -109,33 +119,40 @@ fn handle(event: &NSEvent, panel: fn() -> Option<u32>) -> Option<*mut NSEvent> {
             let moved = pr.moving;
             let window_number = event.window_number();
             *press = None;
-            // Rune saw the press: end it outside the window, so it neither clicks nor selects.
-            return moved.then(|| release_outside(event, window_number));
+            // Rune saw the press: end it outside the window too.
+            return moved.then(|| outside(event, window_number, NSEventType::LeftMouseUp));
         }
         let now = NSEvent::mouse_location();
         let (dx, dy) = (now.x - pr.from.x, now.y - pr.from.y);
         if !pr.moving && !is_move(dx, dy, pr.slop) {
             return None;
         }
+        let started = !pr.moving;
         pr.moving = true;
         let to = NSPoint::new(pr.origin.x + dx, pr.origin.y + dy);
         // SAFETY: a live NSWindow on the main thread.
         unsafe {
             let (): () = msg_send![pr.window.as_objc_ptr(), setFrameOrigin: to];
         }
+        // The first step of a move takes Rune's pointer off the panel (the button is still
+        // down, so it sees it leave); the rest it never sees.
+        if started && !pr.in_input {
+            return Some(outside(event, event.window_number(), NSEventType::LeftMouseDragged));
+        }
         Some(std::ptr::null_mut())
     })
 }
 
-/// A mouse-up like `event`, but far outside the window.
-fn release_outside(event: &NSEvent, window_number: isize) -> *mut NSEvent {
+/// A mouse event of `kind` like `event`, but far outside the window.
+fn outside(event: &NSEvent, window_number: isize, kind: NSEventType) -> *mut NSEvent {
+    let pressure = if kind == NSEventType::LeftMouseDragged { 1.0f32 } else { 0.0 };
     let far = NSPoint::new(-100_000.0, -100_000.0);
-    // SAFETY: `+[NSEvent mouseEventWithType:...]` with the arguments of a plain mouse-up; it
+    // SAFETY: `+[NSEvent mouseEventWithType:...]` with the arguments of a plain mouse event; it
     // returns an autoreleased event (or nil, which swallows the original).
     unsafe {
         msg_send![
             rune_objc::class!(NSEvent),
-            mouseEventWithType: NSEventType::LeftMouseUp,
+            mouseEventWithType: kind,
             location: far,
             modifierFlags: event.modifier_flags(),
             timestamp: event.timestamp(),
@@ -143,7 +160,7 @@ fn release_outside(event: &NSEvent, window_number: isize) -> *mut NSEvent {
             context: std::ptr::null_mut::<rune_objc::AnyObject>(),
             eventNumber: 0isize,
             clickCount: 1isize,
-            pressure: 0.0f32
+            pressure: pressure
         ]
     }
 }

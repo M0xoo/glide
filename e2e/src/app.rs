@@ -171,7 +171,9 @@ impl GlideApp {
                     };
                 }
                 // …and the screen it sends after them ("[Screen now] …").
-                let said = said.split("\n\n[Screen now]").next().unwrap_or(said).to_string();
+                let said = said.split("\n\n[Screen now]").next().unwrap_or(said);
+                // …and the recognizer's other readings ("(Heard by voice; …)").
+                let said = said.split("\n(Heard by voice;").next().unwrap_or(said).to_string();
                 (t, said)
             })
             .collect()

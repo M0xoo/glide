@@ -1,0 +1,165 @@
+//! Learning how the user talks, off the hot path: what they corrected is saved for the next
+//! utterance (`learned-words.tsv`), and every voice request is logged (`voice-log.jsonl`) so
+//! mishearings can be counted. Files are written on a thread of their own, after the words went
+//! out; applying what was learned is a lookup (see `glide_core::learn`).
+
+use crate::inner::Inner;
+use crate::state::Heard;
+use glide_core::learn::{self, Learned};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+const LEARNED_FILE: &str = "learned-words.tsv";
+const LOG_FILE: &str = "voice-log.jsonl";
+/// The log is cut back to its newer half past this size.
+const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// How soon after a voice request a "no, I said …" counts as correcting it.
+const CORRECTS_WITHIN_MS: u64 = 30_000;
+/// How fresh what was heard must be to go with the message it became.
+const HEARD_FRESH_MS: u64 = 15_000;
+/// The most other readings shown to the agent.
+const OTHER_READINGS: usize = 2;
+
+pub fn load(dir: &Path) -> Learned {
+    *LOADED.lock().unwrap_or_else(|p| p.into_inner()) = modified(&dir.join(LEARNED_FILE));
+    std::fs::read_to_string(dir.join(LEARNED_FILE)).map(|t| Learned::from_text(&t)).unwrap_or_default()
+}
+
+/// When the file was last read or written by Glide: an edit by hand after that is read again.
+static LOADED: std::sync::Mutex<Option<std::time::SystemTime>> = std::sync::Mutex::new(None);
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Read the learned words again if the file changed since (the user edited it): one `stat`.
+pub fn refresh(inner: &Inner) {
+    let path = inner.support_dir.join(LEARNED_FILE);
+    let now = modified(&path);
+    let seen = *LOADED.lock().unwrap_or_else(|p| p.into_inner());
+    if now.is_some() && now != seen {
+        *inner.learned.lock().unwrap_or_else(|p| p.into_inner()) = load(&inner.support_dir);
+    }
+}
+
+/// Open the learned words for editing (created empty if there are none yet).
+pub fn open_in_editor(inner: &Inner) {
+    let path = inner.support_dir.join(LEARNED_FILE);
+    if !path.exists() {
+        let _ = std::fs::create_dir_all(&inner.support_dir);
+        let _ = std::fs::write(&path, "");
+    }
+    let _ = std::process::Command::new("open").arg("-t").arg(&path).spawn();
+}
+
+/// Write the learned words (a few KB at most; on the caller's thread, so saves keep their order).
+fn save(dir: PathBuf, learned: Learned) {
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join(format!("{LEARNED_FILE}.tmp"));
+    let path = dir.join(LEARNED_FILE);
+    if std::fs::write(&tmp, learned.to_text()).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        // Glide's own write: not an edit to read back.
+        *LOADED.lock().unwrap_or_else(|p| p.into_inner()) = modified(&path);
+    }
+}
+
+/// Wall-clock ms: learned pairs outlive the engine's own clock.
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// What Glide heard that became `text`, if it was said (not typed) just now.
+pub fn heard_for(inner: &Inner, text: &str) -> Option<Heard> {
+    let now = inner.now_ms();
+    inner.read(|s| s.heard.clone()).filter(|h| h.text.trim() == text.trim() && now.saturating_sub(h.at_ms) < HEARD_FRESH_MS)
+}
+
+/// The user's words, before they go anywhere: if they correct the last voice request ("no, I
+/// said Figma"), learn what was misheard. Returns the pair learned.
+pub fn learn_from(inner: &Inner, text: &str) -> Option<(String, String)> {
+    let c = learn::correction(text)?;
+    let now = inner.now_ms();
+    let last = inner.read(|s| s.last_voice_request.clone()).filter(|h| now.saturating_sub(h.at_ms) < CORRECTS_WITHIN_MS)?;
+    // What the recognizer heard first, then what was sent (a correction may have made it worse).
+    let pair = learn::misheard(&last.first, &c).or_else(|| learn::misheard(&last.text, &c))?;
+    let learned = {
+        let mut l = inner.learned.lock().unwrap_or_else(|p| p.into_inner());
+        l.learn(&pair.0, &pair.1, wall_ms());
+        l.clone()
+    };
+    save(inner.support_dir.clone(), learned);
+    if let Some(t) = &inner.trace {
+        t.voice("learned", Some(&format!("{} → {}", pair.0, pair.1)), None);
+    }
+    // Once is enough: a second "no" corrects the correction, not the request.
+    inner.update_quiet(|s| {
+        s.last_voice_request = None;
+        false
+    });
+    Some(pair)
+}
+
+/// The recognizer's other readings of `heard`, when they differ from what was sent in a word
+/// that matters: a line for the agent, or nothing.
+pub fn other_readings_note(heard: &Heard) -> Option<String> {
+    let others = learn::other_readings(&heard.text, &heard.alts, OTHER_READINGS);
+    (!others.is_empty()).then(|| crate::prompts::heard_also(&others))
+}
+
+/// Append one voice request to the log (on a thread of its own).
+pub fn log(inner: &Inner, heard: &Heard, sent: &str, learned: Option<(String, String)>) {
+    let line = serde_json::json!({
+        "t": wall_ms(),
+        "heard": heard.first,
+        "alts": heard.alts,
+        "fixes": heard.fixes,
+        "sent": sent,
+        "learned": learned,
+    })
+    .to_string();
+    let path = inner.support_dir.join(LOG_FILE);
+    std::thread::spawn(move || append(&path, &line));
+}
+
+fn append(path: &Path, line: &str) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            let keep = &text[text.len() / 2..];
+            let keep = keep.split_once('\n').map_or("", |(_, rest)| rest);
+            let _ = std::fs::write(path, keep);
+        }
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Forget everything learned (the user asked).
+pub fn forget(inner: &Inner) {
+    *inner.learned.lock().unwrap_or_else(|p| p.into_inner()) = Learned::default();
+    let _ = std::fs::remove_file(inner.support_dir.join(LEARNED_FILE));
+    *LOADED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_keeps_its_newer_half_past_the_limit() {
+        let dir = std::env::temp_dir().join(format!("glide-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(LOG_FILE);
+        let line = "x".repeat(1000);
+        for _ in 0..(LOG_MAX_BYTES / 1000 + 10) {
+            append(&path, &line);
+        }
+        let len = std::fs::metadata(&path).unwrap().len();
+        assert!(len <= LOG_MAX_BYTES / 2 + 20_000, "{len}");
+        assert!(std::fs::read_to_string(&path).unwrap().lines().all(|l| l.len() == 1000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

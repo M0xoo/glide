@@ -85,6 +85,13 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
     if !matches!(items.last(), Some(TrayItem::Separator)) {
         items.push(TrayItem::Separator);
     }
+    let learned = engine.learned_count();
+    if learned > 0 {
+        let words = if learned == 1 { "1 word".to_string() } else { format!("{learned} words") };
+        items.push(action("learned", &format!("Words Glide learned ({words})…"), true));
+        items.push(action("forget", "Forget the words Glide learned", true));
+        items.push(TrayItem::Separator);
+    }
     items.extend(crate::updates::menu_items());
     items.push(action("quit", "Quit Glide", true));
     items
@@ -101,6 +108,8 @@ fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
         ("continue", Some(e)) => e.resume(),
         ("mic", Some(e)) => e.open_mic_settings(),
         ("grant", Some(e)) => e.request_permissions(),
+        ("learned", Some(e)) => e.edit_learned(),
+        ("forget", Some(e)) => e.forget_learned(),
         ("quit", e) => {
             if let Some(e) = e {
                 e.shutdown();

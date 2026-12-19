@@ -95,6 +95,23 @@ impl Engine {
         voice::open_mic_settings();
     }
 
+    /// How many words Glide learned the user means differently from how they're heard.
+    pub fn learned_count(&self) -> usize {
+        crate::learning::refresh(&self.inner);
+        self.inner.learned.lock().unwrap_or_else(|p| p.into_inner()).pairs.len()
+    }
+
+    /// Open the learned words in a text editor (one `heard<TAB>meant<TAB>…` a line; delete a
+    /// line to forget it; read again on the next utterance).
+    pub fn edit_learned(&self) {
+        crate::learning::open_in_editor(&self.inner);
+    }
+
+    /// Forget every word Glide learned.
+    pub fn forget_learned(&self) {
+        crate::learning::forget(&self.inner);
+    }
+
     /// How to make the panel let go of the keyboard. Glide calls it before it presses keys or
     /// types while the panel has the keyboard, so its keys reach the app, not its own field.
     pub fn on_release_keys(&self, f: impl Fn() + Send + Sync + 'static) {

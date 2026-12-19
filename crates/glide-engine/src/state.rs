@@ -67,6 +67,10 @@ pub struct State {
     pub screen_words: Vec<String>,
     pub screen_words_ms: Option<u64>,
     pub reading_screen: bool,
+    /// What the recognizer made of the latest thing said (see [`Heard`]).
+    pub heard: Option<Heard>,
+    /// The last request that went to the agent by voice: what a "no, I said …" corrects.
+    pub last_voice_request: Option<Heard>,
     /// When an arrow key last went out (engine clock), by the user's word or the agent's act.
     pub arrow_ms: Option<u64>,
     /// How loud the person at the Mac was lately (the peak RMS of their words) and when
@@ -167,4 +171,19 @@ impl State {
         lines.append(&mut self.inbox);
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
+}
+
+/// What the recognizer made of something said, and what Glide made of that.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heard {
+    /// The recognizer's first reading.
+    pub first: String,
+    /// Its other readings.
+    pub alts: Vec<String>,
+    /// What Glide corrected, as (heard, meant).
+    pub fixes: Vec<(String, String)>,
+    /// The text it became (what goes to the router).
+    pub text: String,
+    /// When (engine clock).
+    pub at_ms: u64,
 }

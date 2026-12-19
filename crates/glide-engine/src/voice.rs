@@ -628,13 +628,23 @@ fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> Strin
     }
     let apps = glide_desktop::apps::app_names();
     let screen = inner.read(|s| s.screen_words.clone());
-    let fixed = glide_core::vocab::correct(readings, &glide_core::vocab::Vocab::for_glide(&apps, &screen));
+    let mut vocab = glide_core::vocab::Vocab::for_glide(&apps, &screen);
+    crate::learning::refresh(inner);
+    // What this user corrected before (a few hundred entries at most: microseconds).
+    vocab.add_learned(inner.learned.lock().unwrap_or_else(|p| p.into_inner()).as_pairs());
+    let fixed = glide_core::vocab::correct(readings, &vocab);
     if let Some(t) = &inner.trace {
         if fixed.text != *first {
             t.voice("understood", Some(&format!("{first} → {}", fixed.text)), Some(fixed.from as u64));
         }
     }
-    glide_core::join_names(&fixed.text, &apps)
+    let text = glide_core::join_names(&fixed.text, &apps);
+    let heard = crate::state::Heard { first: first.clone(), alts: readings[1..].to_vec(), fixes: fixed.fixes, text: text.clone(), at_ms: inner.now_ms() };
+    inner.update_quiet(|s| {
+        s.heard = Some(heard);
+        false
+    });
+    text
 }
 
 /// Mid-game, the recognizer's other reading that is a direction, when its first is a few words
@@ -907,6 +917,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!inner.read(|s| s.reading_screen), "reading_screen is stuck: no screen words for the rest of the run");
+    }
+
+    #[test]
+    fn a_correction_is_learned_and_the_next_mishearing_fixed() {
+        let dir = std::env::temp_dir().join(format!("glide-learn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), dir.clone()));
+        let said = |t: &str| understood(&inner, &[t.to_string(), format!("{t} please")], false);
+        // A request said, heard wrong, and sent: what a "no, I said …" corrects.
+        let sent = said("Email Moe calls about lunch.");
+        assert_eq!(sent, "Email Moe calls about lunch.");
+        let heard = crate::learning::heard_for(&inner, &sent).expect("what was heard goes with it");
+        inner.update_quiet(|s| {
+            s.last_voice_request = Some(heard);
+            false
+        });
+        let pair = crate::learning::learn_from(&inner, "No, I said Mokhles.");
+        assert_eq!(pair, Some(("Moe calls".into(), "Mokhles".into())));
+        // A typed request isn't corrected twice by a second "no".
+        assert_eq!(crate::learning::learn_from(&inner, "No, I said Mokhles."), None);
+        // Heard the same way again: fixed before it goes anywhere.
+        assert_eq!(said("Call Moe calls."), "Call Mokhles.");
+        // Saved, and read back by the next launch.
+        let again = Inner::new(Arc::new(Broken), Default::default(), dir.clone());
+        assert_eq!(again.learned.lock().unwrap().pairs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

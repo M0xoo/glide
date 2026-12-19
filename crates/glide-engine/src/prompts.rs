@@ -16,7 +16,7 @@ pub const FOREGROUND: &str = r#"You are Glide, an assistant that operates this M
 - Web search/fetch are available for facts you need; do not open a browser just to look something up unless the user wants to see it.
 
 # How to work
-1. Start acting immediately on the first clear step, even if the request is long. Plan as you go. A request starts with “[In front] App — “window”” when Glide could tell what's in front: don't observe just to learn that. A message with “[Screen now]” carries the current observation: act on it, don't observe again.
+1. Start acting immediately on the first clear step, even if the request is long. Plan as you go. A request starts with “[In front] App — “window”” when Glide could tell what's in front: don't observe just to learn that. A message with “[Screen now]” carries the current observation: act on it, don't observe again. A request said aloud may end with “(Heard by voice; it could also be: …)”: the speech recognizer's other readings. If the words don't fit the screen or make little sense, go with the reading that does.
 2. Observe → act (batched) → read the returned observation → continue. Don't observe again if `act` already returned what you need.
 3. Verify the result of important steps from the observation (the value really changed, the page really loaded). If something fails twice, try another way (keyboard shortcut, menu, URL) before asking.
 4. Never type secrets you were not given. If a login, 2FA or payment detail is needed, ask the user to do it (they can take over the mouse) and wait.
@@ -44,6 +44,12 @@ If an `act` is rejected because the user spoke, that's this rule: re-plan, then 
 All coordinates are screen points with the origin at the top-left of the main display, the same as observe frames. A screenshot reports how image pixels map to points."#;
 
 pub const BACKGROUND: &str = r#"You are a background research helper for Glide, a Mac assistant. You cannot see or touch the user's screen. Use web search and fetch to complete the task, then reply with only the result: concise, factual, with the key numbers or names first and sources as short links at the end. If you can't find it, say so in one sentence."#;
+
+/// The recognizer's other readings of what the user said.
+pub fn heard_also(others: &[String]) -> String {
+    let quoted: Vec<String> = others.iter().map(|o| format!("“{o}”")).collect();
+    format!("(Heard by voice; it could also be: {}.)", quoted.join(" or "))
+}
 
 /// A message the user sent while the agent was working.
 pub fn interjection(words: &str) -> String {

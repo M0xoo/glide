@@ -17,6 +17,8 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     if let Some(t) = &inner.trace {
         t.submit(text);
     }
+    // "No, I said Figma": learned before anything else, so the next utterance has it.
+    let learned = crate::learning::learn_from(inner, text);
     let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
@@ -28,11 +30,25 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
         }
         Command::Approve => answer(inner, Verdict::Approved),
         Command::Deny => answer(inner, Verdict::Denied),
-        Command::Message(t) => message(inner, &t),
+        Command::Message(t) => message(inner, &t, learned),
     }
 }
 
-fn message(inner: &Arc<Inner>, text: &str) {
+fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
+    // Said, not typed: logged, kept for a "no, I said …" to correct, and sent with the
+    // recognizer's other readings when they differ in a word that matters.
+    let heard = crate::learning::heard_for(inner, text);
+    if let Some(h) = &heard {
+        crate::learning::log(inner, h, text, learned.clone());
+        if learned.is_none() {
+            let h = h.clone();
+            inner.update_quiet(|s| {
+                s.last_voice_request = Some(h);
+                false
+            });
+        }
+    }
+    let also = heard.as_ref().and_then(crate::learning::other_readings_note);
     // An open question takes the text as its answer; an open confirmation is declined
     // and the text goes to the agent as new instructions.
     let answered = inner.update(|s| {
@@ -82,19 +98,19 @@ fn message(inner: &Arc<Inner>, text: &str) {
             // correction, the change on screen is the reply.
             s.reply_due = s.asked;
             s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
-            Outgoing::Now(prompts::interjection(text))
+            Outgoing::Now(with_also(prompts::interjection(text), &also))
         }
         Phase::Paused { .. } => {
             s.gate.reset();
             s.phase = Phase::Thinking;
-            Outgoing::AfterPause(text.to_string())
+            Outgoing::AfterPause(with_also(text.to_string(), &also))
         }
         _ => {
             s.gate.reset();
             s.phase = Phase::Thinking;
             let mut notes = std::mem::take(&mut s.inbox);
             notes.extend(front.as_ref().map(|(app, window)| prompts::in_front(app, window.as_deref())));
-            Outgoing::Request(with_notes(notes, text))
+            Outgoing::Request(with_also(with_notes(notes, text), &also))
         }
     });
     match outgoing {
@@ -185,6 +201,14 @@ fn arrows(inner: &Arc<Inner>, said: &str, keys: Vec<&'static str>) {
             }
         }
     });
+}
+
+/// The user's words, then the recognizer's other readings of them, if any.
+fn with_also(message: String, also: &Option<String>) -> String {
+    match also {
+        Some(a) => format!("{message}\n{a}"),
+        None => message,
+    }
 }
 
 /// What happened since the agent's last turn, then the user's new words.

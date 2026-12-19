@@ -20,6 +20,9 @@ pub enum Kind {
     Key,
     /// One of Glide's own commands ("keep going", "down arrow").
     Command,
+    /// Something this user said that was heard wrong before, and what they meant: matched by how
+    /// it was heard ("sigma"), written as meant ("Figma"), wherever it's said.
+    Learned,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +38,10 @@ struct Entry {
 #[derive(Clone, Debug, Default)]
 pub struct Vocab {
     entries: Vec<Entry>,
+    /// The entries' letters, to skip duplicates without a scan.
+    seen: std::collections::HashSet<Vec<char>>,
+    /// Learned entries by the first character of their sound key and of their letters.
+    learned: std::collections::HashMap<char, Vec<usize>>,
 }
 
 impl Vocab {
@@ -49,7 +56,7 @@ impl Vocab {
             let letters: Vec<char> = letters_of(text).chars().collect();
             let words = spoken_words(text).len();
             // One- and two-letter names ("OK", "X") match too much by sound.
-            if letters.len() < 3 || words == 0 || words > MAX_WORDS || self.entries.iter().any(|e| e.letters == letters) {
+            if letters.len() < 3 || words == 0 || words > MAX_WORDS || !self.seen.insert(letters.clone()) {
                 continue;
             }
             self.entries.push(Entry { text: text.to_string(), kind, words, key: sound_key(text).chars().collect(), letters });
@@ -64,6 +71,34 @@ impl Vocab {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Add what the user corrected before, as `(heard, meant)`, most used first: the heard
+    /// words are matched closely, wherever they're said, and become what was meant. The first
+    /// [`LEARNED_NAMES`] meant words are added as names too, so other mishearings of them match
+    /// after an action word (all of them would slow every utterance).
+    pub fn add_learned<S: AsRef<str>>(&mut self, pairs: impl IntoIterator<Item = (S, S)>) -> &mut Vocab {
+        for (i, (heard, meant)) in pairs.into_iter().enumerate() {
+            let (heard, meant) = (heard.as_ref().trim(), meant.as_ref().trim());
+            let letters: Vec<char> = letters_of(heard).chars().collect();
+            let words = spoken_words(heard).len();
+            if letters.len() < 3 || words == 0 || words > MAX_WORDS || meant.is_empty() || !self.seen.insert(letters.clone()) {
+                continue;
+            }
+            let key: Vec<char> = sound_key(heard).chars().collect();
+            let at = self.entries.len();
+            for c in [key.first(), letters.first()].into_iter().flatten() {
+                let bucket = self.learned.entry(*c).or_default();
+                if !bucket.contains(&at) {
+                    bucket.push(at);
+                }
+            }
+            self.entries.push(Entry { text: meant.to_string(), kind: Kind::Learned, words, key, letters });
+            if i < LEARNED_NAMES {
+                self.add(Kind::Label, [meant]);
+            }
+        }
+        self
+    }
 }
 
 impl Vocab {
@@ -77,6 +112,9 @@ impl Vocab {
         v
     }
 }
+
+/// How many learned words also count as names on screen (most used first).
+pub const LEARNED_NAMES: usize = 50;
 
 /// Keys people name: said on their own ("escape", "page down").
 pub const KEYS: &[&str] = &[
@@ -157,61 +195,30 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
     let mut row = vec![];
     // Every acceptable match: (start, end, entry, similarity).
     let mut found: Vec<(usize, usize, usize, f32)> = vec![];
+    // What this user corrected before first (they win ties), only those starting like the
+    // window: hundreds of them cost a lookup each.
+    for w in &windows {
+        let firsts = [w.key.first(), w.letters.first()];
+        let mut done: Vec<usize> = vec![];
+        for c in firsts.into_iter().flatten() {
+            for &ei in vocab.learned.get(c).into_iter().flatten() {
+                if done.contains(&ei) {
+                    continue;
+                }
+                done.push(ei);
+                if let Some(sim) = matches(&vocab.entries[ei], w, alternative, &mut row) {
+                    found.push((w.start, w.end, ei, sim));
+                }
+            }
+        }
+    }
     for (ei, e) in vocab.entries.iter().enumerate() {
+        if e.kind == Kind::Learned {
+            continue;
+        }
         for w in &windows {
-            let (start, end, len) = (w.start, w.end, w.end - w.start);
-            if len + 1 < e.words || len > e.words + 1 {
-                continue;
-            }
-            // Said exactly: always a match (it keeps its words from being "corrected" into
-            // something else), and changes nothing but how it's written.
-            if w.letters == e.letters {
-                found.push((start, end, ei, 1.0));
-                continue;
-            }
-            let actionable = match e.kind {
-                // Keys and Glide's commands are said as such: the whole message ("press
-                // escape", "keep going").
-                Kind::Key => w.key_alone,
-                Kind::Command => w.bare,
-                // An app after an app verb ("open", "switch to"), not "delete the last word".
-                Kind::App => w.app_alone || w.after_app_verb,
-                Kind::Label => w.alone || w.after_action,
-            };
-            if !actionable || w.only_links && !(e.kind == Kind::App && w.app_slot && w.right_after_app_verb) {
-                continue;
-            }
-            // Fewer words than the name ("folder" for New Folder) only if it's nearly it; a
-            // name said with no action word only if it's clearly it ("it enter" isn't
-            // Automator).
-            let mut needed = threshold(e);
-            let led_in = match e.kind {
-                Kind::App => w.after_app_verb,
-                Kind::Label => w.after_action,
-                Kind::Key | Kind::Command => true,
-            };
-            if len < e.words || !led_in {
-                needed = needed.max(0.9);
-            }
-            // "switch to …", "open …" with nothing after the name: that slot holds an app, so a
-            // rougher match will do ("switch to it on" is iTerm). Not on top of the
-            // recognizer's second guess: two guesses make "switch daytime" FaceTime.
-            if e.kind == Kind::App && w.app_slot && len >= e.words && !alternative {
-                needed -= APP_SLOT_SLACK;
-            }
-            // Lengths alone can rule it out (an edit per letter of difference).
-            if bound(&w.key, &e.key) < needed && bound(&w.letters, &e.letters) < needed {
-                continue;
-            }
-            // A one-word key or command said alone goes out as a key press, and one-syllable
-            // words sound alike ("Dan", "Don", "town" all key as "down"): match it by spelling.
-            let sim = if e.words == 1 && matches!(e.kind, Kind::Key | Kind::Command) {
-                ratio(&w.letters, &e.letters, &mut row)
-            } else {
-                similarity(&w.letters, &w.key, e, &mut row)
-            };
-            if sim >= needed {
-                found.push((start, end, ei, sim));
+            if let Some(sim) = matches(e, w, alternative, &mut row) {
+                found.push((w.start, w.end, ei, sim));
             }
         }
     }
@@ -264,6 +271,64 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
     (out, fixes, score)
 }
 
+/// How alike window `w` is to entry `e`, if enough to be it (`alternative`: `w` is from one of
+/// the recognizer's other readings).
+fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Option<f32> {
+    let len = w.end - w.start;
+    if len + 1 < e.words || len > e.words + 1 {
+        return None;
+    }
+    // Said exactly: always a match (it keeps its words from being "corrected" into
+    // something else), and changes nothing but how it's written.
+    if w.letters == e.letters {
+        return Some(1.0);
+    }
+    let actionable = match e.kind {
+        // Keys and Glide's commands are said as such: the whole message ("press
+        // escape", "keep going").
+        Kind::Key => w.key_alone,
+        Kind::Command => w.bare,
+        // An app after an app verb ("open", "switch to"), not "delete the last word".
+        Kind::App => w.app_alone || w.after_app_verb,
+        Kind::Label => w.alone || w.after_action,
+        // The user said what it was: anywhere.
+        Kind::Learned => true,
+    };
+    if !actionable || w.only_links && !(e.kind == Kind::App && w.app_slot && w.right_after_app_verb) {
+        return None;
+    }
+    // Fewer words than the name ("folder" for New Folder) only if it's nearly it; a
+    // name said with no action word only if it's clearly it ("it enter" isn't
+    // Automator).
+    let mut needed = threshold(e);
+    let led_in = match e.kind {
+        Kind::App => w.after_app_verb,
+        Kind::Label => w.after_action,
+        Kind::Key | Kind::Command | Kind::Learned => true,
+    };
+    if len < e.words || !led_in || e.kind == Kind::Learned {
+        needed = needed.max(0.9);
+    }
+    // "switch to …", "open …" with nothing after the name: that slot holds an app, so a
+    // rougher match will do ("switch to it on" is iTerm). Not on top of the
+    // recognizer's second guess: two guesses make "switch daytime" FaceTime.
+    if e.kind == Kind::App && w.app_slot && len >= e.words && !alternative {
+        needed -= APP_SLOT_SLACK;
+    }
+    // Lengths alone can rule it out (an edit per letter of difference).
+    if bound(&w.key, &e.key) < needed && bound(&w.letters, &e.letters) < needed {
+        return None;
+    }
+    // A one-word key or command said alone goes out as a key press, and one-syllable
+    // words sound alike ("Dan", "Don", "town" all key as "down"): match it by spelling.
+    let sim = if e.words == 1 && matches!(e.kind, Kind::Key | Kind::Command) {
+        ratio(&w.letters, &e.letters, row)
+    } else {
+        similarity(&w.letters, &w.key, e, row)
+    };
+    (sim >= needed).then_some(sim)
+}
+
 /// Words straight before an app's name ("switch to …", "open …").
 const SLOT_OPENERS: &[&str] = &["to", "open", "launch", "start", "quit"];
 
@@ -299,7 +364,7 @@ const ACTION_WORDS: &[&str] = &[
 ];
 
 /// Fillers allowed around a phrase said on its own ("uh, Reply All please").
-const FILLERS: &[&str] = &["uh", "um", "please", "now", "the", "a", "okay", "ok", "and", "then", "button", "tab", "key"];
+pub(crate) const FILLERS: &[&str] = &["uh", "um", "please", "now", "the", "a", "okay", "ok", "and", "then", "button", "tab", "key"];
 
 /// Words that name an app next.
 const APP_VERBS: &[&str] = &["open", "launch", "start", "quit", "close", "switch", "to", "show", "hide", "focus", "use", "bring", "up", "in"];
@@ -348,16 +413,16 @@ fn after(tokens: &[Token], start: usize, words: &[&str]) -> bool {
 }
 
 /// Words between an action word and what it names.
-const LINKS: &[&str] = &["to", "on", "in", "into", "off", "up", "the", "a", "an", "my", "it", "this", "that", "them", "of"];
+pub(crate) const LINKS: &[&str] = &["to", "on", "in", "into", "off", "up", "the", "a", "an", "my", "it", "this", "that", "them", "of"];
 
-struct Token {
-    word: String,
-    start: usize,
-    end: usize,
+pub(crate) struct Token {
+    pub(crate) word: String,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 /// Words with their byte spans; "dot" in "readme dot md" stays a word (it's matched as one).
-fn tokenize(text: &str) -> Vec<Token> {
+pub(crate) fn tokenize(text: &str) -> Vec<Token> {
     let mut out = vec![];
     let mut start = None;
     for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
@@ -378,7 +443,7 @@ fn tokenize(text: &str) -> Vec<Token> {
 }
 
 /// The words a name is said as: "README.md" → readme dot md, "Wi-Fi" → wi fi, "Q3" → q three.
-fn spoken_words(text: &str) -> Vec<String> {
+pub(crate) fn spoken_words(text: &str) -> Vec<String> {
     let mut out = vec![];
     for raw in text.split(|c: char| c.is_whitespace() || c == '-' || c == '_' || c == '/') {
         for (i, part) in raw.split('.').enumerate() {
@@ -408,13 +473,13 @@ fn spoken_words(text: &str) -> Vec<String> {
 const DIGITS: [&str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
 /// The letters of what's said, spaces and punctuation dropped: "Reply All" → replyall.
-fn letters_of(text: &str) -> String {
+pub(crate) fn letters_of(text: &str) -> String {
     spoken_words(text).concat().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 /// Roughly how it sounds: consonants by sound class, vowels folded, spaces dropped. "Figma" and
 /// "sigma" differ by one sound; "arrow" and "Arab" by one; "TextEdit" and "text it" are close.
-fn sound_key(text: &str) -> String {
+pub(crate) fn sound_key(text: &str) -> String {
     let s: Vec<char> = letters_of(text).chars().collect();
     let mut key = String::new();
     let mut i = 0;
@@ -473,7 +538,7 @@ fn bound(a: &[char], b: &[char]) -> f32 {
 }
 
 /// 1 − edit distance / longer length (`row` is scratch space, reused between calls).
-fn ratio(a: &[char], b: &[char], row: &mut Vec<usize>) -> f32 {
+pub(crate) fn ratio(a: &[char], b: &[char], row: &mut Vec<usize>) -> f32 {
     let longest = a.len().max(b.len());
     if longest == 0 {
         return 1.0;
@@ -526,6 +591,19 @@ mod tests {
         assert_eq!(fix(&["Keep growing."]), "keep going.");
         assert_eq!(fix(&["It enter."]), "It enter.", "not an app said on its own");
         assert_eq!(fix(&["Switch to on."]), "Switch to on.", "a command must be said on its own");
+    }
+
+    #[test]
+    fn what_the_user_corrected_before_is_fixed_anywhere() {
+        let mut v = vocab();
+        v.add_learned([("Moe calls", "Mokhles"), ("glide", "Glide")]);
+        let fix = |t: &str| correct(&[t.to_string()], &v).text;
+        // Not after an action word, not a name on screen: still what they meant.
+        assert_eq!(fix("Send an email to Moe calls about lunch."), "Send an email to Mokhles about lunch.");
+        // Other mishearings of the learned word match after an action word, like a label.
+        assert_eq!(fix("Open Mokless."), "Open Mokhles.");
+        // Only close to how it was heard: "Moe called" stays.
+        assert_eq!(fix("Moe called me."), "Moe called me.");
     }
 
     #[test]

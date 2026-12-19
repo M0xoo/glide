@@ -37,6 +37,9 @@ on [Rune](https://github.com/anomalyco/rune).
   cancelled out of the mic, and hands-free, words count only when they were said at the Mac: a
   TV or people talking across the room never become a request. The numbers behind it are in
   [docs/voice-measurements.md](docs/voice-measurements.md).
+- **It learns how you're heard.** Say "no, I said Figma" after it heard "sigma", and from then
+  on "sigma" is Figma, without asking the model. The words it learned are in the menu bar
+  (edit or forget them), and stay on your Mac. See [docs/learning.md](docs/learning.md).
 - **Quick on its feet.** It starts on your first sentence while you finish the next, and waits for
   the screen to settle instead of for a fixed time, so a step costs about the model's answer
   and little more. The numbers are in [docs/speed.md](docs/speed.md).

@@ -25,6 +25,8 @@ pub struct Inner {
     /// Messages to the agent, sent one after another on a thread of their own (one may read
     /// the screen first): they arrive in the order they were said, and no caller waits.
     outbox: Mutex<Option<std::sync::mpsc::Sender<SendJob>>>,
+    /// What Glide learned about how this user is heard (`learned-words.tsv`).
+    pub learned: Mutex<glide_core::learn::Learned>,
     /// Set by [`crate::Engine::shutdown`]: the background loops end.
     pub closed: std::sync::atomic::AtomicBool,
     clock: Instant,
@@ -67,6 +69,7 @@ impl Inner {
     }
 
     pub fn new(desktop: Arc<dyn Desktop>, settings: Settings, support_dir: PathBuf) -> Self {
+        let learned = crate::learning::load(&support_dir);
         Self {
             state: Mutex::new(State::default()),
             desktop,
@@ -79,6 +82,7 @@ impl Inner {
             trace: crate::trace::Trace::from_env(),
             release_keys: OnceLock::new(),
             outbox: Mutex::new(None),
+            learned: Mutex::new(learned),
             closed: std::sync::atomic::AtomicBool::new(false),
             clock: Instant::now(),
         }

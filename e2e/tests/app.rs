@@ -156,3 +156,30 @@ fn a_pause_mid_request_keeps_it_whole() {
     println!("paused: sent {texts:?} wer {w:.2} end of speech → last sent {last_ms:?} ms");
     assert!(ok, "the request was split or lost words: {texts:?}");
 }
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn a_correction_teaches_glide_the_word() {
+    // "Open Sigma." (a mishearing, as far as Glide can tell), then "No, I said Figma.": the next
+    // "Open Sigma." goes out as what the user meant, with no model call to fix it.
+    let say = |name: &str, text: &str| fixtures::speech(name, "Daniel", text);
+    let clips = [say("learn-1", "Open Sigma."), say("learn-2", "No, I said Figma."), say("learn-3", "Open Sigma.")];
+    let inbox = std::env::temp_dir().join(format!("glide-learn-say-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&inbox);
+    std::fs::create_dir_all(&inbox).unwrap();
+    let g = GlideApp::launch("learn", &[("GLIDE_VOICE_INJECT_DIR", inbox.display().to_string()), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
+    for (i, clip) in clips.iter().enumerate() {
+        std::fs::copy(clip, inbox.join(format!("{i}.aiff"))).unwrap();
+        let got = wait_for(Duration::from_secs(20), || (g.requests().len() > i).then_some(()));
+        assert!(got.is_some(), "turn {} never reached Claude: {:?}", i + 1, g.requests());
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let sent = g.requests();
+    let learned = std::fs::read_to_string(g.dir().join("support/learned-words.tsv")).unwrap_or_default();
+    let last = sent.last().cloned().unwrap_or_default();
+    let ok = sent.len() == 3 && last.to_lowercase().contains("figma") && learned.to_lowercase().contains("sigma\tfigma");
+    record("app: a correction teaches Glide the word", ok, json!({ "sent": sent, "learned": learned }));
+    println!("learn: sent {sent:?}, learned {learned:?}");
+    let _ = std::fs::remove_dir_all(&inbox);
+    assert!(ok, "not learned: sent {sent:?}, learned {learned:?}");
+}

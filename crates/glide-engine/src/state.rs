@@ -69,6 +69,10 @@ pub struct State {
     pub reading_screen: bool,
     /// When an arrow key last went out (engine clock), by the user's word or the agent's act.
     pub arrow_ms: Option<u64>,
+    /// How loud the person at the Mac was lately (the peak RMS of their words) and when
+    /// (engine clock): what a voice across the room is measured against.
+    pub speaker_peak: f32,
+    pub speaker_peak_ms: u64,
 }
 
 /// How long after an arrow key arrows count as in play.

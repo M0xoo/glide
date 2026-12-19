@@ -62,3 +62,49 @@ pub fn music_with_speech() -> PathBuf {
     }
     path
 }
+
+/// What a TV across the room says, in two voices, for the room cases.
+pub const TV_SPEECH: [&str; 2] = [
+    "Coming up after the break, the latest from the markets and a look at tomorrow's forecast.",
+    "And that's why the council decided to postpone the vote until next month.",
+];
+/// The person's request in the room cases.
+pub const ROOM_REQUEST: &str = "Open Safari and search for the weather in Lisbon.";
+
+/// How long a recording is, in ms.
+pub fn duration_ms(path: &std::path::Path) -> u64 {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .expect("ffprobe (brew install ffmpeg)");
+    let secs: f64 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("a duration");
+    (secs * 1000.0) as u64
+}
+
+/// The person at the Mac and a TV across the room, as the mic hears them: the person at a
+/// normal speaking level, the TV 10 dB down with the echo of a room (as measured, its peaks up
+/// to a third of the person's). `tv_at_ms`/`user_at_ms`: when each starts. Ends with 1.5 s of
+/// quiet.
+pub fn room_mix(name: &str, tv: usize, tv_at_ms: u64, user_at_ms: u64) -> PathBuf {
+    let path = dir().join(format!("room-{name}.wav"));
+    if !path.exists() {
+        let user = speech("room-user", "Samantha", ROOM_REQUEST);
+        let tv_clip = speech(&format!("room-tv{tv}"), ["Daniel", "Karen"][tv], TV_SPEECH[tv]);
+        let graph = format!(
+            "[0]aecho=0.8:0.7:40|70:0.4|0.25,volume=-20dB,adelay={tv_at_ms}[t];[1]volume=-10dB,adelay={user_at_ms}[u];\
+             [t][u]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=1.5"
+        );
+        let status = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-i"])
+            .arg(&tv_clip)
+            .arg("-i")
+            .arg(&user)
+            .args(["-filter_complex", &graph, "-ac", "1", "-ar", "48000"])
+            .arg(&path)
+            .status()
+            .expect("ffmpeg (brew install ffmpeg)");
+        assert!(status.success(), "ffmpeg failed");
+    }
+    path
+}

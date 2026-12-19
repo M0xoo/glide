@@ -36,6 +36,31 @@ audio is loud, or they peak at 0.05 or more. Overheard words never show, never h
 action and never go to the agent. Sound with no words of the user's holds an action at most
 1.5 s. Push-to-talk is never filtered.
 
+That rule judges a whole recognized segment, and fails when the TV is close to the person in time.
+In a fixed rig (`room_mix` in the e2e fixtures: the person at a normal level, a TV 10 dB down with
+a room's echo, before, after and under the person's words):
+
+- A lone TV word after the person ("that's") was loud 42% of its short span: over the bar.
+- A TV phrase running into the person's first word ("up to the… Open Safari") shared that word's peak.
+- The TV's sound crossed 0.012 RMS every few hundred ms, so the person's turn stayed open until
+  the TV paused: the request went to the agent 5.1 s after they stopped.
+
+Word by word, the two never overlap: the person's words peak 0.044–0.072, the TV's 0.006–0.016
+(at most 0.22 of the person's). The person leaning back is 0.35 of their normal peak. So, hands-free
+(glide-engine `FAR_SHARE`, `near_part`):
+
+- each settled word carries its own peak (the helper's `words`). Words under 0.25 of the person's
+  recent peak are someone else's, at either end of a segment; a segment with none left is dropped,
+  as is a stray little word left over ("the"). Words in the middle of the person's are never dropped;
+- the person's peak is learned from their words (hands-free only), fades with a 20 s half-life so
+  they can move away, and is capped at 0.1 (the loudest normal voice measured) so one shout doesn't
+  make their normal voice far;
+- sound counts as the person still talking only at 0.25 of their peak or more.
+
+Result (`scripts/e2e.sh app`, the whole app with the agent stubbed): the request goes out alone and
+exact in all three cases, 0.85–0.89 s after the person stops with the TV before or under them, and
+1.55 s (was 5.1 s) with the TV talking on after them.
+
 ## Which recognizer
 
 Both of Apple's on-device recognizers, same cases, two runs each (`GLIDE_VOICE_MODEL=dictation`

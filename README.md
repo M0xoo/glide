@@ -187,7 +187,8 @@ swift scripts/icons.swift app/assets    # redraw the app and menu-bar icons
 
 `scripts/e2e.sh` runs Glide on your Mac with the real mic, the real speakers and the real app,
 and checks it hears you and nothing else: a video or music playing on the Mac, people or a TV
-talking across the room. It also checks that a request said over a playing video reaches the
+talking across the room (a fixed mix of a person and a TV before, after and under their words must
+go to the agent as the person's words alone, within 2.5 s). It also checks that a request said over a playing video reaches the
 agent once, intact, and that an older Glide updates itself from its menu to the latest release
 (and a Glide it can't write to stays as it was). In these, Claude is replaced by a stub that only
 records, so nothing happens on screen. Each case logs its measurements (word error rate, how loud each heard segment was,

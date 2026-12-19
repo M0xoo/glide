@@ -38,6 +38,16 @@ const LOUD: f32 = 0.012;
 /// for Glide.
 const NEAR: f32 = 0.4;
 const NEAR_PEAK: f32 = 0.05;
+/// Hands-free, once the person at the Mac has been heard: words, and sound, under this share
+/// of their peak are someone else's. Measured: the person leaning back 0.35 of their normal
+/// peak; a TV across the room, word by word, at most 0.22 of the person's.
+const FAR_SHARE: f32 = 0.25;
+/// How fast the person's measured loudness is forgotten (half-life): they may move away.
+const SPEAKER_HALF_LIFE_MS: f32 = 20_000.0;
+/// The most the person's loudness is taken to be: the loudest normal voice measured at the Mac
+/// (peaks 0.03–0.09). A shout ("Stop!") is louder, but says nothing about how they usually
+/// sound; measured against it, their next normal words would read as far.
+const SPEAKER_PEAK_MAX: f32 = 0.1;
 /// Hands-free, sound without words of the user's holds Glide's next action this long at most:
 /// enough to cover the moment before the first words are recognized, not a TV talking on.
 const SOUND_ONLY_MS: u64 = 1_500;
@@ -237,16 +247,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         }
         VoiceEvent::Permission(mic) => inner.update(|s| s.voice.mic_blocked = mic == Mic::Denied),
         VoiceEvent::Level(rms) => {
-            inner.update(|s| {
-            s.voice.level = (rms * 8.0).min(1.0);
-            if rms > LOUD {
-                if now.saturating_sub(s.last_loud_ms) >= SPEAKING_MS {
-                    s.loud_since_ms = now;
-                }
-                s.last_loud_ms = now;
-            }
-            s.voice.speaking = now.saturating_sub(s.last_loud_ms) < SPEAKING_MS;
-            });
+            inner.update(|s| level(s, rms, now));
             read_screen_if_stale(inner);
         }
         VoiceEvent::Listening { u } => inner.update(|s| s.utt = Some(u)),
@@ -255,16 +256,38 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             if overheard(s, loudness) {
                 drop_guess(s, u);
             } else {
+                if let Some(l) = loudness {
+                    heard_partial(s, l, now);
+                }
                 words(s, u, &text, false);
             }
         }),
-        VoiceEvent::Final { u, text, loudness, alts } => inner.update(|s| {
-            if overheard(s, loudness) {
-                drop_guess(s, u);
-            } else {
-                settled(s, u, &text, &alts);
+        VoiceEvent::Final { u, text, loudness, alts, words: pieces } => {
+            let dropped = inner.update(|s| {
+                if overheard(s, loudness) {
+                    drop_guess(s, u);
+                    return None;
+                }
+                match near_part(s, &text, &pieces, now) {
+                    None => {
+                        drop_guess(s, u);
+                        Some(text.clone())
+                    }
+                    Some(kept) if kept.trim() == text.trim() => {
+                        settled(s, u, &text, &alts);
+                        None
+                    }
+                    // Its other readings are of the whole, room and all: not of what's kept.
+                    Some(kept) => {
+                        settled(s, u, &kept, &[]);
+                        Some(format!("{text} → {kept}"))
+                    }
+                }
+            });
+            if let (Some(t), Some(what)) = (&inner.trace, dropped) {
+                t.voice("far", Some(&what), None);
             }
-        }),
+        }
         VoiceEvent::Ended { u, .. } => {
             if inner.read(|s| s.utt == Some(u)) {
                 finished(inner);
@@ -339,6 +362,70 @@ fn words(s: &mut State, u: u64, text: &str, settled: bool) {
 /// Words without a loudness (a recognizer that doesn't report it) count as the user's.
 fn overheard(s: &State, loudness: Option<Loudness>) -> bool {
     s.opened_hands_free && loudness.is_some_and(|l| l.loud < NEAR && l.peak < NEAR_PEAK)
+}
+
+/// The input level now: sound loud enough, and near enough, counts as the user talking.
+fn level(s: &mut State, rms: f32, now: u64) {
+    s.voice.level = (rms * 8.0).min(1.0);
+    // Hands-free, a TV talking on after the person doesn't keep their turn open.
+    let far = s.opened_hands_free && rms < FAR_SHARE * speaker_peak(s, now);
+    if rms > LOUD && !far {
+        if now.saturating_sub(s.last_loud_ms) >= SPEAKING_MS {
+            s.loud_since_ms = now;
+        }
+        s.last_loud_ms = now;
+    }
+    s.voice.speaking = now.saturating_sub(s.last_loud_ms) < SPEAKING_MS;
+}
+
+/// A partial heard as the user's: clearly at the Mac, its level is known before the words settle.
+/// Hands-free only: holding the key, people lean into the mic, louder than they talk to it.
+fn heard_partial(s: &mut State, l: Loudness, now: u64) {
+    if s.opened_hands_free && l.peak >= NEAR_PEAK {
+        note_speaker(s, l.peak, now);
+    }
+}
+
+/// The person's recent peak, faded by how long ago it was (0 before they're heard).
+fn speaker_peak(s: &State, now_ms: u64) -> f32 {
+    let age = now_ms.saturating_sub(s.speaker_peak_ms) as f32;
+    s.speaker_peak * 0.5f32.powf(age / SPEAKER_HALF_LIFE_MS)
+}
+
+fn note_speaker(s: &mut State, peak: f32, now_ms: u64) {
+    s.speaker_peak = speaker_peak(s, now_ms).max(peak.min(SPEAKER_PEAK_MAX));
+    s.speaker_peak_ms = now_ms;
+}
+
+/// Little words a voice across the room leaves behind when its words run into the person's.
+const STRAYS: &[&str] = &["the", "a", "an", "to", "and", "of", "uh", "um", "oh", "so", "but"];
+
+/// What of a settled result the person at the Mac said, hands-free: its words measured against
+/// the person's loudness (or the loudest of its own words), with the quiet ones at either end
+/// dropped: a voice across the room runs into the person's words before or after them, never
+/// in the middle. `None`: none of it was theirs.
+fn near_part(s: &mut State, text: &str, pieces: &[(String, f32)], now_ms: u64) -> Option<String> {
+    if !s.opened_hands_free || pieces.is_empty() {
+        return Some(text.to_string());
+    }
+    let loudest = pieces.iter().map(|p| p.1).fold(0.0, f32::max);
+    // Nothing measured (the helper couldn't time its words): the text stands.
+    if loudest <= 0.0 {
+        return Some(text.to_string());
+    }
+    let bar = FAR_SHARE * speaker_peak(s, now_ms).max(loudest);
+    let first = pieces.iter().position(|p| p.1 >= bar)?;
+    let last = pieces.iter().rposition(|p| p.1 >= bar)?;
+    let kept: String = pieces[first..=last].iter().map(|(w, _)| w.as_str()).collect();
+    let trimmed = first > 0 || last + 1 < pieces.len();
+    let only_strays = kept.split_whitespace().all(|w| STRAYS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str()));
+    if trimmed && only_strays {
+        return None;
+    }
+    let peak = pieces[first..=last].iter().map(|p| p.1).fold(0.0, f32::max);
+    note_speaker(s, peak, now_ms);
+    // Spacing the dropped words carried goes with them.
+    Some(if first > 0 { kept.trim_start().to_string() } else { kept })
 }
 
 /// Overheard words are not the user's: forget the recognizer's guess of them.
@@ -658,6 +745,90 @@ mod tests {
         heard(&mut s, "Maybe now's not the best time, Detective.", true, 0.32, 0.029);
         assert!(s.transcript.is_empty(), "the TV's words are dropped: {:?}", s.transcript.text());
         assert!(!user_talking(&s, 10_000), "and don't hold Glide's next action");
+    }
+
+    fn piece(text: &str, peaks: &[f32]) -> Vec<(String, f32)> {
+        let words: Vec<&str> = text.split_inclusive(' ').collect();
+        assert_eq!(words.len(), peaks.len());
+        words.into_iter().zip(peaks).map(|(w, p)| (w.to_string(), *p)).collect()
+    }
+
+    #[test]
+    fn a_tv_running_into_the_users_words_is_cut_off() {
+        // Measured (e2e room rig): the person's words peak 0.044–0.072, the TV's 0.006–0.016.
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        let user = piece("Open Safari and search ", &[0.066, 0.065, 0.068, 0.057]);
+        assert_eq!(near_part(&mut s, "Open Safari and search ", &user, 1_000).as_deref(), Some("Open Safari and search "));
+        // After them: one TV word, loud enough on its own share (0.42) but far below them.
+        assert_eq!(near_part(&mut s, "that's ", &piece("that's ", &[0.0121]), 2_000), None);
+        // Under the start of their words: the TV's words at the front go.
+        let mixed = piece("up to the Open Safari.", &[0.0095, 0.0095, 0.0095, 0.0437, 0.0657]);
+        assert_eq!(near_part(&mut s, "up to the Open Safari.", &mixed, 3_000).as_deref(), Some("Open Safari."));
+        // A little word left over from the TV is dropped with it.
+        assert_eq!(near_part(&mut s, "up to the...", &piece("up to the...", &[0.0095, 0.0095, 0.0661]), 3_000), None);
+    }
+
+    #[test]
+    fn the_user_leaning_back_is_still_heard() {
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        near_part(&mut s, "Open TextEdit.", &piece("Open TextEdit.", &[0.085, 0.08]), 1_000);
+        // Measured: leaning back, 0.030 against 0.085 normally.
+        let back = piece("and write a note", &[0.03, 0.028, 0.03, 0.029]);
+        assert_eq!(near_part(&mut s, "and write a note", &back, 4_000).as_deref(), Some("and write a note"));
+        // A soft word in the middle of theirs stays: only the ends are trimmed.
+        let soft = piece("search for the weather", &[0.06, 0.01, 0.06, 0.06]);
+        assert_eq!(near_part(&mut s, "search for the weather", &soft, 5_000).as_deref(), Some("search for the weather"));
+    }
+
+    #[test]
+    fn the_persons_level_fades_so_they_can_move_away() {
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        note_speaker(&mut s, 0.08, 0);
+        assert!((speaker_peak(&s, 20_000) - 0.04).abs() < 1e-4, "half after 20 s");
+        // A minute later, quieter from across the desk: theirs again.
+        let far = piece("open mail", &[0.012, 0.013]);
+        assert_eq!(near_part(&mut s, "open mail", &far, 60_000).as_deref(), Some("open mail"));
+        // Without word timings, the text stands.
+        assert_eq!(near_part(&mut s, "Open Mail.", &[], 60_000).as_deref(), Some("Open Mail."));
+    }
+
+    #[test]
+    fn a_shout_does_not_make_the_users_normal_voice_far() {
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        near_part(&mut s, "Open Mail. ", &piece("Open Mail. ", &[0.066, 0.06]), 1_000);
+        // "Stop!": the loudest the person ever is (and its partial on the way).
+        note_speaker(&mut s, 0.2, 2_000);
+        assert_eq!(near_part(&mut s, "Stop!", &piece("Stop!", &[0.2]), 2_000).as_deref(), Some("Stop!"));
+        // A few seconds on, in their normal voice, trailing off at the end.
+        let normal = piece("open mail and reply to Sam", &[0.05, 0.045, 0.04, 0.038, 0.036, 0.034]);
+        assert_eq!(near_part(&mut s, "open mail and reply to Sam", &normal, 5_000).as_deref(), Some("open mail and reply to Sam"));
+        // And their voice, sample by sample, still keeps the turn open.
+        level(&mut s, 0.03, 5_100);
+        assert_eq!(s.last_loud_ms, 5_100, "their normal voice counts as talking");
+    }
+
+    #[test]
+    fn push_to_talk_is_not_measured_against_hands_free() {
+        // Holding the key, close to the mic: loud partials.
+        let mut s = State { talk: Talk::Held { since: std::time::Instant::now() }, ..Default::default() };
+        s.opened_hands_free = false;
+        heard_partial(&mut s, Loudness { loud: 0.9, peak: 0.3 }, 1_000);
+        assert_eq!(speaker_peak(&s, 1_000), 0.0, "push-to-talk doesn't set the hands-free reference");
+        level(&mut s, 0.03, 1_100);
+        assert_eq!(s.last_loud_ms, 1_100);
+    }
+
+    #[test]
+    fn words_without_their_own_loudness_stand() {
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        note_speaker(&mut s, 0.06, 0);
+        // The helper couldn't time a word: it reports no level for it.
+        assert_eq!(near_part(&mut s, "Open Mail.", &[("Open Mail.".into(), 0.0)], 1_000).as_deref(), Some("Open Mail."));
     }
 
     #[test]

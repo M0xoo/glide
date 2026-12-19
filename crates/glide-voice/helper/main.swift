@@ -11,7 +11,9 @@
 //     {"type":"listening","u":3}                   utterance 3 is taking the audio
 //     {"type":"level","rms":0.12}                  input level, ~20 a second
 //     {"type":"partial","u":3,"text":"…","loud":…}  volatile text: replaces the previous partial
-//     {"type":"final","u":3,"text":"…","loud":0.4,"peak":0.12,"alts":["…"]}  alts: the recognizer's other readings
+//     {"type":"final","u":3,"text":"…","loud":0.4,"peak":0.12,"alts":["…"],"words":[["Open ",0.06],…]}
+//                                                  alts: the recognizer's other readings; words:
+//                                                  the text in pieces, each with its own peak
 //                                                  settled text: append it, clear the partial.
 //                                                  loud: share of its audio above the talking
 //                                                  level; peak: its loudest moment (someone at the
@@ -143,6 +145,24 @@ final class Utterance {
         return (Double(loud) / Double(total), Double(peak))
     }
 
+    /// Each run of the text (a word, with its spacing) and the loudest chunk of its own audio.
+    /// Text with no time of its own (punctuation, a space) goes with the word before it, or the
+    /// first word after it at the start. No timed word at all: nothing (the text stands).
+    func wordPeaks(_ text: AttributedString) -> [[Any]] {
+        var pieces: [(word: String, peak: Double)] = []
+        var lead = ""
+        for run in text.runs {
+            let word = String(text[run.range].characters)
+            guard let t = run.audioTimeRange, t.duration.seconds > 0, !word.trimmingCharacters(in: .whitespaces).isEmpty else {
+                if pieces.isEmpty { lead += word } else { pieces[pieces.count - 1].word += word }
+                continue
+            }
+            pieces.append((lead + word, (loudness(of: t).peak * 10000).rounded() / 10000))
+            lead = ""
+        }
+        return pieces.map { [$0.word, $0.peak] as [Any] }
+    }
+
     /// The audio the words of a result came from: from its first word's start to its last
     /// word's end. A result's own range runs back to the previous final, over whatever was
     /// there before the words (a TV, the echo of a video), which says nothing about who spoke.
@@ -186,6 +206,9 @@ final class Utterance {
                     if isFinal {
                         let alts = alternatives.map { String($0.characters) }.filter { $0 != String(text.characters) }
                         if !alts.isEmpty { event["alts"] = Array(alts.prefix(5)) }
+                        // Each word's own peak: a voice across the room can share a result with
+                        // the person's ("…the vote. Open Safari"), but not a word.
+                        if let words = self?.wordPeaks(text), !words.isEmpty { event["words"] = words }
                     }
                     if let (loud, peak) = self?.loudness(of: Utterance.spoken(text, in: range)) {
                         event["loud"] = (loud * 1000).rounded() / 1000

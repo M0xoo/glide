@@ -98,7 +98,7 @@ impl GlideApp {
             .collect()
     }
 
-    /// Every user message Glide sent to Claude: (when, ms since 1970; its text).
+    /// Every user message Glide sent to Claude: (when, ms since 1970; the words the user said).
     pub fn sent_to_claude(&self) -> Vec<(u64, String)> {
         std::fs::read_to_string(&self.claude_log)
             .unwrap_or_default()
@@ -114,7 +114,14 @@ impl GlideApp {
                     Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(" "),
                     _ => String::new(),
                 };
-                (t, text)
+                // What Glide adds about the screen ("[In front] Safari — …") isn't what was said.
+                // Notes Glide puts before them ("[Meanwhile] …") go too.
+                let mut said = text.as_str();
+                while said.starts_with('[') {
+                    said = said.split_once("\n\n").map_or("", |(_, rest)| rest);
+                }
+                let said = said.to_string();
+                (t, said)
             })
             .collect()
     }

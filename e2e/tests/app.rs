@@ -75,3 +75,49 @@ fn the_persons_request_over_a_video_reaches_claude_once() {
     assert!(leaked.is_empty(), "the video got into the request: {text:?}");
     assert!(w <= 0.1, "misheard the request (wer {w}): {text:?}");
 }
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn a_tv_in_the_room_stays_out_of_the_request() {
+    use glide_e2e::fixtures::{duration_ms, room_mix, speech, ROOM_REQUEST, TV_SPEECH};
+    let user_ms = duration_ms(&speech("room-user", "Samantha", ROOM_REQUEST));
+    let tv0_ms = duration_ms(&speech("room-tv0", "Daniel", TV_SPEECH[0]));
+    // (case, TV voice, TV starts, the person starts), ms into the recording.
+    let cases = [
+        ("tv-before", 0, 600, 600 + tv0_ms + 400),
+        ("tv-after", 1, 600 + user_ms + 300, 600),
+        ("tv-under", 0, 600, 1_600),
+    ];
+    let mut failed = vec![];
+    for (name, tv, tv_at, user_at) in cases {
+        let clip = room_mix(name, tv, tv_at, user_at);
+        let g = GlideApp::launch(
+            &format!("room-{name}"),
+            &[("GLIDE_VOICE_INJECT", format!("{}@1.0", clip.display())), ("GLIDE_VOICE_INJECT_SOLO", "1".into())],
+        );
+        let done = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
+        assert!(done.is_some(), "the recording never finished playing");
+        wait_for(Duration::from_secs(10), || (!g.requests().is_empty()).then_some(()));
+        std::thread::sleep(Duration::from_secs(3)); // anything sent late would show now
+        let sent = g.sent_to_claude();
+        let events = g.voice_events();
+        let user_end = events.iter().find(|e| e.kind() == "injecting").map(|e| e.t() + user_at + user_ms);
+        let turn_ms = user_end.zip(sent.first()).map(|(end, (t, _))| *t as i64 - end as i64);
+        let texts: Vec<String> = sent.into_iter().map(|(_, t)| t).collect();
+        let text = texts.join(" ");
+        let w = wer(ROOM_REQUEST, &text);
+        let leaked = leaked_words(TV_SPEECH[tv], &text);
+        // On time too: a TV talking on after the person used to hold their turn open (5 s).
+        let ok = texts.len() == 1 && w <= 0.15 && leaked.is_empty() && turn_ms.is_some_and(|ms| ms < 2_500);
+        record(
+            &format!("app: a TV in the room stays out of the request ({name})"),
+            ok,
+            json!({ "sent": texts, "wer": w, "leaked_words": leaked, "end_of_speech_to_sent_ms": turn_ms }),
+        );
+        println!("{name}: sent {texts:?} wer {w:.2} leaked {leaked:?} end of speech → sent {turn_ms:?} ms");
+        if !ok {
+            failed.push(name);
+        }
+    }
+    assert!(failed.is_empty(), "the TV got into (or held up) the request: {failed:?}");
+}

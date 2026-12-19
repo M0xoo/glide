@@ -44,6 +44,10 @@ const SOUND_ONLY_MS: u64 = 1_500;
 /// The longest Glide holds an action for someone talking.
 const MAX_HOLD: Duration = Duration::from_secs(8);
 
+/// Short words people say to Glide that a recognizer tends to turn into something else
+/// ("down arrow" → "Down, Hero"): given as hints so it hears them.
+const SAID_TO_GLIDE: &[&str] = &["up", "down", "left", "right", "up arrow", "down arrow", "left arrow", "right arrow", "keep going", "finish it", "stop", "continue"];
+
 /// Start the recognizer (in the background; it reports when ready).
 pub fn start(inner: &Arc<Inner>) {
     match AppleSpeech::spawn() {
@@ -203,11 +207,23 @@ fn run(inner: &Arc<Inner>, events: &Receiver<VoiceEvent>) {
 
 fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
     let now = inner.now_ms();
+    if let Some(t) = &inner.trace {
+        match &ev {
+            VoiceEvent::Partial { text, .. } => t.voice("partial", Some(text), None),
+            VoiceEvent::Final { text, .. } => t.voice("final", Some(text), None),
+            VoiceEvent::Ended { finalize_ms, .. } => t.voice("ended", None, Some(*finalize_ms)),
+            VoiceEvent::Ready { .. } => t.voice("ready", None, None),
+            VoiceEvent::Injected { playing } => t.voice(if *playing { "injecting" } else { "injected" }, None, None),
+            _ => {}
+        }
+    }
     match ev {
         VoiceEvent::Ready { .. } => {
             // App names are what people say that a recognizer gets wrong ("text edit").
             if let Some(rec) = inner.voice.get() {
-                rec.set_context(&glide_desktop::apps::app_names());
+                let mut words = glide_desktop::apps::app_names();
+                words.extend(SAID_TO_GLIDE.iter().map(|w| w.to_string()));
+                rec.set_context(&words);
             }
             inner.update(|s| {
                 if matches!(s.voice.state, VoiceState::Unavailable(_)) {
@@ -286,7 +302,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             s.talk = Talk::Idle;
             s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
         }),
-        VoiceEvent::Status(_) => {}
+        VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
     }
 }
 
@@ -329,7 +345,7 @@ fn turn_over(s: &State, now_ms: u64) -> bool {
         && s.utt.is_some()
         && !s.transcript.is_empty()
         && s.closing.is_empty()
-        && now_ms.saturating_sub(s.last_loud_ms) > glide_core::turn_ends_after_ms(&s.transcript.text())
+        && now_ms.saturating_sub(s.last_loud_ms) > glide_core::turn_ends_after_ms_with(&s.transcript.text(), s.arrows_in_play(now_ms))
 }
 
 /// End the turn: its words settle aside (and go once settled) while the mic takes the next.
@@ -341,8 +357,9 @@ fn close_turn(s: &mut State) {
 
 /// A hands-free turn has settled its last words (the mic is already on the next one): send it.
 fn turn_settled(inner: &Arc<Inner>) {
-    let text = spoken(inner.read(|s| s.closing.text()));
-    if worth_sending(&text, true) {
+    let (text, arrows) = inner.read(|s| (s.closing.text(), s.arrows_in_play(inner.now_ms())));
+    let text = spoken(text);
+    if worth_sending(&text, true, arrows) {
         route::submit(inner, &text);
     }
     // Cleared only now, so an action held for the speaker resumes once the words are noted.
@@ -357,8 +374,8 @@ fn finished(inner: &Arc<Inner>) {
         s.utt = None;
         s.transcript.take()
     }));
-    let hands_free = inner.read(|s| s.opened_hands_free);
-    if worth_sending(&text, hands_free) {
+    let (hands_free, arrows) = inner.read(|s| (s.opened_hands_free, s.arrows_in_play(inner.now_ms())));
+    if worth_sending(&text, hands_free, arrows) {
         route::submit(inner, &text);
     }
     let again = inner.update(|s| {
@@ -382,16 +399,25 @@ fn spoken(text: String) -> String {
 
 /// An always-on mic overhears things: hands-free, a lone word is dropped unless it's one of the
 /// quick commands (stop, continue, yes, no). Held push-to-talk is always meant for Glide.
-fn worth_sending(text: &str, hands_free: bool) -> bool {
+fn worth_sending(text: &str, hands_free: bool, arrows_in_play: bool) -> bool {
     let text = text.trim();
     if text.is_empty() {
         return false;
     }
-    if !hands_free || text.split_whitespace().count() >= 2 {
+    if !hands_free {
         return true;
     }
+    // "Right." / "right, right": agreeing with someone in the room, not the arrow key, unless
+    // arrows are in play (mid-game, "right" is a move).
+    if glide_core::spoken_arrows(text).is_some() {
+        return glide_core::arrows_meant(text, arrows_in_play);
+    }
+    if text.split_whitespace().count() >= 2 {
+        return true;
+    }
+    // A lone word is kept only if it means something said alone: a command, an arrow key.
     let ctx = glide_core::IntentContext { review_open: true, paused: true, busy: true };
-    !matches!(glide_core::classify(text, ctx), glide_core::Command::Message(_))
+    !matches!(glide_core::classify(text, ctx), glide_core::Command::Message(_)) || glide_core::to_the_end(text)
 }
 
 /// Back to idle, or to listening when hands-free. Returns whether to reopen the mic.
@@ -415,16 +441,22 @@ fn restart(inner: &Inner) {
 /// ([`glide_core::turn_ends_after_ms`]). The mic stays open for what they say next.
 fn endpoint(inner: &Arc<Inner>) {
     loop {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(40));
         let now = inner.now_ms();
-        let cut = inner.update_quiet(|s| {
+        let mut heard = None;
+        inner.update_quiet(|s| {
             let over = turn_over(s, now);
             if over {
+                heard = Some((s.transcript.text(), now.saturating_sub(s.last_loud_ms)));
                 close_turn(s);
             }
             over
         });
-        if cut {
+        let cut = heard;
+        if let Some((text, quiet_ms)) = cut {
+            if let Some(t) = &inner.trace {
+                t.heard(&text, quiet_ms);
+            }
             if let Some(rec) = inner.voice.get() {
                 rec.next();
             }
@@ -561,11 +593,18 @@ mod tests {
 
     #[test]
     fn hands_free_drops_stray_words_but_keeps_commands() {
-        assert!(!worth_sending("um", true));
-        assert!(!worth_sending("  ", true));
-        assert!(worth_sending("stop", true));
-        assert!(worth_sending("yes", true));
-        assert!(worth_sending("open Safari", true));
-        assert!(worth_sending("Safari", false), "push-to-talk is always meant for Glide");
+        assert!(!worth_sending("um", true, false));
+        assert!(!worth_sending("  ", true, false));
+        assert!(worth_sending("stop", true, false));
+        assert!(worth_sending("yes", true, false));
+        assert!(worth_sending("open Safari", true, false));
+        assert!(worth_sending("Safari", false, false), "push-to-talk is always meant for Glide");
+        assert!(worth_sending("Down.", true, false), "an arrow key");
+        assert!(!worth_sending("right", true, false), "hands-free, a lone right is agreement");
+        assert!(!worth_sending("Right, right.", true, false));
+        assert!(worth_sending("right arrow", true, false));
+        assert!(worth_sending("right", false, false), "push-to-talk: meant for Glide");
+        assert!(worth_sending("Finish.", true, false));
+        assert!(worth_sending("Right.", true, true), "mid-game, a lone right is a move");
     }
 }

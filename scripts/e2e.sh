@@ -5,6 +5,7 @@
 #   scripts/e2e.sh app <filter>    app cases matching <filter>
 #   scripts/e2e.sh update          updating from the menu (GitHub, System Events: needs Accessibility)
 #   scripts/e2e.sh agent           real tasks on screen with the real agent (uses Claude; hands off the mouse)
+#   scripts/e2e.sh game            2048 by voice, to the end (real agent, Chrome profile of its own; ~20 min)
 # Needs Glide's Microphone permission for the certificate Glide is signed with (the
 # "Glide Local Signing" one, or GLIDE_SIGN_IDENTITY). The tests set the output volume to 70%,
 # quit and restart Glide, and put things back afterwards. Results: target/e2e/report.jsonl.
@@ -20,7 +21,7 @@ if [ "$suite" != voice ]; then
   GLIDE_SIGN_IDENTITY="$identity" scripts/bundle.sh debug >/dev/null
 fi
 
-tests=(); case "$suite" in voice) tests=(--test voice);; app) tests=(--test app);; update) tests=(--test update);; agent) tests=(--test agent);; *) tests=(--test voice --test app --test update --test agent);; esac
+tests=(); case "$suite" in voice) tests=(--test voice);; app) tests=(--test app);; update) tests=(--test update);; agent) tests=(--test agent);; game) tests=(--test game);; *) tests=(--test voice --test app --test update --test agent);; esac
 set +e
 cargo test -q --no-fail-fast -p glide-e2e "${tests[@]}" -- --ignored --test-threads=1 $filter
 status=$?
@@ -32,7 +33,7 @@ start = int(sys.argv[1]); rows = []
 for line in open("target/e2e/report.jsonl"):
     r = json.loads(line)
     if r["at"] >= start: rows.append(r)
-keys = ["accepted", "wer", "leaked_words", "loud_reports", "max_level", "onset_ms", "first_word_ms", "dropped_partials", "speech_end_to_final_ms", "end_of_speech_to_sent_ms", "heard", "sent"]
+keys = ["arrows", "keep_going_first_action_ms", "moves", "questions", "secs", "turns", "cost_usd", "reply", "accepted", "wer", "leaked_words", "loud_reports", "max_level", "onset_ms", "first_word_ms", "dropped_partials", "speech_end_to_final_ms", "end_of_speech_to_sent_ms", "heard", "sent"]
 for r in rows:
     m = r["m"]; bits = []
     for k in keys:

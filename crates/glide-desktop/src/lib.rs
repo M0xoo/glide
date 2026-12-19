@@ -41,4 +41,8 @@ pub trait Desktop: Send + Sync {
     fn keyboard_on_glide(&self) -> bool {
         false
     }
+    /// The app in front and its window's title, cheaply (no tree walk).
+    fn front(&self) -> Option<(String, Option<String>)> {
+        None
+    }
 }

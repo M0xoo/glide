@@ -201,15 +201,25 @@ are typed into the panel the way you would (⌥Space, the words, Return). Glide 
 did to `GLIDE_TRACE` (phases, tool calls, questions, answers); each case logs its time, tool
 calls, turns and cost.
 
+The `game` suite plays 2048 (play2048.co, in a Chrome window with a profile of its own) by voice:
+"down", "right arrow" and "left" said into the mic must each press that key, with no trip to the
+model, and "keep going" must have Glide play on until the game is over, without stopping to ask.
+It measures what you feel: from the end of your words to Glide's first key (about 0.3–0.5 s for an
+arrow, about 5 s for the agent's first move). The case's words are `say` recordings fed into the
+mic signal with the room left out, so someone talking nearby doesn't decide the result.
+
 ```sh
 scripts/e2e.sh            # everything (about 3 minutes; sets the volume to 70% and restarts Glide, then puts both back)
 scripts/e2e.sh voice      # the speech helper only
 scripts/e2e.sh update     # updating from the menu (downloads the latest release; the terminal needs Accessibility)
 scripts/e2e.sh agent      # real tasks on screen with the real agent (uses your Claude; hands off the mouse while it runs)
+scripts/e2e.sh game       # 2048 by voice to the end (real agent, 2–4 minutes, about $0.50 of usage)
 GLIDE_E2E_VIDEO=1 cargo test -p glide-e2e --test calibrate -- --ignored --nocapture   # your own voice, over a video
 ```
 
-They need Glide's Microphone permission for the certificate Glide is signed with.
+They need Glide's Microphone permission for the certificate Glide is signed with; `agent` and
+`game` also need Accessibility and Screen Recording (set `GLIDE_SIGN_IDENTITY` to the identity
+your granted Glide is signed with to reuse its permissions).
 
 ## License
 

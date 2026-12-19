@@ -41,6 +41,8 @@ pub enum VoiceEvent {
     Error { message: String, permission: bool },
     /// The recognizer process is gone.
     Exited,
+    /// Tests only: a recording fed into the mic started (`true`) or ended (`false`).
+    Injected { playing: bool },
 }
 
 /// One line of the helper's output.
@@ -63,6 +65,8 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
         "final" => VoiceEvent::Final { u, text: text("text"), loudness: loudness() },
         "ended" => VoiceEvent::Ended { u, finalize_ms: v["finalize_ms"].as_u64().unwrap_or(0) },
         "cancelled" => VoiceEvent::Cancelled { u },
+        "injecting" => VoiceEvent::Injected { playing: true },
+        "injected" => VoiceEvent::Injected { playing: false },
         "error" => VoiceEvent::Error { message: text("message"), permission: v["permission"].as_bool().unwrap_or(false) },
         _ => return None,
     })

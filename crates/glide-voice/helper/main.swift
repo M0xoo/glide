@@ -338,38 +338,81 @@ final class Feeder {
 /// into the mic. It plays once per process. Glide's end-to-end tests use it to check that the
 /// person is still heard while the Mac plays something, which can't be done with the speakers
 /// (whatever they play is cancelled).
+/// `GLIDE_VOICE_INJECT_DIR=/path` plays each `.aiff` a test drops in that folder (in name order,
+/// one at a time) as soon as it appears, then renames it `….played`: a conversation, said a turn
+/// at a time. With `GLIDE_VOICE_INJECT_SOLO=1` the room is left out: the mic signal is replaced
+/// by silence plus the recordings, so a case doesn't depend on who is talking nearby.
 final class Injector: @unchecked Sendable {
     static let shared: Injector? = {
-        guard let spec = ProcessInfo.processInfo.environment["GLIDE_VOICE_INJECT"], !spec.isEmpty else { return nil }
+        let env = ProcessInfo.processInfo.environment
+        if let dir = env["GLIDE_VOICE_INJECT_DIR"], !dir.isEmpty {
+            return Injector(url: nil, delay: 0, dir: URL(fileURLWithPath: dir))
+        }
+        guard let spec = env["GLIDE_VOICE_INJECT"], !spec.isEmpty else { return nil }
         let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
-        return Injector(url: URL(fileURLWithPath: parts[0]), delay: parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
+        return Injector(url: URL(fileURLWithPath: parts[0]), delay: parts.count > 1 ? Double(parts[1]) ?? 0 : 0, dir: nil)
     }()
 
-    private let url: URL
+    private let url: URL?
     private let delay: Double
+    private let dir: URL?
     private var samples: [Float] = []
     private var rate: Double = 0
     private var elapsed = 0
+    private var start = 0
+    private var playing = false
+    private var lastPoll = 0
+    private var clip = ""
     private let lock = NSLock()
+    private let solo = ProcessInfo.processInfo.environment["GLIDE_VOICE_INJECT_SOLO"] == "1"
 
-    init(url: URL, delay: Double) { self.url = url; self.delay = delay }
+    init(url: URL?, delay: Double, dir: URL?) { self.url = url; self.delay = delay; self.dir = dir }
 
     func mix(into buffer: AVAudioPCMBuffer) {
         lock.lock(); defer { lock.unlock() }
         guard let ch = buffer.floatChannelData else { return }
         let sr = buffer.format.sampleRate
-        if rate != sr { samples = Injector.load(url, at: sr); rate = sr }
-        let n = Int(buffer.frameLength), start = Int(delay * sr)
+        let n = Int(buffer.frameLength)
+        if solo {
+            let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
+            for i in 0..<n { ch[0][i * stride] = 0 }
+        }
+        if rate != sr {
+            rate = sr
+            if let url {
+                samples = Injector.load(url, at: sr); start = Int(delay * sr); playing = true; clip = url.lastPathComponent
+            }
+        }
+        if !playing, let dir, elapsed - lastPoll >= Int(0.05 * sr) {
+            lastPoll = elapsed
+            if let next = Injector.next(in: dir) {
+                samples = Injector.load(next, at: sr); start = elapsed; playing = true; clip = next.lastPathComponent
+                // Out of the queue whatever happens: a clip left in place would play again and again.
+                if (try? FileManager.default.moveItem(at: next, to: next.appendingPathExtension("played"))) == nil {
+                    try? FileManager.default.removeItem(at: next)
+                }
+            }
+        }
+        defer { elapsed += n }
+        guard playing else { return }
         let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
         for i in 0..<n {
             let t = elapsed + i - start
             if t >= 0, t < samples.count { ch[0][i * stride] += samples[t] }
         }
         // Tell the tests exactly when the "person" starts and stops talking.
-        if elapsed <= start, elapsed + n > start { emit(["type": "injecting"]) }
+        if elapsed <= start, elapsed + n > start { emit(["type": "injecting", "clip": clip]) }
         let end = start + samples.count
-        if elapsed <= end, elapsed + n > end { emit(["type": "injected"]) }
-        elapsed += n
+        if elapsed <= end, elapsed + n > end {
+            emit(["type": "injected", "clip": clip])
+            playing = false
+        }
+    }
+
+    /// The first recording waiting in `dir`.
+    private static func next(in dir: URL) -> URL? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { $0.hasSuffix(".aiff") }.sorted().first.map { dir.appendingPathComponent($0) }
     }
 
     /// The whole file as mono float samples at `rate`.

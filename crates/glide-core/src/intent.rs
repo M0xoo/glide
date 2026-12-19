@@ -54,6 +54,24 @@ pub fn classify(text: &str, ctx: IntentContext) -> Command {
     Command::Message(text.trim().to_string())
 }
 
+/// "keep going", "finish it", "play until it's over": the user wants the task carried all the
+/// way to its end (a game over, the last item), not a few more steps and a question.
+pub fn to_the_end(text: &str) -> bool {
+    let t = normalize(text).replace('’', "'").replace(',', "");
+    let t = t.as_str();
+    TO_THE_END.contains(&t) || TO_THE_END_ANYWHERE.iter().any(|p| t.contains(p))
+}
+
+const TO_THE_END: &[&str] = &[
+    "keep going", "keep playing", "continue", "carry on", "go on", "finish", "finish it", "finish this", "finish the game", "finish the task",
+    "finish the job", "keep at it", "play on", "don't stop", "keep it going", "do it all", "do them all", "play it out",
+];
+const TO_THE_END_ANYWHERE: &[&str] = &[
+    "keep going", "keep playing", "finish it", "finish the game", "until the end", "till the end", "to the very end", "until it ends",
+    "until it's over", "until it is over", "until game over", "until you win", "until you lose", "until you can't", "whole game",
+    "play to the end", "play it to the end", "don't stop", "do not stop", "without stopping", "until it's done", "until it is done", "until done",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,6 +101,17 @@ mod tests {
         assert_eq!(classify("send it", ctx), Command::Approve);
         assert_eq!(classify("stop", ctx), Command::Deny);
         assert_eq!(classify("change the subject first", ctx), Command::Message("change the subject first".into()));
+    }
+
+    #[test]
+    fn keep_going_means_to_the_end() {
+        for t in ["Keep going.", "finish it", "Finish the game!", "keep playing until it's over", "Play the whole game", "don't stop", "Continue."] {
+            assert!(to_the_end(t), "{t}");
+        }
+        // Moving through a document is not "until it's over".
+        for t in ["open Safari", "continue the email to Sam", "finish the sentence with thanks", "go", "scroll all the way down", "go to the end of the line", "move it to the end", "scroll all the way to the end"] {
+            assert!(!to_the_end(t), "{t}");
+        }
     }
 
     #[test]

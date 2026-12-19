@@ -118,22 +118,12 @@ fn apply(inner: &Inner, ev: AgentEvent) {
                 inner.update(|s| s.feed.push(FeedKind::Action, note));
             }
         }
-        AgentEvent::TurnEnd { ok, interrupted, text, .. } => inner.update(|s| {
-            s.narration.clear();
-            s.reply_due = false;
-            let asked = std::mem::take(&mut s.asked);
-            if let Some(reply) = s.last_reply.take().filter(|r| ok && !interrupted && quiet::worth_showing(r, asked)) {
-                s.show_reply(&reply);
+        AgentEvent::TurnEnd { ok, interrupted, text, .. } => {
+            if keep_going(inner, ok && !interrupted, &text) {
+                return;
             }
-            s.stage.driving = false;
-            s.stage.target = None;
-            if !ok && !interrupted && !text.is_empty() {
-                s.feed.push(FeedKind::Error, text);
-            }
-            if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
-                s.phase = Phase::Idle;
-            }
-        }),
+            turn_end(inner, ok, interrupted, text);
+        }
         AgentEvent::Error(e) => inner.update(|s| {
             if is_sign_in_problem(&e) {
                 s.phase = Phase::Offline { reason: "Sign in to Claude Code: run `claude` in Terminal, log in, then try again.".into() };
@@ -150,6 +140,63 @@ fn apply(inner: &Inner, ev: AgentEvent) {
             });
         }
     }
+}
+
+fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
+    inner.update(|s| {
+        s.narration.clear();
+        s.reply_due = false;
+        s.to_the_end = None;
+        let asked = std::mem::take(&mut s.asked);
+        // "Finished: game over, best tile 256" (after "keep going") is how it ended: an answer.
+        let reply = s.last_reply.take().map(|r| match r.trim_start().strip_prefix("Finished:") {
+            Some(rest) => (capitalized(rest.trim_start()), true),
+            None => (r, false),
+        });
+        if let Some((reply, _)) = reply.filter(|(r, finished)| ok && !interrupted && (*finished || quiet::worth_showing(r, asked))) {
+            s.show_reply(&reply);
+        }
+        s.stage.driving = false;
+        s.stage.target = None;
+        if !ok && !interrupted && !text.is_empty() {
+            s.feed.push(FeedKind::Error, text);
+        }
+        if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
+            s.phase = Phase::Idle;
+        }
+    });
+}
+
+/// The user asked for the task to be taken to its end ("keep going", "finish it") and the
+/// agent stopped early (a progress report, "shall I go on?"): send it back to work instead of
+/// ending the turn. Not when it says it's over, asks for something real (a review is open),
+/// or the user stopped it.
+fn keep_going(inner: &Inner, ok: bool, result: &str) -> bool {
+    // Without a session nothing can be sent: decide nothing, so the turn ends normally (and
+    // its reply is still shown).
+    let Some(session) = inner.session() else { return false };
+    let again = inner.update(|s| {
+        let last = s.last_reply.clone().unwrap_or_else(|| result.to_string());
+        let over = last.trim_start().starts_with("Finished") || quiet::says_over(&last);
+        let Some(left) = s.to_the_end.filter(|n| *n > 0) else { return false };
+        if !ok || over || s.is_paused() || s.review.is_some() || matches!(s.phase, Phase::Offline { .. }) {
+            return false;
+        }
+        s.to_the_end = Some(left - 1);
+        s.last_reply = None;
+        s.narration.clear();
+        s.phase = Phase::Thinking;
+        true
+    });
+    if again {
+        session.send(prompts::KEEP_GOING);
+    }
+    again
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 fn builtin_tool_note(name: &str) -> Option<&'static str> {

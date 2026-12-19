@@ -101,6 +101,40 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
     ToolOutput { is_error: report.failed, ..ToolOutput::text(text) }
 }
 
+/// Between repeated keys, so the app (a game's slide animation) takes each one.
+const KEY_GAP: Duration = Duration::from_millis(110);
+
+/// Press keys the user asked for by voice ("down", "left left up") straight away, without the
+/// agent: they go to the app in front, like the user's own keys would.
+pub fn press_keys(inner: &Inner, keys: &[&str]) -> Result<(), DesktopError> {
+    keys_off_panel(inner);
+    let started = std::time::Instant::now();
+    let was_paused = inner.read(|s| s.is_paused());
+    for (i, key) in keys.iter().enumerate() {
+        // The user took over the mouse or keyboard meanwhile: the rest would land under their hands.
+        if !was_paused && inner.read(|s| s.is_paused()) {
+            break;
+        }
+        if i > 0 {
+            std::thread::sleep(KEY_GAP);
+        }
+        let action = Action::Key { combo: (*key).to_string() };
+        inner.desktop.perform(&action)?;
+        if let Some(t) = &inner.trace {
+            t.action(&action.describe());
+        }
+        let now = inner.now_ms();
+        inner.update(|s| {
+            s.feed.push(FeedKind::Action, action.describe());
+            s.arrow_ms = Some(now);
+        });
+    }
+    if let Some(t) = &inner.trace {
+        t.tool("keys", &serde_json::json!({ "keys": keys }), started.elapsed().as_millis() as u64, false, "");
+    }
+    Ok(())
+}
+
 struct BatchReport {
     lines: Vec<String>,
     failed: bool,
@@ -137,10 +171,18 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
         };
         match done {
             Ok(note) => {
+                if let Some(t) = &inner.trace {
+                    t.action(&action.describe());
+                }
                 report.ran_any = true;
                 report.lines.push(format!("{}. {} — {note}", i + 1, action.describe()));
                 let pointer = inner.desktop.pointer();
+                let arrow = matches!(action, Action::Key { combo } if is_arrow(combo));
+                let now = inner.now_ms();
                 inner.update(|s| {
+                    if arrow {
+                        s.arrow_ms = Some(now);
+                    }
                     s.feed.push(FeedKind::Action, action.describe());
                     s.stage.cursor = Some(pointer);
                 });
@@ -154,6 +196,10 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
         }
     }
     report
+}
+
+fn is_arrow(combo: &str) -> bool {
+    matches!(combo.trim().to_lowercase().as_str(), "up" | "down" | "left" | "right" | "arrowup" | "arrowdown" | "arrowleft" | "arrowright")
 }
 
 /// The user typed their request into Glide's panel, so it may still have the keyboard: make it

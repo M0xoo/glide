@@ -1,6 +1,7 @@
 //! Glide's domain model. Pure data and rules, no I/O and no clocks (time comes in as
 //! milliseconds), so every rule here is unit-tested and shared by the engine and the UI.
 
+pub mod arrows;
 pub mod background;
 pub mod feed;
 pub mod gate;
@@ -14,14 +15,15 @@ pub mod task;
 pub mod quiet;
 pub mod voice;
 
+pub use arrows::{arrows_meant, spoken_arrows, unmistakable_arrows};
 pub use background::{BgStatus, BgTask};
 pub use feed::{Feed, FeedItem, FeedKind};
 pub use gate::InterjectionGate;
 pub use geometry::{Point, Rect};
-pub use intent::{classify, Command, IntentContext};
+pub use intent::{classify, to_the_end, Command, IntentContext};
 pub use names::join_names;
 pub use review::{Review, ReviewKind, Risk, Verdict};
 pub use snapshot::{Permissions, Phase, ProviderView, Reply, Snapshot};
 pub use stage::{Annotation, Caption, Stage};
 pub use task::{Step, StepStatus, Task, TaskStack};
-pub use voice::{turn_ends_after_ms, Transcript, VoiceState, VoiceView};
+pub use voice::{turn_ends_after_ms, turn_ends_after_ms_with, Transcript, VoiceState, VoiceView};

@@ -59,7 +59,15 @@ pub struct State {
     pub last_reply: Option<String>,
     /// The answer on show in the panel.
     pub reply: Option<Reply>,
+    /// The user said "keep going" / "finish it": how many more times Glide sends the agent
+    /// back to work when it ends a turn before the task is over.
+    pub to_the_end: Option<u32>,
+    /// When an arrow key last went out (engine clock), by the user's word or the agent's act.
+    pub arrow_ms: Option<u64>,
 }
+
+/// How long after an arrow key arrows count as in play.
+const ARROWS_IN_PLAY_MS: u64 = 120_000;
 
 /// How the mic is open.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -100,6 +108,11 @@ impl State {
     pub fn show_reply(&mut self, text: &str) {
         let id = self.next_id();
         self.reply = Some(Reply { id, text: text.trim().to_string() });
+    }
+
+    /// An arrow key went out a moment ago (a game, a list): a lone "right" is then a move.
+    pub fn arrows_in_play(&self, now_ms: u64) -> bool {
+        self.arrow_ms.is_some_and(|t| now_ms.saturating_sub(t) < ARROWS_IN_PLAY_MS)
     }
 
     pub fn is_paused(&self) -> bool {

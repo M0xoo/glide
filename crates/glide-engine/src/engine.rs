@@ -173,6 +173,7 @@ pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
             return false;
         }
         s.phase = Phase::Paused { took_over };
+        s.to_the_end = None;
         s.stage.driving = false;
         s.stage.target = None;
         s.narration.clear();

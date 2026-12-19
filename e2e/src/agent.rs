@@ -43,6 +43,21 @@ fn real_claude() -> PathBuf {
 impl AgentRun {
     /// Launch Glide with the real agent and wait until it's ready for a request.
     pub fn launch(label: &str) -> AgentRun {
+        Self::start(label, None)
+    }
+
+    /// Launch Glide with voice on (hands-free) and the test's "mouth": what [`AgentRun::say`]
+    /// says goes into the mic signal (`GLIDE_VOICE_INJECT_DIR`). Waits until it listens.
+    /// With `solo`, the room is left out of the mic signal (only what the case says is heard).
+    pub fn launch_voice(label: &str, solo: bool) -> AgentRun {
+        let r = Self::start(label, Some(solo));
+        let ready = r.wait_event(0, Duration::from_secs(60), |e| e["kind"] == "voice" && e["event"] == "ready");
+        assert!(ready.is_some(), "Glide's voice never got ready: {:?}", r.events());
+        std::thread::sleep(Duration::from_millis(800));
+        r
+    }
+
+    fn start(label: &str, voice: Option<bool>) -> AgentRun {
         let app = app_path();
         assert!(app.exists(), "{} is missing: run scripts/bundle.sh debug first", app.display());
         let user_had_glide = glide_running();
@@ -50,7 +65,8 @@ impl AgentRun {
         let dir = out_dir().join("agent").join(label);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("support")).unwrap();
-        std::fs::write(dir.join("support/settings.json"), json!({ "voice": false }).to_string()).unwrap();
+        std::fs::write(dir.join("support/settings.json"), json!({ "voice": voice.is_some() }).to_string()).unwrap();
+        std::fs::create_dir_all(dir.join("say")).unwrap();
         let trace = dir.join("trace.jsonl");
         let claude_log = dir.join("claude.jsonl");
         std::fs::write(&trace, "").unwrap();
@@ -64,6 +80,8 @@ impl AgentRun {
             .args(["--env", &format!("GLIDE_SUPPORT_DIR={}", dir.join("support").display())])
             .args(["--env", &format!("GLIDE_TRACE={}", trace.display())])
             .args(["--env", &format!("GLIDE_CLAUDE_BIN={}", wrapper.display())])
+            .args(["--env", &format!("GLIDE_VOICE_INJECT_DIR={}", dir.join("say").display())])
+            .args(["--env", &format!("GLIDE_VOICE_INJECT_SOLO={}", if voice == Some(true) { "1" } else { "0" })])
             .status()
             .unwrap();
         assert!(status.success(), "couldn't open {}", app.display());
@@ -101,6 +119,34 @@ impl AgentRun {
         let sent = wait_for(Duration::from_secs(5), || self.events()[mark..].iter().any(|e| e["kind"] == "submit").then_some(()));
         assert!(sent.is_some(), "Glide didn't receive {text:?}");
         mark
+    }
+
+    /// Say `text` to Glide (a `say` recording fed into the mic). Returns the trace index from
+    /// before it was said and the time (ms since 1970) the speech ended.
+    pub fn say(&self, text: &str) -> (usize, u64) {
+        let mark = self.events().len();
+        let n = std::fs::read_dir(self.dir.join("say")).map(|d| d.count()).unwrap_or(0);
+        let part = self.dir.join("say").join(format!("{n:03}.part"));
+        run("say", &["-o", part.to_str().unwrap(), "--file-format=AIFF", text]);
+        std::fs::rename(&part, part.with_extension("aiff")).unwrap();
+        let end = self.wait_event(mark, Duration::from_secs(30), |e| e["kind"] == "voice" && e["event"] == "injected");
+        let end = end.unwrap_or_else(|| panic!("the recording of {text:?} never played"));
+        // What Glide heard is the user's words, not a stray submission.
+        if let Some(sent) = self.wait_event(mark, Duration::from_secs(10), |e| e["kind"] == "submit") {
+            self.typed.lock().unwrap().push(sent["text"].as_str().unwrap_or_default().to_string());
+        }
+        (mark, end["t"].as_u64().unwrap_or(0))
+    }
+
+    /// The first thing Glide did on screen after `mark` (a key, a click, …) and when (ms since 1970).
+    pub fn first_action(&self, mark: usize, timeout: Duration) -> Option<(String, u64)> {
+        let e = self.wait_event(mark, timeout, |e| e["kind"] == "action")?;
+        Some((e["what"].as_str().unwrap_or("?").to_string(), e["t"].as_u64()?))
+    }
+
+    /// What Glide sent on as the user's words after `mark`.
+    pub fn submitted(&self, mark: usize) -> Vec<String> {
+        self.events().get(mark..).unwrap_or_default().iter().filter(|e| e["kind"] == "submit").filter_map(|e| e["text"].as_str().map(str::to_string)).collect()
     }
 
     /// Wait until the agent is done with the request typed at `mark`: it worked, and is now
@@ -264,4 +310,69 @@ pub fn textedit_text() -> String {
 pub fn osascript(script: &str) -> Option<String> {
     let out = Command::new("osascript").args(["-e", script]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// A Chrome window of its own (a fresh profile under `target/e2e`), so a case never touches
+/// the user's browser, tabs or sign-ins. Quit when dropped.
+pub struct Browser {
+    profile: PathBuf,
+}
+
+impl Browser {
+    pub fn open(label: &str, url: &str) -> Browser {
+        let profile = out_dir().join("chrome").join(label);
+        let _ = std::fs::remove_dir_all(&profile);
+        std::fs::create_dir_all(&profile).unwrap();
+        let b = Browser { profile };
+        b.quit();
+        run(
+            "open",
+            &[
+                "-na",
+                "Google Chrome",
+                "--args",
+                &format!("--user-data-dir={}", b.profile.display()),
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-features=Translate",
+                "--window-size=1200,900",
+                url,
+            ],
+        );
+        let up = wait_for(Duration::from_secs(20), || b.pid());
+        assert!(up.is_some(), "Chrome didn't start");
+        std::thread::sleep(Duration::from_secs(3));
+        b.front();
+        b
+    }
+
+    /// The browser's main process.
+    fn pid(&self) -> Option<u32> {
+        let out = Command::new("pgrep").args(["-f", &format!("Google Chrome --user-data-dir={}", self.profile.display())]).output().ok()?;
+        String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse().ok()
+    }
+
+    /// Bring this window to the front (an app opened from a background process stays behind
+    /// the user's) and check it is: the case's keys must go to the game, not the user's apps.
+    pub fn front(&self) {
+        let pid = self.pid().expect("Chrome isn't running");
+        let script = format!("tell application \"System Events\" to set frontmost of (first process whose unix id is {pid}) to true");
+        let front = wait_for(Duration::from_secs(10), || {
+            let _ = osascript(&script);
+            std::thread::sleep(Duration::from_millis(300));
+            let now = osascript("tell application \"System Events\" to get unix id of first process whose frontmost is true")?;
+            (now.trim() == pid.to_string()).then_some(())
+        });
+        assert!(front.is_some(), "couldn't bring the test's Chrome to the front");
+    }
+
+    fn quit(&self) {
+        let _ = Command::new("pkill").args(["-f", &format!("user-data-dir={}", self.profile.display())]).status();
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.quit();
+    }
 }

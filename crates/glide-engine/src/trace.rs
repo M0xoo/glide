@@ -51,6 +51,25 @@ impl Trace {
         self.write(json!({ "kind": "submit", "text": text }));
     }
 
+    /// Hands-free, the turn ended: the words so far and how long the user had been quiet.
+    pub fn heard(&self, text: &str, quiet_ms: u64) {
+        self.write(json!({ "kind": "heard", "text": text, "quiet_ms": quiet_ms }));
+    }
+
+    /// A voice event worth timing (the test's recording ended, the recognizer finalized).
+    pub fn voice(&self, event: &str, text: Option<&str>, ms: Option<u64>) {
+        self.write(json!({ "kind": "voice", "event": event, "text": text, "ms": ms }));
+    }
+
+    /// Glide did something on screen (a key, a click), as it happened.
+    pub fn action(&self, what: &str) {
+        self.write(json!({ "kind": "action", "what": what }));
+    }
+
+    pub fn error(&self, message: &str) {
+        self.write(json!({ "kind": "error", "message": message }));
+    }
+
     pub fn tool(&self, name: &str, args: &Value, ms: u64, error: bool, result: &str) {
         let result: String = result.chars().take(RESULT_CHARS).collect();
         self.write(json!({ "kind": "tool", "name": name, "args": args, "ms": ms, "error": error, "result": result }));

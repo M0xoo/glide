@@ -7,6 +7,8 @@ mod plan;
 mod schema;
 mod talk;
 
+pub use desk::press_keys;
+
 use crate::inner::Inner;
 use glide_mcp::{ToolDef, ToolHandler, ToolOutput};
 use serde_json::Value;

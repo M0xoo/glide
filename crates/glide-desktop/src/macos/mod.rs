@@ -95,6 +95,19 @@ impl Desktop for MacDesktop {
         permissions::request();
     }
 
+    fn front(&self) -> Option<(String, Option<String>)> {
+        if !self.permissions().accessibility {
+            return None;
+        }
+        // Launch Services first: Glide's panel can hold the keyboard without being in front.
+        // Never Glide itself: asking its own UI from the thread that serves it waits out the
+        // accessibility timeout (and Glide in front says nothing about the user's app).
+        let pid = apps::frontmost_pid().filter(|p| *p != std::process::id() as i32)?;
+        let app = Ax::application(pid);
+        let window = app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow"));
+        Some((app.string("AXTitle")?, window.and_then(|w| w.string("AXTitle")).filter(|t| !t.is_empty())))
+    }
+
     fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
         self.require_accessibility()?;
         let screen = self.screen();

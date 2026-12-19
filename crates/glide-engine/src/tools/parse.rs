@@ -39,6 +39,8 @@ pub fn action(a: &Value) -> Result<Action, String> {
         "open_url" => Action::OpenUrl { url: text("url")? },
         "open_app" => Action::OpenApp { name: text("name")? },
         "wait" => Action::Wait { ms: a["ms"].as_u64().unwrap_or(500) },
+        // {"do": "left"}, {"do": "cmd+t"}: a key named as the action.
+        other if other.chars().count() > 1 && glide_desktop::keys::parse(other).is_ok() => Action::Key { combo: other.to_string() },
         other => return Err(format!("unknown action \"{other}\"")),
     })
 }
@@ -54,6 +56,13 @@ fn target(v: &Value) -> Option<Target> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_key_named_as_the_action_is_that_key() {
+        assert_eq!(action(&json!({"do": "left"})).unwrap(), Action::Key { combo: "left".into() });
+        assert_eq!(action(&json!({"do": "cmd+t"})).unwrap(), Action::Key { combo: "cmd+t".into() });
+        assert!(action(&json!({"do": "frobnicate"})).is_err());
+    }
 
     #[test]
     fn a_stray_character_in_the_action_name_is_forgiven() {

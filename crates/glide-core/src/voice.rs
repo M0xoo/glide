@@ -45,6 +45,11 @@ impl VoiceView {
 /// - trailing off ("and", "to", "the", "um", a comma): long; more is coming;
 /// - anything else (no punctuation yet, the recognizer still catching up): in between.
 pub fn turn_ends_after_ms(text: &str) -> u64 {
+    turn_ends_after_ms_with(text, false)
+}
+
+/// [`turn_ends_after_ms`], knowing whether arrow keys are in play (a lone "right" is then a move).
+pub fn turn_ends_after_ms_with(text: &str, arrows_in_play: bool) -> u64 {
     let text = text.trim();
     let last = text.split_whitespace().last().unwrap_or_default();
     let bare = last.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
@@ -58,12 +63,18 @@ pub fn turn_ends_after_ms(text: &str) -> u64 {
     if text.ends_with([',', ';', ':', '-', '–', '—']) || text.ends_with("...") || text.ends_with('…') || TRAILING.contains(&bare.as_str()) {
         return TRAILING_MS;
     }
+    // "down", "right, arrow": a key to press, complete as said, and in a game every
+    // moment counts. Said on, "down… and open Mail", the rest is its own turn.
+    if crate::arrows_meant(text, arrows_in_play) {
+        return ARROW_MS;
+    }
     if text.ends_with(['.', '!', '?']) {
         return SENTENCE_MS;
     }
     OPEN_MS
 }
 
+const ARROW_MS: u64 = 450;
 const COMMAND_MS: u64 = 700;
 const SENTENCE_MS: u64 = 1_100;
 const OPEN_MS: u64 = 1_700;
@@ -171,6 +182,10 @@ mod turn_tests {
         assert_eq!(wait("Open Safari and search for the weather."), 1_100);
         assert_eq!(wait("What's on my calendar today?"), 1_100);
         assert_eq!(wait("open safari"), 1_700, "no punctuation yet: the recognizer may still be catching up");
+        assert_eq!(wait("down"), 450, "an arrow key");
+        assert_eq!(wait("Right, arrow"), 450);
+        assert_eq!(wait("down and"), 2_800, "more is coming");
+        assert_eq!(wait("Right."), 1_100, "also agreement, or \u{201c}Right, so…\u{201d}: no hurry");
     }
 
     #[test]

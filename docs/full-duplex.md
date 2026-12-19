@@ -125,6 +125,27 @@ ended while the user still had words to say, from the later words in the log) an
 saved, before it ships. This follows the rule from the last regressions: real speech first,
 synthetic clips second.
 
+**Result on the user's own speech (Dec 20, 2026): not turned on.** About 5 minutes of real
+use: 27 sent turns, 25 turn ends and 28 mid-thought pauses in the recording
+(`examples/turn_replay`). Glide's learned waits had already come down to a median of 1.1 s
+(mean 1.26 s) after a finished turn, so there was less to save than the earlier 1.7 s
+suggested. And this user's mid-thought pauses often *sound* finished: the model was ≥ 0.9
+sure at 11 of the 28, for example "Go to flash score and gro…" (0.93, then 670 ms of quiet)
+and "…getting much better and faster" (0.96, 1.2 s, then "especially…").
+
+| θ | wait | turns sped up | saved | cut-offs |
+|---|---|---|---|---|
+| 0.9 | 400 ms | 6 of 25 | 4.3 s | 5 |
+| 0.95 | 300 ms | 4 of 25 | 3.3 s | 1 |
+| 0.95 | 600 ms | 4 of 25 | 2.1 s | 1 |
+
+No setting saves time without cutting the user off, which is the one thing that must not
+happen, so `Settings::smart_turn` stays off. The wiring and the replay stay in the tree:
+a newer model, or a few days of the user's speech showing otherwise, can be checked the
+same way in a minute. With the current rule, words said just after a turn ends still
+join it ("Okay" + "open notes" went as one request), and nothing was split in this
+session.
+
 ### 2. Score the quiet e2e like Full-Duplex-Bench
 
 Add **takeover rate** and **latency after the real end** to `scripts/e2e.sh quiet`: clips

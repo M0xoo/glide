@@ -31,6 +31,7 @@ serde_json = "1"
 base64 = "0.22"
 tiny_http = "0.12"
 rune = { git = "https://github.com/anomalyco/rune", rev = "222767328379a55b5e55a9f2b671f54f5a777eda" }
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "222767328379a55b5e55a9f2b671f54f5a777eda" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

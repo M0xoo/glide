@@ -1,5 +1,6 @@
-//! The panel: one slim line at the bottom of the screen. A status dot (drag it to move the
-//! panel), the input, and at most a couple of buttons for whatever needs the user right now.
+//! The panel: one slim line at the bottom of the screen. A status dot, the input, and at most
+//! a couple of buttons for whatever needs the user right now. A long drag anywhere on it moves
+//! it (`crate::drag`).
 //! Everything else happens on the user's screen (the stage).
 
 mod composer;
@@ -132,7 +133,6 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
         .box_shadow(Shadow::core_animation(0.0, 0.5, 1.5, theme::BLACK.alpha(0.35)))
         .box_shadow(Shadow::core_animation(0.0, 10.0, 24.0, theme::BLACK.alpha(0.4)))
         .system_material(SystemMaterial::Glass)
-        .window_drag_only()
         .motion(theme::SNAPPY)
         .on_screen_layout(|s: &mut Panel, [x, y, w, h]: [f32; 4]| {
             let frame = Some(Rect::new(f64::from(x), f64::from(y), f64::from(w), f64::from(h)));

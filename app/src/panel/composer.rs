@@ -24,7 +24,7 @@ pub fn view(s: &Panel) -> El {
         .single_line()
         .on_edit(|s: &mut Panel| &mut s.draft)
         .on_submit(submit);
-    col().key("composer-box").grow(1.0).shrink().py(4.0).no_window_drag().child(field)
+    col().key("composer-box").grow(1.0).shrink().py(4.0).no_window_drag().on_layout(|_: &mut Panel, r: [f32; 4]| crate::drag::set_input_rect(r)).child(field)
 }
 
 /// Line breaks (from a paste) as spaces, runs of whitespace as one.

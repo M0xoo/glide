@@ -78,6 +78,7 @@ dependencies = [
  "glide-update",
  "pulldown-cmark",
  "rune",
+ "rune-objc",
 ]
 
 [[package]]

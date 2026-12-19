@@ -7,6 +7,7 @@ description = "Glide: a live computer-use agent for macOS on the subscription yo
 
 [dependencies]
 rune = { workspace = true }
+rune-objc = { workspace = true }
 glide-core = { workspace = true }
 glide-engine = { workspace = true }
 glide-desktop = { workspace = true }

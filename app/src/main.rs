@@ -10,6 +10,7 @@
 
 mod displays;
 mod dock;
+mod drag;
 mod markdown;
 mod menubar;
 mod panel;
@@ -143,6 +144,7 @@ fn main() {
             });
         }
         dock::start(panel.clone(), screen_size, home);
+        drag::install(|| PANEL.get().and_then(|p| p.window_number()));
         let _ = PANEL.set(panel);
         vec![WindowSpec::from_app("glide", app)]
     });

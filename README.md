@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-Glide.dmg-8f9bff?style=for-the-badge&logo=apple&logoColor=white" alt="Download Glide for Mac (.dmg)" height="44"></a>
   <br>
-  <sub>macOS 26+ · Apple silicon · signed and notarized · <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.zip">.zip</a> · <a href="https://mokh.xyz/glide/">website</a></sub>
+  <sub>macOS 26+ · Apple silicon · signed and notarized · <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.zip">.zip</a> · <a href="https://github.com/M0xoo/glide/releases/latest">what's new</a> · <a href="https://mokh.xyz/glide/">website</a></sub>
 </p>
 
 # Glide
@@ -33,6 +33,10 @@ on [Rune](https://github.com/anomalyco/rune).
   to talk. Speech is recognized on your Mac. Glide waits for you to finish your thought before
   acting: a pause after "open Safari and…" doesn't send half an instruction. While you talk,
   Glide holds its next action, so it never clicks something you're telling it not to.
+- **It hears you, not your Mac or your room.** What the Mac plays (a video, music, a call) is
+  cancelled out of the mic, and hands-free, words count only when they were said at the Mac: a
+  TV or people talking across the room never become a request. The numbers behind it are in
+  [docs/voice-measurements.md](docs/voice-measurements.md).
 - **Corrections land where they belong.** "No, Tuesday", "also a window seat" and "forget the
   hotel" change the plan in flight instead of starting a new task.
 - **Answers in full.** When the answer isn't on screen (a price, a finding, a summary), Glide

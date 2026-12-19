@@ -97,7 +97,9 @@ impl Vocab {
                 }
             }
             self.entries.push(Entry { text: meant.to_string(), kind: Kind::Learned, words, key, letters, anywhere });
-            if i < LEARNED_NAMES {
+            // A name like those on screen only once corrected more than once: as a label it
+            // matches anything that sounds like it ("bug" for a once-learned "bag").
+            if anywhere && i < LEARNED_NAMES {
                 self.add(Kind::Label, [meant]);
             }
         }
@@ -283,8 +285,8 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
         return None;
     }
     // Said exactly: always a match (it keeps its words from being "corrected" into
-    // something else), and changes nothing but how it's written.
-    // Not a learned word: said exactly as heard, it still changes the word, so only where it may.
+    // something else), and changes nothing but how it's written. Not so a learned word: said
+    // exactly as it was heard, it still becomes another word, so only where it may.
     if w.letters == e.letters && e.kind != Kind::Learned {
         return Some(1.0);
     }
@@ -326,7 +328,9 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
     }
     // A one-word key or command said alone goes out as a key press, and one-syllable
     // words sound alike ("Dan", "Don", "town" all key as "down"): match it by spelling.
-    let sim = if e.words == 1 && matches!(e.kind, Kind::Key | Kind::Command) {
+    // So is a short learned word: "big" learned as "bag" isn't "bug".
+    let by_spelling = e.words == 1 && (matches!(e.kind, Kind::Key | Kind::Command) || e.kind == Kind::Learned && e.letters.len() <= 4);
+    let sim = if by_spelling {
         ratio(&w.letters, &e.letters, row)
     } else {
         similarity(&w.letters, &w.key, e, row)
@@ -610,6 +614,10 @@ mod tests {
         assert_eq!(fix("Make the text big please"), "Make the text big please");
         assert_eq!(fix("Click big."), "Click bag.");
         assert_eq!(fix("That's a big file."), "That's a big file.");
+        // Nor do other words that sound like what was meant: once isn't enough to make "bag" a
+        // name ("bug" and "bag" differ only in a vowel).
+        assert_eq!(fix("Open the bug tracker."), "Open the bug tracker.");
+        assert_eq!(fix("Click beg."), "Click beg.");
         // Other mishearings of the learned word match after an action word, like a label.
         assert_eq!(fix("Open Mokless."), "Open Mokhles.");
         // Only close to how it was heard: "Moe called" stays.

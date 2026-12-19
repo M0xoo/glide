@@ -13,7 +13,11 @@ network wait to a request.
   Figma", "I meant TextEdit", "not sigma, Figma", "Figma, not sigma"; a lost "no" or a comma
   after "said" are fine), Glide finds the misheard words in that request by sound and keeps
   `heard → meant` (`glide_core::learn`). From then on the heard words become what was meant
-  wherever they're said, before anything else sees them (`Vocab::add_learned`). A pair said the
+  before anything else sees them (`Vocab::add_learned`): where a name goes ("open sigma",
+  "click sigma", or said on its own) after one correction, and anywhere once corrected twice,
+  so one "no, I said bag" doesn't turn every "big" into "bag". Short one-word ones match by
+  spelling, so "big" never takes "bug" with it. A change of mind ("Monday", then "no, I said
+  Tuesday") isn't learned: what was misheard must sound like what was meant. A pair said the
   other way round undoes it; a pair corrected to something else is replaced; unused pairs go
   after 90 days; at most 500 are kept.
 - **Where they live.** `~/Library/Application Support/Glide/learned-words.tsv`, one
@@ -52,6 +56,9 @@ handful of them, not all; only the 50 most used also count as names on screen
 - Quiet e2e (`scripts/e2e.sh quiet`), real recognizer on recorded speech: "Open Sigma.", "No, I
   said Figma.", "Open Sigma." → the third goes out as "Open figma.". It caught two real
   recognizer quirks: the "No" dropped ("..., I said figma.") and "I said, figma."
+- Review, two rounds, every finding fixed with a failing test first: changes of mind learned as
+  mishearings, the log's trim panicking inside a UTF-8 character, a typed correction overwriting
+  hand edits, and a word corrected once spreading to its sound-alikes ("big" → "bug").
 
 ## Next (from the research, in order)
 

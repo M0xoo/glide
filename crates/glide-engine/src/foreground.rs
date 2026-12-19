@@ -146,6 +146,9 @@ fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
     inner.update(|s| {
         s.narration.clear();
         s.reply_due = false;
+        // Words the user said mid-task that arrived as the turn ended are what the agent's
+        // next turn starts from: whatever it plans then has heard them.
+        s.gate.reset();
         s.to_the_end = None;
         let asked = std::mem::take(&mut s.asked);
         // "Finished: game over, best tile 256" (after "keep going") is how it ended: an answer.
@@ -214,6 +217,49 @@ fn is_sign_in_problem(e: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::inner::Inner;
+    use std::sync::Arc;
+
+    struct NoScreen;
+
+    impl glide_desktop::Desktop for NoScreen {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+            None
+        }
+        fn perform(&self, _: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn pointer(&self) -> glide_core::Point {
+            Default::default()
+        }
+        fn screen(&self) -> glide_core::Rect {
+            Default::default()
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn words_said_as_a_turn_ends_are_the_next_turns_start() {
+        // Measured (agent e2e): the agent finished typing twelve months, then "actually, only
+        // the first three" arrived; its fix, planned after reading that, was refused as stale.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        inner.update(|s| s.gate.note("actually, only the first three months"));
+        super::turn_end(&inner, true, false, String::new());
+        assert_eq!(inner.update(|s| s.gate.check_action()), Ok(()), "the fix goes ahead");
+    }
+
     #[test]
     fn spots_sign_in_errors() {
         assert!(super::is_sign_in_problem("Not logged in · Please run /login"));

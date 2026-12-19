@@ -148,6 +148,36 @@ impl Transcript {
         parts.join(" ")
     }
 
+    /// How many settled pieces there are.
+    pub fn pieces(&self) -> usize {
+        self.settled.len()
+    }
+
+    /// What came after the first `n` settled pieces: the words not yet accounted for.
+    pub fn after(&self, n: usize) -> Transcript {
+        self.except(std::slice::from_ref(&(0..n)))
+    }
+
+    /// The words without the settled pieces in `covered` (ranges of piece indexes).
+    pub fn except(&self, covered: &[std::ops::Range<usize>]) -> Transcript {
+        let settled = self.settled.iter().enumerate().filter(|(i, _)| !covered.iter().any(|r| r.contains(i))).map(|(_, p)| p.clone()).collect();
+        Transcript { settled, volatile: self.volatile.clone() }
+    }
+
+    /// `other`'s words after these, its pieces kept as they are (its unsettled tail as one more).
+    pub fn append(&mut self, other: Transcript) {
+        self.volatile.clear();
+        self.settled.extend(other.settled);
+        if !other.volatile.is_empty() {
+            self.settled.push(vec![other.volatile]);
+        }
+    }
+
+    /// Words, all of them settled (nothing the recognizer may still revise).
+    pub fn is_settled(&self) -> bool {
+        !self.settled.is_empty() && self.volatile.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.settled.is_empty() && self.volatile.is_empty()
     }
@@ -183,6 +213,23 @@ mod tests {
         t.settle("And search for Porto.");
         assert_eq!(t.take(), "Open Safari. And search for Porto.");
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn what_came_after_some_pieces_keeps_its_own_readings() {
+        let mut t = Transcript::default();
+        t.settle_with("Open Mail.", &["Open the mule.".into()]);
+        t.settle_with("Click Pull requests.", &["Click pull request.".into()]);
+        t.guess("then");
+        let rest = t.after(1);
+        assert_eq!(rest.readings(), vec!["Click Pull requests. then", "Click pull request. then"]);
+        assert_eq!(t.after(5).text(), "then", "past the settled pieces: only the tail");
+        let mut closing = Transcript::default();
+        closing.settle("Stop.");
+        closing.append(t);
+        assert_eq!(closing.pieces(), 4, "the tail joins as a piece of its own");
+        assert_eq!(closing.after(2).text(), "Click Pull requests. then");
+        assert_eq!(closing.except(&[0..1, 2..3]).text(), "Open Mail. then", "two sentences that went early");
     }
 
     #[test]

@@ -73,7 +73,9 @@ fn message(inner: &Arc<Inner>, text: &str) {
     let Some(session) = inner.session() else { return };
     // A new request: say what's in front, so the model can often act without looking first.
     let front = if was.is_busy() { None } else { inner.desktop.front() };
-    let outgoing = inner.update(|s| match was {
+    // The phase as it is now, not as read above: a turn that ended meanwhile reset the gate, and
+    // a note made after that would hold up the next turn's first action.
+    let outgoing = inner.update(|s| match s.phase.clone() {
         ref p if p.is_busy() => {
             s.gate.note(text);
             // A reply to a question ("what are you doing?") may be worth showing; to a

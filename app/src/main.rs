@@ -123,11 +123,14 @@ fn main() {
         menubar::install(engine.as_ref().map(|(e, _)| e.clone()), show_panel);
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stages.clone()));
-            // Hiding resigns the keyboard; showing again doesn't take it back.
+            // Hiding resigns the keyboard; showing again doesn't take it back. Shown again only
+            // once the hide has happened: requests in one turn are merged, so a show right after
+            // the hide cancels it and the panel keeps the keys (Glide's typing went into it).
             let p = panel.clone();
             engine.on_release_keys(move || {
                 p.hide();
-                p.show();
+                let again = p.clone();
+                p.after_hidden(move |_, _| again.show());
             });
             engine.start();
             stages.fit(&rune::displays());

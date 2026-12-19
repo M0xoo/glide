@@ -10,7 +10,32 @@ pub fn actions(args: &Value) -> Result<Vec<Action>, String> {
     if list.is_empty() {
         return Err("`actions` is empty".into());
     }
-    list.iter().enumerate().map(|(i, a)| action(a).map_err(|e| format!("action {}: {e}", i + 1))).collect()
+    list.iter()
+        .enumerate()
+        .filter(|(_, a)| looks_at(a).is_none())
+        .map(|(i, a)| action(a).map_err(|e| format!("action {}: {e}", i + 1)))
+        .collect()
+}
+
+/// A look at the screen put in the batch (`{"do": "screenshot"}`, `{"do": "observe"}`): not an
+/// action, but what the model wants back after the actions. Rejecting it cost a round trip to
+/// the model (~1.3 s) for nothing. `Some(true)` for a screenshot.
+pub fn looks_at(a: &Value) -> Option<bool> {
+    match a["do"].as_str()?.trim() {
+        "screenshot" | "take_screenshot" => Some(true),
+        "observe" => Some(false),
+        _ => None,
+    }
+}
+
+/// Does the batch ask for the screen's elements (`{"do": "observe"}`)?
+pub fn wants_observation(args: &Value) -> bool {
+    args["actions"].as_array().is_some_and(|l| l.iter().any(|a| looks_at(a) == Some(false)))
+}
+
+/// Does the batch end with a look at the screen, and with a screenshot?
+pub fn wants_screenshot(args: &Value) -> bool {
+    args["actions"].as_array().is_some_and(|l| l.iter().any(|a| looks_at(a) == Some(true)))
 }
 
 pub fn action(a: &Value) -> Result<Action, String> {
@@ -56,6 +81,16 @@ fn target(v: &Value) -> Option<Target> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_look_at_the_screen_in_a_batch_comes_back_after_it() {
+        let args = serde_json::json!({ "actions": [{ "do": "key", "keys": "return" }, { "do": "screenshot" }] });
+        assert_eq!(actions(&args).unwrap().len(), 1, "the screenshot isn't an action");
+        assert!(wants_screenshot(&args));
+        let observe = serde_json::json!({ "actions": [{ "do": "key", "keys": "return" }, { "do": "observe" }] });
+        assert_eq!(actions(&observe).unwrap().len(), 1);
+        assert!(!wants_screenshot(&observe), "an observation comes back anyway");
+    }
 
     #[test]
     fn a_key_named_as_the_action_is_that_key() {

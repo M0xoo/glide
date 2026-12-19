@@ -11,8 +11,14 @@ use std::time::Duration;
 
 /// Screenshots wider than this cost more tokens than they help.
 const SCREENSHOT_MAX_WIDTH: u32 = 1440;
-/// Let the app react before reading the screen back.
-const SETTLE: Duration = Duration::from_millis(180);
+/// Let the app react before reading the screen back: until it holds still this long…
+const SETTLE_QUIET: Duration = Duration::from_millis(100);
+/// After typing, before the next action: until the field holds still this long…
+const TYPED_QUIET: Duration = Duration::from_millis(150);
+/// …or this long at most.
+const TYPED_MAX: Duration = Duration::from_millis(800);
+/// …but no longer than this (a page still loading is observed as it is).
+const SETTLE_MAX: Duration = Duration::from_millis(600);
 
 pub fn observe(inner: &Inner, args: &Value) -> ToolOutput {
     inner.update(|s| s.stage.driving = true);
@@ -91,14 +97,22 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
         }
     });
     let mut text = report.lines.join("\n");
-    if args["observe_after"].as_bool() != Some(false) && report.ran_any {
-        std::thread::sleep(SETTLE);
+    // A look asked for in the batch (`{"do": "observe"}`) is taken even when nothing else ran.
+    if (args["observe_after"].as_bool() != Some(false) && report.ran_any) || parse::wants_observation(args) {
+        inner.desktop.settle(SETTLE_QUIET, SETTLE_MAX);
         match observation(inner, &ObserveOptions::default()) {
             Ok(o) => text = format!("{text}\n\nNow:\n{o}"),
             Err(e) => text = format!("{text}\n\n(Couldn't observe: {e})"),
         }
     }
-    ToolOutput { is_error: report.failed, ..ToolOutput::text(text) }
+    let mut out = ToolOutput { is_error: report.failed, ..ToolOutput::text(text) };
+    if parse::wants_screenshot(args) {
+        out = match screenshot(inner) {
+            s if s.is_error => out.with(Content::Text(s.first_text().to_string())),
+            s => s.content.into_iter().fold(out, ToolOutput::with),
+        };
+    }
+    out
 }
 
 /// Between repeated keys, so the app (a game's slide animation) takes each one.
@@ -162,7 +176,8 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
             report.failed = true;
             break;
         }
-        if matches!(action, Action::Type { .. } | Action::Key { .. }) {
+        // An app opened while Glide has the keyboard can't come forward either.
+        if matches!(action, Action::Type { .. } | Action::Key { .. } | Action::OpenApp { .. }) {
             keys_off_panel(inner);
         }
         let done = match action {
@@ -186,6 +201,11 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
                     s.feed.push(FeedKind::Action, action.describe());
                     s.stage.cursor = Some(pointer);
                 });
+                // Typed text lands as the app takes it (a path field completing as it goes): a
+                // Return pressed before it has does nothing, and costs the model a round trip.
+                if matches!(action, Action::Type { .. }) && i + 1 < actions.len() {
+                    inner.desktop.settle(TYPED_QUIET, TYPED_MAX);
+                }
             }
             Err(e) => {
                 report.lines.push(format!("{}. {} — FAILED: {e}. Stopped here.", i + 1, action.describe()));
@@ -207,19 +227,42 @@ fn is_arrow(combo: &str) -> bool {
 /// send them as if the user had said them).
 fn keys_off_panel(inner: &Inner) {
     let on_glide = || inner.read(|s| s.panel_has_keys) || inner.desktop.keyboard_on_glide();
+    let note = |stage: &str| {
+        if let Some(t) = &inner.trace {
+            t.keys(stage, inner.read(|s| s.panel_has_keys), inner.desktop.keyboard_on_glide());
+        }
+    };
     if !on_glide() {
         return;
     }
+    note("on Glide");
     wait_for_panel_typing(inner);
     if let Some(release) = inner.release_keys.get() {
         release();
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(15));
-            if !on_glide() {
-                break;
-            }
+        let off = wait_off_glide(&on_glide, 10);
+        note("panel hidden and shown");
+        if off {
+            return;
         }
     }
+    // Hiding the panel let go of the key window, but Glide is still the active app (it's in the
+    // Dock): hand activation to the app the user was in.
+    let handed = inner.desktop.hand_keys_back();
+    if handed {
+        wait_off_glide(&on_glide, 30);
+    }
+    note(if handed { "handed to the user's app" } else { "couldn't hand them back" });
+}
+
+/// Polls (every 15 ms, `tries` times) until the keyboard is off Glide. Whether it is.
+fn wait_off_glide(on_glide: &impl Fn() -> bool, tries: u32) -> bool {
+    for _ in 0..tries {
+        std::thread::sleep(Duration::from_millis(15));
+        if !on_glide() {
+            return true;
+        }
+    }
+    !on_glide()
 }
 
 /// How long the panel must have been quiet before Glide takes its keyboard away.

@@ -118,7 +118,11 @@ impl GlideApp {
                 // Notes Glide puts before them ("[Meanwhile] …") go too.
                 let mut said = text.as_str();
                 while said.starts_with('[') {
-                    said = said.split_once("\n\n").map_or("", |(_, rest)| rest);
+                    said = match said.split_once("\n\n") {
+                        Some((_, rest)) => rest,
+                        // "[Said while you were working] …": the tag, then the words.
+                        None => said.split_once("] ").map_or("", |(_, rest)| rest),
+                    };
                 }
                 let said = said.to_string();
                 (t, said)

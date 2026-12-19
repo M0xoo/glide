@@ -1,5 +1,6 @@
 //! macOS implementation of [`Desktop`].
 
+mod activate;
 mod apps;
 mod ax;
 mod capture;
@@ -7,6 +8,7 @@ mod cf;
 mod ffi;
 mod input;
 mod permissions;
+mod settle;
 mod tree;
 mod watch;
 mod windows;
@@ -253,16 +255,38 @@ impl Desktop for MacDesktop {
                 Ok("moved".into())
             }
             Action::OpenUrl { url } => apps::open_url(url),
-            Action::OpenApp { name } => apps::open_app(name),
+            Action::OpenApp { name } => {
+                let before = focused_pid();
+                let opened = apps::open_app(name)?;
+                let in_front = self.until_in_front(name, before);
+                // Its window drawn and focused, not just the process up.
+                self.settle(OPEN_QUIET, OPEN_SETTLE_MAX);
+                Ok(if in_front { opened } else { format!("{opened} (not in front yet)") })
+            }
+            // A wait is the most it may take: it ends as soon as the screen holds still.
             Action::Wait { ms } => {
-                std::thread::sleep(Duration::from_millis((*ms).min(10_000)));
-                Ok("waited".into())
+                let max = Duration::from_millis((*ms).min(10_000));
+                let waited = if self.permissions().accessibility {
+                    glide_desktop_settle(WAIT_QUIET, max, max > LOAD_WAIT)
+                } else {
+                    std::thread::sleep(max);
+                    max
+                };
+                Ok(format!("waited {} ms", waited.as_millis()))
             }
         }
     }
 
     fn pointer(&self) -> Point {
         input::pointer()
+    }
+
+    fn settle(&self, quiet: Duration, max: Duration) -> Duration {
+        if !self.permissions().accessibility {
+            std::thread::sleep(max);
+            return max;
+        }
+        glide_desktop_settle(quiet, max, false)
     }
 
     fn screen(&self) -> Rect {
@@ -275,9 +299,55 @@ impl Desktop for MacDesktop {
         watch::start(on_signal)
     }
 
+    fn hand_keys_back(&self) -> bool {
+        let me = std::process::id() as i32;
+        windows::front_app_besides(me).is_some_and(activate::activate)
+    }
+
     fn keyboard_on_glide(&self) -> bool {
         let me = std::process::id() as i32;
         Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid()) == Some(me)
+    }
+}
+
+/// The screen counts as settled once it has held still this long after a wait…
+const WAIT_QUIET: Duration = Duration::from_millis(200);
+/// …or after an app came to the front (its window drawing, its document opening).
+const OPEN_QUIET: Duration = Duration::from_millis(150);
+const OPEN_SETTLE_MAX: Duration = Duration::from_millis(1_500);
+/// When to start asking whether the app opened is one that never comes to the front.
+const BACKGROUND_CHECK_AFTER: Duration = Duration::from_millis(300);
+/// The longest an app may take to come to the front after `open`.
+const OPEN_MAX: Duration = Duration::from_secs(4);
+
+/// A wait longer than this is for something to load: it ends early only once the screen
+/// changed and then held still. A shorter one is for the screen to settle after a step.
+const LOAD_WAIT: Duration = Duration::from_millis(1_000);
+
+fn glide_desktop_settle(quiet: Duration, max: Duration, after_change: bool) -> Duration {
+    crate::settle::until_quiet(quiet, max, after_change, settle::fingerprint, std::thread::sleep)
+}
+
+impl MacDesktop {
+    /// Waits until the app named `name` (by its display or bundle name, or failing those any app
+    /// newly in front) has the keyboard. Whether it got there.
+    fn until_in_front(&self, name: &str, before: Option<i32>) -> bool {
+        let started = std::time::Instant::now();
+        let me = std::process::id() as i32;
+        let mut checks = 0u32;
+        while started.elapsed() < OPEN_MAX {
+            let pid = focused_pid();
+            if pid.is_some_and(|p| p != me && (Some(p) != before || activate::is_named(name, &activate::names_of(p)))) {
+                return true;
+            }
+            // A menu-bar app runs but never comes forward: once it runs, it's as open as it gets.
+            checks += 1;
+            if started.elapsed() > BACKGROUND_CHECK_AFTER && checks.is_multiple_of(8) && activate::runs_in_background(name) {
+                return true;
+            }
+            std::thread::sleep(crate::settle::POLL);
+        }
+        false
     }
 }
 

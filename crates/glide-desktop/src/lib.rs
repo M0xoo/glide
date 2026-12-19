@@ -9,6 +9,7 @@ mod action;
 pub mod apps;
 pub mod format;
 pub mod keys;
+pub mod settle;
 mod types;
 
 #[cfg(target_os = "macos")]
@@ -41,10 +42,22 @@ pub trait Desktop: Send + Sync {
     fn keyboard_on_glide(&self) -> bool {
         false
     }
+    /// Glide has the keyboard and hiding its panel didn't give it back: hand it to the app the
+    /// user was in. Whether that went through.
+    fn hand_keys_back(&self) -> bool {
+        false
+    }
     /// Names of what's on screen (buttons, tabs, menu items, files), for hearing them right.
     /// Never changes the element ids the agent has.
     fn screen_words(&self) -> Vec<String> {
         vec![]
+    }
+    /// Waits until what's in front stops changing (the same for `quiet`), `max` at most;
+    /// returns how long it waited. Without a way to tell, it waits `max`.
+    fn settle(&self, quiet: std::time::Duration, max: std::time::Duration) -> std::time::Duration {
+        let _ = quiet;
+        std::thread::sleep(max);
+        max
     }
     /// The app in front and its window's title, cheaply (no tree walk).
     fn front(&self) -> Option<(String, Option<String>)> {

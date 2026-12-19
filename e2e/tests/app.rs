@@ -121,3 +121,29 @@ fn a_tv_in_the_room_stays_out_of_the_request() {
     }
     assert!(failed.is_empty(), "the TV got into (or held up) the request: {failed:?}");
 }
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn a_pause_mid_request_keeps_it_whole() {
+    // A finished sentence goes to the agent before the turn ends; a pause mid-thought must not
+    // send half of it on its own, and nothing said may be lost.
+    let (clip, said_end) = glide_e2e::fixtures::paused_request(800);
+    let g = GlideApp::launch("paused", &[("GLIDE_VOICE_INJECT", format!("{}@1.0", clip.display())), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
+    let done = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
+    assert!(done.is_some(), "the recording never finished playing");
+    wait_for(Duration::from_secs(10), || (!g.requests().is_empty()).then_some(()));
+    std::thread::sleep(Duration::from_secs(4));
+    let sent = g.sent_to_claude();
+    let events = g.voice_events();
+    let end = events.iter().find(|e| e.kind() == "injecting").map(|e| e.t() + said_end);
+    let last_ms = end.zip(sent.last()).map(|(end, (t, _))| *t as i64 - end as i64);
+    let texts: Vec<String> = sent.into_iter().map(|(_, t)| t).collect();
+    let all = texts.join(" ");
+    let w = wer("Open Safari and search for the weather in Lisbon.", &all);
+    // "Open Safari." may go ahead on its own (it sounded finished): what matters is that the
+    // rest reaches the agent before its turn ends (actions wait for that), with nothing lost.
+    let ok = !texts.is_empty() && texts.len() <= 2 && w <= 0.15;
+    record("app: a pause mid-request keeps it whole", ok, json!({ "sent": texts, "wer": w, "end_of_speech_to_sent_ms": last_ms }));
+    println!("paused: sent {texts:?} wer {w:.2} end of speech → last sent {last_ms:?} ms");
+    assert!(ok, "the request was split or lost words: {texts:?}");
+}

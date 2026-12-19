@@ -17,6 +17,9 @@ pub trait Recognizer: Send + Sync {
     /// [`VoiceEvent::Ended`], while new audio already goes to the next utterance. Hands-free uses
     /// this, so there's no gap between one thing said and the next.
     fn next(&self);
+    /// The speaker paused: deliver what they said so far as settled words, and listen on (a
+    /// pause may or may not end what they're saying).
+    fn settle(&self) {}
     /// The user is done: close the mic, deliver every word, then [`VoiceEvent::Ended`].
     fn stop(&self);
     /// Throw the utterance away: close the mic, then [`VoiceEvent::Cancelled`].

@@ -59,7 +59,8 @@ Word by word, the two never overlap: the person's words peak 0.044–0.072, the 
 
 Result (`scripts/e2e.sh app`, the whole app with the agent stubbed): the request goes out alone and
 exact in all three cases, 0.85–0.89 s after the person stops with the TV before or under them, and
-1.55 s (was 5.1 s) with the TV talking on after them.
+1.55 s (was 5.1 s) with the TV talking on after them. Since the early send (see
+[speed.md](speed.md)), 0.05–0.10 s in all three.
 
 ## Which recognizer
 

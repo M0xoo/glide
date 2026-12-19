@@ -19,10 +19,23 @@ pub fn app_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Installed app names, without duplicates, at most [`MAX_NAMES`].
+/// Installed app names, without duplicates, at most [`MAX_NAMES`]. Read again at most every
+/// [`NAMES_FRESH`]: it's asked for with every word the user says.
 pub fn app_names() -> Vec<String> {
-    app_names_in(&app_dirs())
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    match &*cache {
+        Some((at, names)) if at.elapsed() < NAMES_FRESH => names.clone(),
+        _ => {
+            let names = app_names_in(&app_dirs());
+            *cache = Some((std::time::Instant::now(), names.clone()));
+            names
+        }
+    }
 }
+
+/// How long the list of installed apps is good for.
+const NAMES_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub fn app_names_in(dirs: &[PathBuf]) -> Vec<String> {
     let mut names: Vec<String> = dirs

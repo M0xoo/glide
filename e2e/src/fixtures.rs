@@ -108,3 +108,27 @@ pub fn room_mix(name: &str, tv: usize, tv_at_ms: u64, user_at_ms: u64) -> PathBu
     }
     path
 }
+
+/// The room request said in two parts with a pause between ("Open Safari", 0.8 s, "and search
+/// for the weather in Lisbon."), as people do mid-thought. Returns the clip and when the second
+/// part ends, in ms into it.
+pub fn paused_request(pause_ms: u64) -> (PathBuf, u64) {
+    let first = speech("pause-a", "Samantha", "Open Safari");
+    let second = speech("pause-b", "Samantha", "and search for the weather in Lisbon.");
+    let path = dir().join(format!("paused-request-{pause_ms}.wav"));
+    if !path.exists() {
+        let graph = format!("[0]volume=-10dB[a];[1]volume=-10dB,adelay={}[b];[a][b]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=1.5", duration_ms(&first) + pause_ms);
+        let status = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-i"])
+            .arg(&first)
+            .arg("-i")
+            .arg(&second)
+            .args(["-filter_complex", &graph, "-ac", "1", "-ar", "48000"])
+            .arg(&path)
+            .status()
+            .expect("ffmpeg (brew install ffmpeg)");
+        assert!(status.success(), "ffmpeg failed");
+    }
+    let end = duration_ms(&first) + pause_ms + duration_ms(&second);
+    (path, end)
+}

@@ -27,7 +27,7 @@ pub fn all() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "act",
-            description: "Run actions in order, then return a fresh observation. Each action is {\"do\": kind, …}: click|double_click|right_click {id | x,y}; press {id} (accessibility press, no pointer); type {text}; key {keys: \"cmd+l\"}; scroll {dy (+down), dx, id|x,y?}; set_value {id, text}; focus {id}; drag {from:{id|x,y}, to:{id|x,y}}; move {id|x,y}; open_url {url}; open_app {name}; wait {ms}. Stops at the first failure.",
+            description: "Run actions in order, then return a fresh observation. Each action is {\"do\": kind, …}: click|double_click|right_click {id | x,y}; press {id} (accessibility press, no pointer); type {text}; key {keys: \"cmd+l\"}; scroll {dy (+down), dx, id|x,y?}; set_value {id, text}; focus {id}; drag {from:{id|x,y}, to:{id|x,y}}; move {id|x,y}; open_url {url}; open_app {name} (returns once the app is in front: no wait needed after it); wait {ms} (the most to wait: it ends as soon as the screen holds still, so don't add waits between keys or after typing). Stops at the first failure.",
             input_schema: json!({"type": "object", "required": ["actions"], "properties": {
                 "actions": {"type": "array", "items": {"type": "object", "required": ["do"], "properties": {
                     "do": {"type": "string"}, "text": {"type": "string"}, "keys": {"type": "string"},

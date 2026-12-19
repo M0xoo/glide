@@ -17,7 +17,9 @@ impl Pace {
     pub fn preview_ms(self) -> u64 {
         match self {
             Self::Fast => 0,
-            Self::Balanced => 160,
+            // The pointer's own glide to the target shows where it's going; this is the beat
+            // before the click.
+            Self::Balanced => 60,
             Self::Deliberate => 450,
         }
     }

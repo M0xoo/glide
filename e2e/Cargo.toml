@@ -10,6 +10,8 @@ publish = false
 serde_json = { workspace = true }
 glide-core = { workspace = true }
 glide-desktop = { workspace = true }
+
+[dev-dependencies]
 glide-update = { workspace = true }
 
 [lints]

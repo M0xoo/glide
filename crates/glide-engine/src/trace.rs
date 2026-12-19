@@ -66,6 +66,11 @@ impl Trace {
         self.write(json!({ "kind": "action", "what": what }));
     }
 
+    /// Who had the keyboard while Glide took it back from its panel (`stage`: what it just did).
+    pub fn keys(&self, stage: &str, panel_has_keys: bool, on_glide: bool) {
+        self.write(json!({ "kind": "keys", "stage": stage, "panel_has_keys": panel_has_keys, "on_glide": on_glide }));
+    }
+
     pub fn error(&self, message: &str) {
         self.write(json!({ "kind": "error", "message": message }));
     }

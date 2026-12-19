@@ -37,6 +37,9 @@ on [Rune](https://github.com/anomalyco/rune).
   cancelled out of the mic, and hands-free, words count only when they were said at the Mac: a
   TV or people talking across the room never become a request. The numbers behind it are in
   [docs/voice-measurements.md](docs/voice-measurements.md).
+- **Quick on its feet.** It starts on your first sentence while you finish the next, and waits for
+  the screen to settle instead of for a fixed time, so a step costs about the model's answer
+  and little more. The numbers are in [docs/speed.md](docs/speed.md).
 - **Corrections land where they belong.** "No, Tuesday", "also a window seat" and "forget the
   hotel" change the plan in flight instead of starting a new task.
 - **Answers in full.** When the answer isn't on screen (a price, a finding, a summary), Glide

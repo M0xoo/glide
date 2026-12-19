@@ -65,7 +65,14 @@ impl AgentRun {
         let dir = out_dir().join("agent").join(label);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("support")).unwrap();
-        std::fs::write(dir.join("support/settings.json"), json!({ "voice": voice.is_some() }).to_string()).unwrap();
+        // GLIDE_E2E_MODEL / GLIDE_E2E_EFFORT: compare models on the same cases.
+        let mut settings = json!({ "voice": voice.is_some() });
+        for (var, key) in [("GLIDE_E2E_MODEL", "model"), ("GLIDE_E2E_EFFORT", "effort")] {
+            if let Ok(v) = std::env::var(var) {
+                settings[key] = json!(v);
+            }
+        }
+        std::fs::write(dir.join("support/settings.json"), settings.to_string()).unwrap();
         std::fs::create_dir_all(dir.join("say")).unwrap();
         let trace = dir.join("trace.jsonl");
         let claude_log = dir.join("claude.jsonl");

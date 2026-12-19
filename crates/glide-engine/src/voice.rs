@@ -16,10 +16,11 @@
 
 use crate::inner::Inner;
 use crate::route;
-use crate::state::{State, Talk};
+use crate::state::{Early, State, Talk};
 use glide_core::{FeedKind, VoiceState};
 use glide_voice::apple::AppleSpeech;
 use glide_voice::{Loudness, Mic, VoiceEvent};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,6 +54,8 @@ const SPEAKER_PEAK_MAX: f32 = 0.1;
 const SOUND_ONLY_MS: u64 = 1_500;
 /// The longest Glide holds an action for someone talking.
 const MAX_HOLD: Duration = Duration::from_secs(8);
+/// …or this long, while the turn whose first sentence went early is still being said.
+const MAX_HOLD_AFTER_EARLY: Duration = Duration::from_secs(30);
 
 /// Short words people say to Glide that a recognizer tends to turn into something else
 /// ("down arrow" → "Down, Hero"): given as hints so it hears them.
@@ -187,7 +190,9 @@ pub fn user_talking(s: &State, now_ms: u64) -> bool {
 /// Hold a screen action while the user talks, so their words land first (up to a few seconds).
 pub fn wait_until_quiet(inner: &Inner) {
     let started = std::time::Instant::now();
-    while inner.read(|s| user_talking(s, inner.now_ms())) && started.elapsed() < MAX_HOLD {
+    // Part of what they're saying already went to the agent: the rest must land before it acts.
+    let most = |s: &State| if s.sent_early.iter().any(|e| Some(e.u) == s.utt) { MAX_HOLD_AFTER_EARLY } else { MAX_HOLD };
+    while inner.read(|s| user_talking(s, inner.now_ms()) && started.elapsed() < most(s)) {
         std::thread::sleep(Duration::from_millis(40));
     }
 }
@@ -198,9 +203,14 @@ pub fn open_mic_settings() {
 
 fn begin(s: &mut State) {
     // Talking again before the last words settled: they still go, as their own turn.
-    let unsent = s.transcript.take();
+    let unsent = std::mem::take(&mut s.transcript);
     if !unsent.is_empty() {
-        s.closing.settle(&unsent);
+        // What went early of them counts from where they start in the closing turn.
+        let before = s.closing.pieces();
+        if let Some(e) = s.sent_early.iter_mut().find(|e| Some(e.u) == s.utt) {
+            e.from += before;
+        }
+        s.closing.append(unsent);
     }
     s.utt = None;
     s.opened_hands_free = s.talk == Talk::HandsFree;
@@ -287,6 +297,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             if let (Some(t), Some(what)) = (&inner.trace, dropped) {
                 t.voice("far", Some(&what), None);
             }
+            send_early(inner, u);
         }
         VoiceEvent::Ended { u, .. } => {
             if inner.read(|s| s.utt == Some(u)) {
@@ -298,6 +309,9 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         VoiceEvent::Cancelled { .. } => {
             let again = inner.update(|s| {
                 s.transcript = Default::default();
+                // Only the cancelled utterance's: a turn still settling keeps what went of it.
+                let live = s.utt;
+                s.sent_early.retain(|e| Some(e.u) != live);
                 s.utt = None;
                 s.voice.text.clear();
                 s.voice.level = 0.0;
@@ -317,6 +331,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             s.utt = None;
             s.transcript = Default::default();
             s.closing = Default::default();
+            s.sent_early.clear();
             s.voice.hands_free = false;
             s.voice.state = VoiceState::Off;
             s.voice.text.clear();
@@ -326,6 +341,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         }
         VoiceEvent::Exited => inner.update(|s| {
             s.talk = Talk::Idle;
+            s.sent_early.clear();
             s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
         }),
         VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
@@ -414,8 +430,16 @@ fn near_part(s: &mut State, text: &str, pieces: &[(String, f32)], now_ms: u64) -
         return Some(text.to_string());
     }
     let bar = FAR_SHARE * speaker_peak(s, now_ms).max(loudest);
-    let first = pieces.iter().position(|p| p.1 >= bar)?;
-    let last = pieces.iter().rposition(|p| p.1 >= bar)?;
+    let mut first = pieces.iter().position(|p| p.1 >= bar)?;
+    let mut last = pieces.iter().rposition(|p| p.1 >= bar)?;
+    // A piece the helper couldn't measure (peak 0: a comma, audio it no longer holds) goes with
+    // the words it's next to: ", and" is theirs, not a quiet voice from across the room.
+    while first > 0 && pieces[first - 1].1 <= 0.0 {
+        first -= 1;
+    }
+    while last + 1 < pieces.len() && pieces[last + 1].1 <= 0.0 {
+        last += 1;
+    }
     let kept: String = pieces[first..=last].iter().map(|(w, _)| w.as_str()).collect();
     let trimmed = first > 0 || last + 1 < pieces.len();
     let only_strays = kept.split_whitespace().all(|w| STRAYS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str()));
@@ -457,10 +481,16 @@ fn close_turn(s: &mut State) {
 
 /// A hands-free turn has settled its last words (the mic is already on the next one): send it.
 fn turn_settled(inner: &Arc<Inner>) {
-    let (readings, arrows) = inner.read(|s| (s.closing.readings(), s.arrows_in_play(inner.now_ms())));
+    let (readings, arrows, early) = inner.update(|s| {
+        // The closing turn's words are all of an utterance that isn't the live one.
+        let live = s.utt;
+        let early = take_early(s, |u| Some(u) != live);
+        let covered: Vec<_> = early.iter().map(Early::covered).collect();
+        (s.closing.except(&covered).readings(), s.arrows_in_play(inner.now_ms()), early.last().cloned())
+    });
     let text = understood(inner, &readings, arrows);
-    if worth_sending(&text, true, arrows) {
-        route::submit(inner, &text);
+    if let Some(rest) = still_to_send(early.as_ref(), &text, arrows).filter(|t| worth_sending(t, true, arrows)) {
+        submit_after_early(inner, &rest);
     }
     // Cleared only now, so an action held for the speaker resumes once the words are noted.
     inner.update(|s| s.closing = Default::default());
@@ -470,14 +500,16 @@ fn turn_settled(inner: &Arc<Inner>) {
 fn finished(inner: &Arc<Inner>) {
     // Words go to the router while the voice still reads as Finishing, so an action held for
     // the speaker only resumes once the words are noted (and the revision gate catches it).
-    let readings = inner.update(|s| {
-        s.utt = None;
-        s.transcript.take_readings()
+    let (readings, early) = inner.update(|s| {
+        let live = s.utt.take();
+        let early = take_early(s, |u| Some(u) == live);
+        let covered: Vec<_> = early.iter().map(Early::covered).collect();
+        (std::mem::take(&mut s.transcript).except(&covered).readings(), early.last().cloned())
     });
     let (hands_free, arrows) = inner.read(|s| (s.opened_hands_free, s.arrows_in_play(inner.now_ms())));
     let text = understood(inner, &readings, arrows);
-    if worth_sending(&text, hands_free, arrows) {
-        route::submit(inner, &text);
+    if let Some(rest) = still_to_send(early.as_ref(), &text, arrows).filter(|t| worth_sending(t, hands_free, arrows)) {
+        submit_after_early(inner, &rest);
     }
     let again = inner.update(|s| {
         s.voice.text.clear();
@@ -487,6 +519,91 @@ fn finished(inner: &Arc<Inner>) {
     if again {
         restart(inner);
     }
+}
+
+/// Hands-free, a finished sentence ("Open Safari.") goes to the agent as soon as the recognizer
+/// settles it, not after the pause that ends the turn (~1.1 s): the agent thinks while Glide
+/// listens on, as voice agents do (LiveKit's preemptive generation). It can't act before the
+/// turn ends (screen actions wait while the user's turn is open), and anything said after goes
+/// to it as its own message, so an action planned without those words is held and re-planned.
+fn send_early(inner: &Arc<Inner>, u: u64) {
+    let now = inner.now_ms();
+    let ready = inner.read(|s| {
+        let ok = s.talk == Talk::HandsFree
+            && s.opened_hands_free
+            && s.utt == Some(u)
+            && !s.sent_early.iter().any(|e| e.u == u)
+            && !s.phase.is_busy()
+            && s.transcript.is_settled();
+        ok.then(|| (s.transcript.readings(), s.transcript.pieces(), s.arrows_in_play(now)))
+    });
+    let Some((readings, pieces, arrows)) = ready else { return };
+    let text = understood(inner, &readings, arrows);
+    if !complete(&text, arrows) || !worth_sending(&text, true, arrows) {
+        return;
+    }
+    inner.update_quiet(|s| {
+        s.sent_early.push(Early { u, from: 0, pieces, text: text.clone() });
+        false
+    });
+    if let Some(t) = &inner.trace {
+        t.voice("early", Some(&text), None);
+    }
+    // Off the voice thread: handing it over may wait on the session or a screen read, and the
+    // user is still talking (their sound levels must keep coming in to tell when they stop).
+    EARLY_IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+    let inner = inner.clone();
+    std::thread::spawn(move || {
+        route::submit(&inner, &text);
+        EARLY_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+    });
+}
+
+/// Early sentences still being handed to the agent.
+static EARLY_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// The rest of a turn goes after what went of it early, never before.
+fn submit_after_early(inner: &Arc<Inner>, text: &str) {
+    // As long as it takes: were the rest to go first, or both to start a session, one would be lost.
+    while EARLY_IN_FLIGHT.load(Ordering::SeqCst) > 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    route::submit(inner, text);
+}
+
+/// The early sentences of the utterances `which` picks, no longer pending.
+fn take_early(s: &mut State, which: impl Fn(u64) -> bool) -> Vec<Early> {
+    let (taken, kept) = std::mem::take(&mut s.sent_early).into_iter().partition(|e| which(e.u));
+    s.sent_early = kept;
+    taken
+}
+
+/// A thought said to its end: a sentence, a command, an arrow key (not "open Safari and…").
+fn complete(text: &str, arrows_in_play: bool) -> bool {
+    let t = text.trim();
+    (t.ends_with(['.', '!', '?']) || glide_core::arrows_meant(t, arrows_in_play)) && glide_core::turn_ends_after_ms_with(t, arrows_in_play) <= EARLY_UP_TO_MS
+}
+
+/// Turns that end after a pause this short or shorter are complete as said.
+const EARLY_UP_TO_MS: u64 = 1_100;
+
+/// What to send of the words said after what went `early` (`rest`, understood on its own).
+/// Mid-game, "Down." went early and "Twice." followed: the one more press it adds.
+fn still_to_send(early: Option<&Early>, rest: &str, arrows_in_play: bool) -> Option<String> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let Some(early) = early else { return Some(rest.to_string()) };
+    if arrows_in_play && glide_core::spoken_arrows(rest).is_none() {
+        let (before, all) = (glide_core::spoken_arrows(&early.text), glide_core::spoken_arrows(&format!("{} {rest}", early.text)));
+        if let (Some(before), Some(all)) = (before, all) {
+            if all.len() > before.len() && all.starts_with(&before) {
+                return Some(all[before.len()..].join(" "));
+            }
+        }
+    }
+    Some(rest.to_string())
 }
 
 /// What was said, as it goes on: the recognizer's reading (or one of its others) that best
@@ -621,6 +738,19 @@ fn restart(inner: &Inner) {
     }
 }
 
+/// Silence this long after speech: ask for the words so far, settled.
+const SETTLE_AFTER_MS: u64 = 300;
+
+/// Hands-free, the speaker has just paused (once per pause): time to have the recognizer settle
+/// their words, so a finished sentence can go to the agent at once (see `send_early`).
+fn pause_to_settle(s: &State, now_ms: u64) -> bool {
+    s.talk == Talk::HandsFree
+        && s.voice.state == VoiceState::Listening
+        && s.utt.is_some()
+        && s.last_loud_ms > s.settled_pause_ms
+        && now_ms.saturating_sub(s.last_loud_ms) >= SETTLE_AFTER_MS
+}
+
 /// Hands-free: end the turn once the speaker has paused for as long as their words call for
 /// ([`glide_core::turn_ends_after_ms`]). The mic stays open for what they say next.
 fn endpoint(inner: &Arc<Inner>) {
@@ -628,7 +758,12 @@ fn endpoint(inner: &Arc<Inner>) {
         std::thread::sleep(Duration::from_millis(40));
         let now = inner.now_ms();
         let mut heard = None;
+        let mut settle = false;
         inner.update_quiet(|s| {
+            settle = pause_to_settle(s, now);
+            if settle {
+                s.settled_pause_ms = s.last_loud_ms;
+            }
             let over = turn_over(s, now);
             if over {
                 heard = Some((s.transcript.text(), now.saturating_sub(s.last_loud_ms)));
@@ -636,6 +771,11 @@ fn endpoint(inner: &Arc<Inner>) {
             }
             over
         });
+        if settle {
+            if let Some(rec) = inner.voice.get() {
+                rec.settle();
+            }
+        }
         let cut = heard;
         if let Some((text, quiet_ms)) = cut {
             if let Some(t) = &inner.trace {
@@ -670,6 +810,34 @@ mod tests {
 
     fn readings(r: &[&str]) -> Vec<String> {
         r.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_pause_asks_once_for_the_words_so_far() {
+        let mut s = hands_free();
+        s.last_loud_ms = 1_000;
+        assert!(!pause_to_settle(&s, 1_200), "still within the word");
+        assert!(pause_to_settle(&s, 1_300));
+        s.settled_pause_ms = s.last_loud_ms;
+        assert!(!pause_to_settle(&s, 1_400), "once per pause");
+        s.last_loud_ms = 2_000;
+        assert!(pause_to_settle(&s, 2_350), "the next pause asks again");
+    }
+
+    #[test]
+    fn a_finished_sentence_goes_early_and_only_whats_new_follows() {
+        assert!(complete("Open Safari.", false));
+        assert!(complete("What's on my calendar today?", false));
+        assert!(!complete("Open Safari and", false), "unfinished: wait for the rest");
+        assert!(!complete("Open Safari, and…", false));
+        assert!(!complete("open safari", false), "no full stop: not sure it's over");
+        assert!(complete("Down.", true));
+        let early = |text: &str| Early { u: 1, from: 0, pieces: 1, text: text.into() };
+        assert_eq!(still_to_send(None, "Open Safari.", false), Some("Open Safari.".into()));
+        assert_eq!(still_to_send(Some(&early("Open Safari.")), "", false), None, "nothing after it");
+        assert_eq!(still_to_send(Some(&early("Open Safari.")), "And search for the weather.", false), Some("And search for the weather.".into()));
+        assert_eq!(still_to_send(Some(&early("Down.")), "Twice.", true), Some("down".into()), "one more press");
+        assert_eq!(still_to_send(Some(&early("Down.")), "Left.", true), Some("Left.".into()));
     }
 
     #[test]
@@ -767,6 +935,17 @@ mod tests {
         assert_eq!(near_part(&mut s, "up to the Open Safari.", &mixed, 3_000).as_deref(), Some("Open Safari."));
         // A little word left over from the TV is dropped with it.
         assert_eq!(near_part(&mut s, "up to the...", &piece("up to the...", &[0.0095, 0.0095, 0.0661]), 3_000), None);
+    }
+
+    #[test]
+    fn an_unmeasured_comma_stays_with_the_users_words() {
+        // Measured (e2e, a pause mid-request): ", and" came as [",", 0] and [" and", 0.06]; the
+        // comma was trimmed as quiet, the "and" left was taken for a stray, and the segment lost.
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        note_speaker(&mut s, 0.066, 1_000);
+        let pieces = vec![(",".to_string(), 0.0), (" and".to_string(), 0.0599)];
+        assert_eq!(near_part(&mut s, ", and", &pieces, 2_000).as_deref(), Some(", and"));
     }
 
     #[test]

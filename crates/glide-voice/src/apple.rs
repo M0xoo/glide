@@ -52,6 +52,9 @@ impl Recognizer for AppleSpeech {
     fn next(&self) {
         self.send("next");
     }
+    fn settle(&self) {
+        self.send("settle");
+    }
     fn stop(&self) {
         self.send("stop");
     }

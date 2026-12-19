@@ -54,7 +54,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             });
         }
     }
-    let also = heard.as_ref().and_then(crate::learning::other_readings_note);
+    let also = heard.as_ref().map(crate::learning::voice_note);
     // Asked to point, the user may point and say "this one": where the pointer is goes too.
     let pointing = glide_core::points_at(text).then(|| inner.desktop.pointer());
     // An open question takes the text as its answer; an open confirmation is declined
@@ -65,7 +65,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         s.reply = None;
         match s.review.as_ref().map(|r| &r.review.kind) {
             Some(ReviewKind::Ask { .. }) => {
-                s.close_review(Verdict::Answer(text.into()));
+                s.close_review(Verdict::Answer(with_also(text.into(), &also)));
                 true
             }
             Some(ReviewKind::Point) => {
@@ -77,7 +77,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                         s.pick_sent = true;
                         Verdict::Picked { pick, said: Some(text.into()) }
                     }
-                    None => Verdict::Answer(text.into()),
+                    None => Verdict::Answer(with_also(text.into(), &also)),
                 };
                 s.close_review(verdict);
                 true

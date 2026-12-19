@@ -141,11 +141,11 @@ pub fn learn_pairs(inner: &Inner, pairs: &[(String, String)]) {
     save(inner.support_dir.clone(), learned);
 }
 
-/// The recognizer's other readings of `heard`, when they differ from what was sent in a word
-/// that matters: a line for the agent, or nothing.
-pub fn other_readings_note(heard: &Heard) -> Option<String> {
-    let others = learn::other_readings(&heard.text, &heard.alts, OTHER_READINGS);
-    (!others.is_empty()).then(|| crate::prompts::heard_also(&others))
+/// The line that goes with something said aloud: that it was heard by voice (so the agent
+/// weighs sound-alikes: "review" when a link preview is on screen was "preview"), with the
+/// recognizer's other readings when they differ in a word that matters.
+pub fn voice_note(heard: &Heard) -> String {
+    crate::prompts::heard_also(&learn::other_readings(&heard.text, &heard.alts, OTHER_READINGS))
 }
 
 /// Append one voice request to the log (on a thread of its own).
@@ -197,6 +197,16 @@ pub fn forget(inner: &Inner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spoken_request_always_says_it_was_heard() {
+        // "Remove the review." (the user said "preview"): every reading agreed, and the agent
+        // took "review" literally, not knowing the words came from speech.
+        let heard = Heard { first: "Remove the review.".into(), alts: vec![" review?".into(), " review".into()], text: "Remove the review.".into(), ..Default::default() };
+        assert_eq!(voice_note(&heard), "(Heard by voice.)");
+        let heard = Heard { first: "Go back to it.".into(), alts: vec!["Go back to us.".into()], text: "Go back to it.".into(), ..Default::default() };
+        assert_eq!(voice_note(&heard), "(Heard by voice; it could also be: “Go back to us.”.)");
+    }
 
     #[test]
     fn the_log_is_cut_on_a_character_boundary() {

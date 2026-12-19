@@ -111,6 +111,15 @@ impl SimDesktop {
         });
     }
 
+    /// A post composer in front, its draft `text` (a link in it shows a preview card).
+    pub fn open_composer(&self, text: &str) {
+        self.with(|w| {
+            w.apps.retain(|a| a.name() != "Composer");
+            w.apps.push(Box::new(crate::apps::composer::Composer::with_draft(text)));
+            w.front = Some(w.apps.len() - 1);
+        });
+    }
+
     /// Start 2048 in a browser tab, seeded, in front.
     pub fn open_game(&self, seed: u64) {
         self.with(|w| {

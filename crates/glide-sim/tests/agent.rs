@@ -177,6 +177,36 @@ fn writes_a_note_in_textedit() {
     assert!(passed, "TextEdit has {text:?}");
 }
 
+/// From a real session: the user said "remove the preview" with a link card showing, every
+/// reading was "Remove the review.", and the agent deleted the link they had just asked for.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn a_misheard_word_is_taken_as_what_fits_the_screen() {
+    let desk = SimDesktop::default();
+    desk.open_composer("Glide is getting much better and faster, and it's understanding your intent.");
+    let run = Run::start("misheard", desk);
+    run.engine.submit_heard(&["Get the URL of my repo, https://github.com/M0xoo/glide, and put it in the same post. Then ask me before you post it."]);
+    // As in the session: once the link is in (Glide may be asking whether to publish), the user
+    // says "remove the preview", which the recognizer hears only as "review".
+    let linked = || run.desk.state_of("Composer").unwrap_or_default().contains("github.com/M0xoo/glide");
+    let started = Instant::now();
+    while started.elapsed() < TASK_MAX {
+        let s = run.engine.snapshot();
+        if s.review.is_some() || (matches!(s.phase, Phase::Idle) && linked()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let asked = run.engine.snapshot().review.is_some();
+    std::thread::sleep(Duration::from_millis(500));
+    run.engine.submit_heard(&["Remove the review.", " review?", " review"]);
+    run.finish(no);
+    let state = run.desk.state_of("Composer").unwrap_or_default();
+    let passed = state.contains("https://github.com/M0xoo/glide") && state.contains("[preview: false]") && state.contains("[posted: false]");
+    run.record(passed, json!({ "composer": state, "reply": run.reply(), "asked_to_post": asked }));
+    assert!(passed, "{state}");
+}
+
 #[test]
 #[ignore = "uses the real agent (your Claude subscription)"]
 fn works_out_a_sum_in_calculator() {

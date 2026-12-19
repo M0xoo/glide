@@ -1,6 +1,7 @@
 //! The simulated apps.
 
 pub mod calculator;
+pub mod composer;
 pub mod finder;
 pub mod game;
 pub mod textedit;

@@ -73,6 +73,24 @@ impl Engine {
         route::submit(&self.inner, text);
     }
 
+    /// Something said aloud, as the recognizer heard it (its first reading, then the others):
+    /// what replays and tests send in place of the mic.
+    pub fn submit_heard(&self, readings: &[&str]) {
+        let Some(first) = readings.first() else { return };
+        let heard = crate::state::Heard {
+            first: first.to_string(),
+            alts: readings[1..].iter().map(|r| r.to_string()).collect(),
+            text: first.to_string(),
+            at_ms: self.inner.now_ms(),
+            ..Default::default()
+        };
+        self.inner.update_quiet(|s| {
+            s.heard = Some(heard);
+            false
+        });
+        route::submit(&self.inner, first);
+    }
+
     pub fn stop(&self) {
         // Esc while training ends the training, not a task.
         if self.inner.read(|s| s.training.is_some()) {

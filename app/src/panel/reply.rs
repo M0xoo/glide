@@ -20,6 +20,7 @@ pub fn view(r: &Reply) -> El {
         .scroll_edge_fade(24.0)
         .pr(4.0)
         .pb(2.0)
+        .on_layout(|_: &mut Panel, r: [f32; 4]| crate::drag::set_reply_rect(Some(r)))
         .child(markdown::view::<Panel>(&format!("md-{}", r.id), &r.text));
     col()
         .key("reply")

@@ -10,8 +10,9 @@
 //!   only after [`TEXT_SLOP`]. Anywhere else, after [`SLOP`].
 //! - When a press becomes a move, Rune sees its pointer leave the window (one drag event far
 //!   outside), so the release lands off the panel and no button it began on fires (Rune takes
-//!   a release where it last saw the pointer, not where the mouse-up says). The input is the
-//!   exception: a release there only places the caret, and the far drag would select the line.
+//!   a release where it last saw the pointer, not where the mouse-up says). Selectable text
+//!   (the input, a reply) is the exception: a release there only places the caret, and the far
+//!   drag would select all of it.
 //! - Where it lands is pinned and saved by the dock, as after any drag.
 
 use rune_objc::app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
@@ -31,9 +32,15 @@ const LINE_H: f64 = 44.0;
 
 /// The input's rect in the panel's window points (top-left origin), from its layout.
 static INPUT: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+/// The open reply's text, likewise; `None` while no reply shows.
+static REPLY: Mutex<Option<[f32; 4]>> = Mutex::new(None);
 
 pub fn set_input_rect(rect: [f32; 4]) {
     *INPUT.lock().unwrap_or_else(|p| p.into_inner()) = Some(rect);
+}
+
+pub fn set_reply_rect(rect: Option<[f32; 4]>) {
+    *REPLY.lock().unwrap_or_else(|p| p.into_inner()) = rect;
 }
 
 /// A press on the panel, and whether it has become a move.
@@ -42,8 +49,8 @@ struct Press {
     from: NSPoint,
     origin: NSPoint,
     slop: f64,
-    /// Begun on the input: its pointer stays put for Rune (see the module notes).
-    in_input: bool,
+    /// Begun on selectable text: its pointer stays put for Rune (see the module notes).
+    on_selectable: bool,
     moving: bool,
 }
 
@@ -108,8 +115,9 @@ fn handle(event: &NSEvent, panel: fn() -> Option<u32>) -> Option<*mut NSEvent> {
         let input = *INPUT.lock().unwrap_or_else(|p| p.into_inner());
         let (x, y) = (at.x, frame.size.height - at.y);
         let slop = if on_text(x, y, frame.size.height, input) { TEXT_SLOP } else { SLOP };
-        let in_input = in_rect(x, y, input);
-        PRESS.with(|p| *p.borrow_mut() = Some(Press { window, from: NSEvent::mouse_location(), origin: frame.origin, slop, in_input, moving: false }));
+        let reply = *REPLY.lock().unwrap_or_else(|p| p.into_inner());
+        let on_selectable = in_rect(x, y, input) || in_rect(x, y, reply);
+        PRESS.with(|p| *p.borrow_mut() = Some(Press { window, from: NSEvent::mouse_location(), origin: frame.origin, slop, on_selectable, moving: false }));
         return None;
     }
     PRESS.with(|p| {
@@ -136,7 +144,7 @@ fn handle(event: &NSEvent, panel: fn() -> Option<u32>) -> Option<*mut NSEvent> {
         }
         // The first step of a move takes Rune's pointer off the panel (the button is still
         // down, so it sees it leave); the rest it never sees.
-        if started && !pr.in_input {
+        if started && !pr.on_selectable {
             return Some(outside(event, event.window_number(), NSEventType::LeftMouseDragged));
         }
         Some(std::ptr::null_mut())

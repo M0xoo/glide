@@ -101,6 +101,10 @@ fn tail(text: &str, n: usize) -> String {
 
 /// What opens above the line: a question waiting for the user first, else Glide's answer.
 fn card(s: &Panel) -> Option<El> {
+    // A drag that starts where a reply's text was must not count as on text once it's gone.
+    if s.snap.review.is_some() || s.snap.reply.is_none() {
+        crate::drag::set_reply_rect(None);
+    }
     match (&s.snap.review, &s.snap.reply) {
         (Some(r), _) => Some(question::view(r)),
         (None, Some(r)) => Some(reply::view(r)),

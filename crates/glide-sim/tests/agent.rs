@@ -253,3 +253,20 @@ fn plays_2048_from_keep_going() {
     run.record(passed, json!({ "first_key_ms": first, "keys_in_60s": moves, "game": state }));
     assert!(passed, "first key {first:?}, {moves} keys in 60 s");
 }
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn renames_a_file_in_the_window_in_front() {
+    // About what's on screen: the model has to know the window's contents to act.
+    let mut files = Files::new();
+    for f in ["notes.txt", "budget.numbers", "photo.jpg"] {
+        files.add_file(&format!("~/Documents/{f}"));
+    }
+    let run = Run::start("rename", SimDesktop::new(files));
+    run.engine.submit("Rename notes.txt to plan.txt.");
+    run.finish(no);
+    let files = run.desk.files();
+    let passed = files.is_file("~/Documents/plan.txt") && !files.is_file("~/Documents/notes.txt");
+    run.record(passed, json!({ "listing": files.list("~/Documents") }));
+    assert!(passed, "{:?}", files.list("~/Documents"));
+}

@@ -170,7 +170,8 @@ impl GlideApp {
                         None => said.split_once("] ").map_or("", |(_, rest)| rest),
                     };
                 }
-                let said = said.to_string();
+                // …and the screen it sends after them ("[Screen now] …").
+                let said = said.split("\n\n[Screen now]").next().unwrap_or(said).to_string();
                 (t, said)
             })
             .collect()

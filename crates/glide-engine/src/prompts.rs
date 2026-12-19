@@ -68,6 +68,11 @@ pub fn resume_seen(screen: &str) -> String {
     format!("[Resume] Continue where you left off. The user may have changed things while you were paused, so here is the screen now. It is current: act on it without observing again (its ids are good for your next act).\n[Screen now]\n{screen}")
 }
 
+/// A new request, with the screen as it is now.
+pub fn request_seen(request: &str, screen: &str) -> String {
+    format!("{request}\n\n[Screen now] Current: act on it without observing first; its ids are good for your next act.\n{screen}")
+}
+
 /// A message after a pause, with the screen as it is now.
 pub fn after_pause_seen(text: &str, screen: &str) -> String {
     format!("{text}\n\n(You were paused and the screen may have changed. It is current below: act on it without observing again; its ids are good for your next act.)\n[Screen now]\n{screen}")

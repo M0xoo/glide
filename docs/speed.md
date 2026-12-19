@@ -98,6 +98,12 @@ On the real Mac and in quiet mode, the voice cases agree: end of speech → sent
   before acting; it always spent a step on it. Now the observation travels with the message,
   marked as current. Takeover and continue: 4–6 steps, 6.2–10.2 s → 2 steps, 5.5–6.1 s (4 of 4
   runs).
+- **Every request comes with the screen.** A request about what's on screen ("rename notes.txt
+  to plan.txt" with the folder open) used to start with the model looking: a step. Now the
+  current observation of the user's app (never Glide's panel) goes with it, read off the UI
+  thread in a few tens of ms. Rename: 2 steps, 3.8–3.9 s → 1 step, 2.5–2.7 s; the other cases
+  are unchanged (they start by opening an app); cost about 10% more per request. A voice
+  request reaches the agent ~50 ms later (the read).
 - **A no ends it.** After the user declined a deletion, the model was told to "ask what they
   want instead", so it opened a second question. Now it stops and says what it left as it was.
   Trash refused: 3–4 steps → 2–3.

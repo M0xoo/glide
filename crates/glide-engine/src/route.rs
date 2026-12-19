@@ -83,33 +83,45 @@ fn message(inner: &Arc<Inner>, text: &str) {
             // correction, the change on screen is the reply.
             s.reply_due = s.asked;
             s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
-            prompts::interjection(text)
+            Outgoing::Now(prompts::interjection(text))
         }
         Phase::Paused { .. } => {
             s.gate.reset();
             s.phase = Phase::Thinking;
-            // Sent below, with the screen as it is now.
-            String::new()
+            Outgoing::AfterPause(text.to_string())
         }
         _ => {
             s.gate.reset();
             s.phase = Phase::Thinking;
             let mut notes = std::mem::take(&mut s.inbox);
             notes.extend(front.as_ref().map(|(app, window)| prompts::in_front(app, window.as_deref())));
-            with_notes(notes, text)
+            Outgoing::Request(with_notes(notes, text))
         }
     });
     wait_for_earlier_sends(inner);
-    if outgoing.is_empty() {
-        // Back from a pause: the screen as it is now, so the model needn't ask for it.
-        let text = text.to_string();
-        send_with_screen(inner, session, move |screen| match screen {
+    match outgoing {
+        Outgoing::Now(message) => session.send(&message),
+        // The screen goes with it, so the model can act on what's there without looking first
+        // (a step, ~1.4 s; reading it takes tens of ms).
+        Outgoing::Request(message) => send_with_screen(inner, session, move |screen| match screen {
+            Some(screen) => prompts::request_seen(&message, &screen),
+            None => message,
+        }),
+        Outgoing::AfterPause(text) => send_with_screen(inner, session, move |screen| match screen {
             Some(screen) => prompts::after_pause_seen(&text, &screen),
             None => format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)"),
-        });
-        return;
+        }),
     }
-    session.send(&outgoing);
+}
+
+/// What a message becomes for the agent.
+enum Outgoing {
+    /// Mid-task words, sent as they are.
+    Now(String),
+    /// A new request, sent with the screen as it is now.
+    Request(String),
+    /// Words after a pause, sent with the screen as it is now.
+    AfterPause(String),
 }
 
 /// Read the user's screen and send what `message` makes of it, on a thread of its own: the

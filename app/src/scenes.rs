@@ -117,17 +117,14 @@ pub fn setup(p: &mut Panel) {
 }
 
 pub fn stage_acting(s: &mut StageView) {
+    // As the quiet stage draws it: a ring on what Glide is about to click (no label: the click
+    // speaks for itself) and one mark it draws on purpose, labelled.
     s.stage = Stage {
         cursor: Some(Point { x: 640.0, y: 410.0 }),
-        target: Some(Annotation { id: 1, rect: Rect::new(560.0, 392.0, 160.0, 36.0), label: "Click “Export”".into(), until_ms: u64::MAX }),
+        target: Some(Annotation { id: 1, rect: Rect::new(560.0, 392.0, 160.0, 36.0), label: String::new(), until_ms: u64::MAX }),
         annotations: vec![Annotation { id: 2, rect: Rect::new(980.0, 220.0, 220.0, 120.0), label: "Total: $4,120".into(), until_ms: u64::MAX }],
         driving: true,
-        caption: Some(Caption {
-            text: "Found the March invoice: $4,120. Exporting it as a PDF next.".into(),
-            anchor: Some(Point { x: 640.0, y: 410.0 }),
-            live: true,
-            until_ms: u64::MAX,
-        }),
+        caption: None,
     };
 }
 

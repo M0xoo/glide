@@ -159,6 +159,32 @@ fn a_pause_mid_request_keeps_it_whole() {
 
 #[test]
 #[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn a_user_who_pauses_long_is_waited_for() {
+    // "Open Safari and look up the", 3 s of quiet, "weather in Lisbon.": longer than Glide
+    // waits after "the…" for most people, so it splits. For a user Glide has heard pause that
+    // long before (pauses.tsv), it waits, and the request goes whole.
+    let (clip, _) = glide_e2e::fixtures::trailing_request(3_000);
+    let long_pauser: String = (0..24).map(|i| format!("trailing\t{}\n", 2_900 + i * 15)).collect();
+    let run = |label: &str, support: &[(&str, String)]| {
+        let env = [("GLIDE_VOICE_INJECT", format!("{}@1.0", clip.display())), ("GLIDE_VOICE_INJECT_SOLO", "1".into())];
+        let g = GlideApp::launch_seeded(label, &env, support);
+        let done = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
+        assert!(done.is_some(), "the recording never finished playing");
+        wait_for(Duration::from_secs(10), || (!g.requests().is_empty()).then_some(()));
+        std::thread::sleep(Duration::from_secs(5));
+        g.requests()
+    };
+    let as_most = run("pacing-default", &[]);
+    let learned = run("pacing-learned", &[("pauses.tsv", long_pauser)]);
+    let w = wer("Open Safari and look up the weather in Lisbon.", &learned.join(" "));
+    let ok = as_most.len() == 2 && learned.len() == 1 && w <= 0.15;
+    record("app: a user who pauses long is waited for", ok, json!({ "default": as_most, "learned": learned, "wer": w }));
+    println!("pacing: default waits sent {as_most:?}; learned waits sent {learned:?} (wer {w:.2})");
+    assert!(ok, "default {as_most:?}, learned {learned:?}");
+}
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
 fn a_correction_teaches_glide_the_word() {
     // "Open Sigma." (a mishearing, as far as Glide can tell), then "No, I said Figma.": the next
     // "Open Sigma." goes out as what the user meant, with no model call to fix it.

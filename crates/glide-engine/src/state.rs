@@ -83,6 +83,26 @@ pub struct State {
     /// The pause (by when its sound stopped, engine clock) the recognizer was last asked to
     /// settle the words of.
     pub settled_pause_ms: u64,
+    /// How long this user pauses mid-thought (glide_core::pacing), and the waits that makes.
+    pub pauses: glide_core::Pauses,
+    pub pacing: glide_core::Pacing,
+    /// Hands-free, the turn that just ended on a pause (what its words sounded like, and when
+    /// it ended): if they go on at once, it was cut off.
+    pub cut: Option<(glide_core::PauseKind, u64)>,
+    /// A pause sound ended, held until words show it was the user going on (see voice.rs).
+    pub pause: Option<PendingPause>,
+}
+
+/// A pause in a hands-free turn that sound ended (engine clock), not yet confirmed by words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingPause {
+    pub kind: glide_core::PauseKind,
+    pub started_ms: u64,
+    pub resumed_ms: u64,
+    /// When the turn it cut off ended, if it did.
+    pub cut_ended_ms: Option<u64>,
+    /// Words in the live turn when it began.
+    pub words: usize,
 }
 
 /// A finished sentence of a hands-free turn that went to the agent before the turn ended.

@@ -41,6 +41,12 @@ pub fn quit_glide() {
     }
 }
 
+fn seed(dir: &Path, support: &[(&str, String)]) {
+    for (name, text) in support {
+        std::fs::write(dir.join("support").join(name), text).unwrap();
+    }
+}
+
 fn script(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/bash\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -49,8 +55,14 @@ fn script(path: &Path, body: &str) {
 impl GlideApp {
     /// Launches Glide with voice on and `env`, and waits until it is listening hands-free.
     pub fn launch(label: &str, env: &[(&str, String)]) -> GlideApp {
+        Self::launch_seeded(label, env, &[])
+    }
+
+    /// [`GlideApp::launch`], with these files in Glide's support folder first (what it learned
+    /// before: `pauses.tsv`, `learned-words.tsv`).
+    pub fn launch_seeded(label: &str, env: &[(&str, String)], support: &[(&str, String)]) -> GlideApp {
         if crate::quiet() {
-            return Self::launch_quiet(label, env);
+            return Self::launch_quiet(label, env, support);
         }
         let app = app_path();
         assert!(app.exists(), "{} is missing: run scripts/bundle.sh debug first", app.display());
@@ -61,6 +73,7 @@ impl GlideApp {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("support")).unwrap();
         std::fs::write(dir.join("support/settings.json"), json!({ "voice": true }).to_string()).unwrap();
+        seed(&dir, support);
         let voice_log = dir.join("voice.jsonl");
         let claude_log = dir.join("claude.jsonl");
         std::fs::write(&voice_log, "").unwrap();
@@ -96,11 +109,12 @@ impl GlideApp {
     /// Like [`GlideApp::launch`], but nothing on this Mac is used: Glide's engine runs in this
     /// process on a simulated desktop, and the speech helper hears a virtual mic (a quiet room
     /// plus the test's recordings) instead of the real one. The user's Glide keeps running.
-    pub fn launch_quiet(label: &str, env: &[(&str, String)]) -> GlideApp {
+    pub fn launch_quiet(label: &str, env: &[(&str, String)], support: &[(&str, String)]) -> GlideApp {
         let dir = out_dir().join("quiet").join(label);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("support")).unwrap();
         std::fs::write(dir.join("support/settings.json"), json!({ "voice": true }).to_string()).unwrap();
+        seed(&dir, support);
         let (voice_log, claude_log) = (dir.join("voice.jsonl"), dir.join("claude.jsonl"));
         std::fs::write(&voice_log, "").unwrap();
         std::fs::write(&claude_log, "").unwrap();

@@ -1,5 +1,7 @@
 //! Voice input as the UI sees it, and the transcript being put together while the user talks.
 
+use crate::pacing::{Pacing, PauseKind};
+
 /// Where voice input is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum VoiceState {
@@ -50,35 +52,81 @@ pub fn turn_ends_after_ms(text: &str) -> u64 {
 
 /// [`turn_ends_after_ms`], knowing whether arrow keys are in play (a lone "right" is then a move).
 pub fn turn_ends_after_ms_with(text: &str, arrows_in_play: bool) -> u64 {
+    turn_ends_after_ms_paced(text, arrows_in_play, &Pacing::default())
+}
+
+/// [`turn_ends_after_ms_with`], with the waits that fit this user ([`crate::pacing`]).
+pub fn turn_ends_after_ms_paced(text: &str, arrows_in_play: bool, pacing: &Pacing) -> u64 {
+    match pause_kind(text, arrows_in_play) {
+        Pause::Command => COMMAND_MS,
+        Pause::Arrow => ARROW_MS,
+        Pause::Learned(kind) => pacing.for_kind(kind),
+    }
+}
+
+/// What the words sound like at a pause, for how long it takes to end the turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+    /// A quick command ("stop", "yes"): complete as said.
+    Command,
+    /// "down", "right, arrow": a key to press.
+    Arrow,
+    /// Words whose wait is learned from how the user pauses.
+    Learned(PauseKind),
+}
+
+/// How finished `text` sounds (nothing said yet trails: more is coming).
+pub fn pause_kind(text: &str, arrows_in_play: bool) -> Pause {
     let text = text.trim();
     let last = text.split_whitespace().last().unwrap_or_default();
     let bare = last.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
     if text.is_empty() {
-        return TRAILING_MS;
+        return Pause::Learned(PauseKind::Trailing);
     }
     let ctx = crate::IntentContext { review_open: true, paused: true, busy: true };
     if !matches!(crate::classify(text, ctx), crate::Command::Message(_)) {
-        return COMMAND_MS;
+        return Pause::Command;
     }
     if text.ends_with([',', ';', ':', '-', '–', '—']) || text.ends_with("...") || text.ends_with('…') || TRAILING.contains(&bare.as_str()) {
-        return TRAILING_MS;
+        return Pause::Learned(PauseKind::Trailing);
     }
     // "down", "right, arrow": a key to press, complete as said, and in a game every
     // moment counts. Said on, "down… and open Mail", the rest is its own turn.
     if crate::arrows_meant(text, arrows_in_play) {
-        return ARROW_MS;
+        return Pause::Arrow;
     }
     if text.ends_with(['.', '!', '?']) {
-        return SENTENCE_MS;
+        return Pause::Learned(PauseKind::Sentence);
     }
-    OPEN_MS
+    Pause::Learned(PauseKind::Open)
 }
 
 const ARROW_MS: u64 = 450;
 const COMMAND_MS: u64 = 700;
-const SENTENCE_MS: u64 = 1_100;
-const OPEN_MS: u64 = 1_700;
-const TRAILING_MS: u64 = 2_800;
+
+/// Pieces joined by spaces, punctuation a piece opens with kept on the words before it. Asked to
+/// settle at a pause the user then talks on from, the recognizer ends the piece ("look up the.")
+/// and opens the next with the same stop (". Weather in Lisbon."): one stop, not two.
+fn join_pieces(parts: &[&str]) -> String {
+    const MARKS: [char; 7] = ['.', ',', ';', ':', '!', '?', '…'];
+    let mut out = String::new();
+    for part in parts {
+        let words = part.trim_start_matches(MARKS);
+        let marks = &part[..part.len() - words.len()];
+        if !marks.is_empty() && !out.is_empty() && !out.ends_with(MARKS) {
+            out.push_str(marks);
+        }
+        let words = words.trim_start();
+        if words.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(words);
+    }
+    out
+}
 
 /// Words a thought doesn't end on: joins, prepositions, articles, fillers, lead-ins.
 const TRAILING: &[&str] = &[
@@ -145,7 +193,7 @@ impl Transcript {
         if !self.volatile.is_empty() {
             parts.push(&self.volatile);
         }
-        parts.join(" ")
+        join_pieces(&parts)
     }
 
     /// How many settled pieces there are.
@@ -199,6 +247,20 @@ impl Transcript {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stop_the_recognizer_opens_the_next_piece_with_is_said_once() {
+        let mut t = Transcript::default();
+        for piece in ["Open Safari and look up the.", ". Weather", " in", " Lisbon."] {
+            t.settle(piece);
+        }
+        assert_eq!(t.text(), "Open Safari and look up the. Weather in Lisbon.");
+        let mut t = Transcript::default();
+        t.settle("look up the");
+        t.settle(", weather");
+        t.guess("...");
+        assert_eq!(t.text(), "look up the, weather...", "a trailing guess stays on the words: more is coming");
+    }
+
     use super::*;
 
     #[test]

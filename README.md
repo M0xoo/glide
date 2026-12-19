@@ -39,7 +39,9 @@ on [Rune](https://github.com/anomalyco/rune).
   [docs/voice-measurements.md](docs/voice-measurements.md).
 - **It learns how you're heard.** Say "no, I said Figma" after it heard "sigma", and from then
   on "sigma" is Figma, without asking the model. The words it learned are in the menu bar
-  (edit or forget them), and stay on your Mac. See [docs/learning.md](docs/learning.md).
+  (edit or forget them), and stay on your Mac. It learns how long you pause mid-thought too, so
+  it waits for you if you pause long and doesn't keep you waiting if you don't. Nothing to set
+  up. See [docs/learning.md](docs/learning.md).
 - **Quick on its feet.** It starts on your first sentence while you finish the next, and waits for
   the screen to settle instead of for a fixed time, so a step costs about the model's answer
   and little more. The numbers are in [docs/speed.md](docs/speed.md).

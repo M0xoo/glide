@@ -19,11 +19,17 @@ fn dir() -> PathBuf {
 
 /// `text` spoken by `voice`, as AIFF.
 pub fn speech(name: &str, voice: &str, text: &str) -> PathBuf {
-    let path = dir().join(format!("{name}.aiff"));
+    // Named by what's said too: a clip whose words changed is made again, not reused.
+    let path = dir().join(format!("{name}-{:08x}.aiff", said_hash(voice, text)));
     if !path.exists() {
         run("say", &["-v", voice, "-o", path.to_str().unwrap(), text]);
     }
     path
+}
+
+/// A short, stable hash (FNV-1a) of a voice and its words, for clip names.
+fn said_hash(voice: &str, text: &str) -> u32 {
+    voice.bytes().chain([0]).chain(text.bytes()).fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
 /// A video's soundtrack: someone talking.
@@ -113,9 +119,19 @@ pub fn room_mix(name: &str, tv: usize, tv_at_ms: u64, user_at_ms: u64) -> PathBu
 /// for the weather in Lisbon."), as people do mid-thought. Returns the clip and when the second
 /// part ends, in ms into it.
 pub fn paused_request(pause_ms: u64) -> (PathBuf, u64) {
-    let first = speech("pause-a", "Samantha", "Open Safari");
-    let second = speech("pause-b", "Samantha", "and search for the weather in Lisbon.");
-    let path = dir().join(format!("paused-request-{pause_ms}.wav"));
+    two_parts("paused-request", ("pause-a", "Open Safari"), ("pause-b", "and search for the weather in Lisbon."), pause_ms)
+}
+
+/// A thought trailing off and taken up again: "Open Safari and look up the", `pause_ms` of
+/// quiet, "weather in Lisbon." Returns the clip and when the second part ends, in ms into it.
+pub fn trailing_request(pause_ms: u64) -> (PathBuf, u64) {
+    two_parts("trailing-request", ("trail-a", "Open Safari and look up the"), ("trail-b", "weather in Lisbon."), pause_ms)
+}
+
+fn two_parts(name: &str, a: (&str, &str), b: (&str, &str), pause_ms: u64) -> (PathBuf, u64) {
+    let first = speech(a.0, "Samantha", a.1);
+    let second = speech(b.0, "Samantha", b.1);
+    let path = dir().join(format!("{name}-{pause_ms}-{:08x}.wav", said_hash(a.1, b.1)));
     if !path.exists() {
         let graph = format!("[0]volume=-10dB[a];[1]volume=-10dB,adelay={}[b];[a][b]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=1.5", duration_ms(&first) + pause_ms);
         let status = Command::new("ffmpeg")

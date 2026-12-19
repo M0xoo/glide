@@ -2,7 +2,8 @@
 //! utterance (`learned-words.tsv`), and every voice request is logged (`voice-log.jsonl`) so
 //! mishearings can be counted. The log is written on a thread of their own after the words went
 //! out; the learned words (a few KB) right away, so saves keep their order. Applying what was
-//! learned is a lookup (see `glide_core::learn`).
+//! learned is a lookup (see `glide_core::learn`). How long the user pauses mid-thought is kept
+//! too (`pauses.tsv`, see `glide_core::pacing`).
 
 use crate::inner::Inner;
 use crate::state::Heard;
@@ -62,6 +63,26 @@ fn save(dir: PathBuf, learned: Learned) {
         // Glide's own write: not an edit to read back.
         *LOADED.lock().unwrap_or_else(|p| p.into_inner()) = modified(&path);
     }
+}
+
+/// How long the user pauses mid-thought (glide_core::pacing): one line a pause.
+const PAUSES_FILE: &str = "pauses.tsv";
+
+pub fn load_pauses(dir: &Path) -> glide_core::Pauses {
+    std::fs::read_to_string(dir.join(PAUSES_FILE)).map(|t| glide_core::Pauses::from_text(&t)).unwrap_or_default()
+}
+
+/// Write the pauses (a few KB) off the voice threads, one save at a time.
+pub fn save_pauses(dir: PathBuf, text: String) {
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    std::thread::spawn(move || {
+        let _one = SAVING.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = dir.join(format!("{PAUSES_FILE}.tmp"));
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join(PAUSES_FILE));
+        }
+    });
 }
 
 /// Wall-clock ms: learned pairs outlive the engine's own clock.

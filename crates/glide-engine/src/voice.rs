@@ -16,7 +16,7 @@
 
 use crate::inner::Inner;
 use crate::route;
-use crate::state::{Early, State, Talk};
+use crate::state::{Early, PendingPause, State, Talk};
 use glide_core::{FeedKind, VoiceState};
 use glide_voice::apple::AppleSpeech;
 use glide_voice::{Loudness, Mic, VoiceEvent};
@@ -360,6 +360,7 @@ fn settled(s: &mut State, u: u64, text: &str, alts: &[String]) {
     t.settle_with(text, alts);
     if live {
         s.voice.text = s.transcript.text();
+        words_after_pause(s);
     }
 }
 
@@ -375,6 +376,7 @@ fn words(s: &mut State, u: u64, text: &str, settled: bool) {
     }
     if live {
         s.voice.text = s.transcript.text();
+        words_after_pause(s);
     }
 }
 
@@ -391,13 +393,72 @@ fn level(s: &mut State, rms: f32, now: u64) {
     // Hands-free, a TV talking on after the person doesn't keep their turn open.
     let far = s.opened_hands_free && rms < FAR_SHARE * speaker_peak(s, now);
     if rms > LOUD && !far {
-        if now.saturating_sub(s.last_loud_ms) >= SPEAKING_MS {
+        let quiet = now.saturating_sub(s.last_loud_ms);
+        if quiet >= glide_core::pacing::PAUSE_MIN_MS {
+            learn_pause(s, quiet, now);
+        }
+        if quiet >= SPEAKING_MS {
             s.loud_since_ms = now;
         }
         s.last_loud_ms = now;
     }
     s.voice.speaking = now.saturating_sub(s.last_loud_ms) < SPEAKING_MS;
 }
+
+/// Hands-free, sound returns after `quiet_ms` of quiet: maybe the user going on after a pause
+/// mid-thought (the turn still open), or after one that ended their turn too soon (it closed
+/// just before). Only words say it was them (a cough, a key or a click isn't): the pause is
+/// held until new words come ([`words_after_pause`]), and a sound before them doesn't end it.
+fn learn_pause(s: &mut State, quiet_ms: u64, now: u64) {
+    let cut = s.cut.take();
+    if s.talk != Talk::HandsFree || s.voice.state != VoiceState::Listening || s.last_loud_ms == 0 {
+        s.pause = None;
+        return;
+    }
+    if let Some(p) = &mut s.pause {
+        // Sound came back again before any words: the pause went on through the last one.
+        p.resumed_ms = now;
+        return;
+    }
+    let words = word_count(&s.transcript.text());
+    let started_ms = now.saturating_sub(quiet_ms);
+    if let Some((kind, ended_ms)) = cut {
+        s.pause = Some(PendingPause { kind, started_ms, resumed_ms: now, cut_ended_ms: Some(ended_ms), words });
+        return;
+    }
+    if s.utt.is_some() && words > 0 && s.closing.is_empty() {
+        if let glide_core::Pause::Learned(kind) = glide_core::pause_kind(&s.transcript.text(), s.arrows_in_play(now)) {
+            s.pause = Some(PendingPause { kind, started_ms, resumed_ms: now, cut_ended_ms: None, words });
+        }
+    }
+}
+
+/// New words in the live turn: the pause held by [`learn_pause`] was the user going on.
+fn words_after_pause(s: &mut State) {
+    let Some(p) = s.pause else { return };
+    if word_count(&s.transcript.text()) <= p.words {
+        // The words from before the pause, settling (punctuation): not new.
+        return;
+    }
+    s.pause = None;
+    if s.talk != Talk::HandsFree {
+        return;
+    }
+    let gap = p.resumed_ms.saturating_sub(p.started_ms);
+    match p.cut_ended_ms {
+        Some(ended_ms) if p.resumed_ms.saturating_sub(ended_ms) <= CUT_OFF_WITHIN_MS => s.pauses.cut_off(p.kind, gap),
+        Some(_) => return,
+        None => s.pauses.note(p.kind, gap),
+    }
+    s.pacing = s.pauses.pacing();
+}
+
+fn word_count(text: &str) -> usize {
+    text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
+}
+
+/// Speaking again this soon after a turn ended on a pause: it was cut off, not done.
+const CUT_OFF_WITHIN_MS: u64 = 1_200;
 
 /// A partial heard as the user's: clearly at the Mac, its level is known before the words settle.
 /// Hands-free only: holding the key, people lean into the mic, louder than they talk to it.
@@ -474,11 +535,13 @@ fn turn_over(s: &State, now_ms: u64) -> bool {
         && s.utt.is_some()
         && !s.transcript.is_empty()
         && s.closing.is_empty()
-        && now_ms.saturating_sub(s.last_loud_ms) > glide_core::turn_ends_after_ms_with(&s.transcript.text(), s.arrows_in_play(now_ms))
+        && now_ms.saturating_sub(s.last_loud_ms) > glide_core::turn_ends_after_ms_paced(&s.transcript.text(), s.arrows_in_play(now_ms), &s.pacing)
 }
 
 /// End the turn: its words settle aside (and go once settled) while the mic takes the next.
 fn close_turn(s: &mut State) {
+    // A pause held for words that didn't come before the turn ended: not one they went on after.
+    s.pause = None;
     s.closing = std::mem::take(&mut s.transcript);
     s.utt = None;
     s.voice.text.clear();
@@ -774,6 +837,7 @@ fn endpoint(inner: &Arc<Inner>) {
         let now = inner.now_ms();
         let mut heard = None;
         let mut settle = false;
+        let mut unsaved = None;
         inner.update_quiet(|s| {
             settle = pause_to_settle(s, now);
             if settle {
@@ -781,11 +845,24 @@ fn endpoint(inner: &Arc<Inner>) {
             }
             let over = turn_over(s, now);
             if over {
-                heard = Some((s.transcript.text(), now.saturating_sub(s.last_loud_ms)));
+                let text = s.transcript.text();
+                // A finished sentence then a new one is two requests, not a cut-off.
+                s.cut = match glide_core::pause_kind(&text, s.arrows_in_play(now)) {
+                    glide_core::Pause::Learned(kind @ (glide_core::PauseKind::Open | glide_core::PauseKind::Trailing)) => Some((kind, now)),
+                    _ => None,
+                };
+                heard = Some((text, now.saturating_sub(s.last_loud_ms)));
                 close_turn(s);
             }
+            unsaved = s.pauses.take_unsaved().map(|text| (text, s.pacing));
             over
         });
+        if let Some((text, pacing)) = unsaved {
+            if let Some(t) = &inner.trace {
+                t.voice("pacing", Some(&format!("{pacing:?}")), None);
+            }
+            crate::learning::save_pauses(inner.support_dir.clone(), text);
+        }
         if settle {
             if let Some(rec) = inner.voice.get() {
                 rec.settle();
@@ -1194,5 +1271,85 @@ mod tests {
         assert!(worth_sending("right", false, false), "push-to-talk: meant for Glide");
         assert!(worth_sending("Finish.", true, false));
         assert!(worth_sending("Right.", true, true), "mid-game, a lone right is a move");
+    }
+
+    #[test]
+    fn a_pause_the_user_went_on_after_is_learned_by_how_it_sounded() {
+        let mut s = hands_free();
+        words(&mut s, 1, "Open Safari and", false);
+        level(&mut s, 0.2, 1_000);
+        level(&mut s, 0.2, 1_050); // between words: not a pause
+        level(&mut s, 0.2, 2_900); // after "and…", 1.85 s
+        words(&mut s, 1, "Open Safari and search", false);
+        assert_eq!(s.pauses.seen(), [0, 0, 1]);
+        words(&mut s, 1, "Open Safari and search for flights.", false);
+        level(&mut s, 0.2, 3_600);
+        words(&mut s, 1, "Open Safari and search for flights. Then book one", false);
+        assert_eq!(s.pauses.seen(), [1, 0, 1], "after a finished sentence");
+    }
+
+    #[test]
+    fn a_turn_that_ended_too_soon_is_learned_from_harder() {
+        let mut s = hands_free();
+        level(&mut s, 0.2, 1_000);
+        s.cut = Some((glide_core::PauseKind::Open, 2_700)); // ended 1.7 s after the last sound
+        level(&mut s, 0.2, 3_300); // and they went on 0.6 s later
+        words(&mut s, 1, "search for flights", false);
+        assert_eq!(s.pauses.seen(), [0, 3, 0], "a cut-off counts three times");
+        assert_eq!(s.cut, None);
+        // Going on long after a turn ended is a new request: nothing learned.
+        s.cut = Some((glide_core::PauseKind::Open, 5_000));
+        s.transcript = Default::default();
+        level(&mut s, 0.2, 9_000);
+        words(&mut s, 1, "and book one", false);
+        assert_eq!(s.pauses.seen(), [0, 3, 0]);
+    }
+
+    #[test]
+    fn a_sound_without_words_doesnt_end_a_pause() {
+        let mut s = hands_free();
+        words(&mut s, 1, "Open Safari and", false);
+        level(&mut s, 0.2, 1_000);
+        // A cough, a key or a click 0.8 s into a 1.9 s pause: no words came with it.
+        level(&mut s, 0.2, 1_800);
+        assert_eq!(s.pauses.seen(), [0, 0, 0], "not a pause they went on after");
+        level(&mut s, 0.2, 2_900);
+        words(&mut s, 1, "Open Safari and search for flights", false);
+        assert_eq!(s.pauses.seen(), [0, 0, 1]);
+        assert_eq!(s.pauses.to_text(), "trailing\t1900\n", "the whole pause, not the part after the cough");
+    }
+
+    #[test]
+    fn typing_right_after_a_turn_ended_is_not_a_cut_off() {
+        let mut s = hands_free();
+        level(&mut s, 0.2, 1_000);
+        s.cut = Some((glide_core::PauseKind::Open, 2_700));
+        s.transcript = Default::default();
+        level(&mut s, 0.2, 3_100); // keys clicking, no words
+        level(&mut s, 0.2, 7_000); // the next request, long after
+        words(&mut s, 1, "Now send it to Sarah", false);
+        assert_eq!(s.pauses.seen(), [0, 0, 0]);
+    }
+
+    #[test]
+    fn holding_the_key_teaches_nothing_about_pauses() {
+        let mut s = hands_free();
+        s.talk = Talk::Held { since: std::time::Instant::now() };
+        s.transcript.guess("Open Safari and");
+        level(&mut s, 0.2, 1_000);
+        level(&mut s, 0.2, 3_000);
+        assert_eq!(s.pauses.seen(), [0, 0, 0]);
+    }
+
+    #[test]
+    fn the_turn_waits_as_long_as_this_user_pauses() {
+        let mut s = hands_free();
+        s.transcript.guess("Open Safari and");
+        s.last_loud_ms = 1_000;
+        assert!(!turn_over(&s, 3_700), "default: 2.8 s after a trailing word");
+        s.pacing.trailing_ms = 2_400;
+        assert!(turn_over(&s, 3_500), "learned: this user's trailing pauses are shorter");
+        s.pacing.trailing_ms = 3_400;
+        assert!(!turn_over(&s, 4_300), "or longer");
     }
 }

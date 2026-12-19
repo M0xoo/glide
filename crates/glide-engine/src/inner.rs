@@ -70,8 +70,10 @@ impl Inner {
 
     pub fn new(desktop: Arc<dyn Desktop>, settings: Settings, support_dir: PathBuf) -> Self {
         let learned = crate::learning::load(&support_dir);
+        let mut pauses = crate::learning::load_pauses(&support_dir);
+        let state = State { pacing: pauses.pacing(), pauses, ..State::default() };
         Self {
-            state: Mutex::new(State::default()),
+            state: Mutex::new(state),
             desktop,
             settings: RwLock::new(settings),
             support_dir,

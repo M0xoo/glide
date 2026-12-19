@@ -33,7 +33,15 @@ Before this round, Glide's own time on the same steps came from three things:
 - **Keys leave the panel for real.** The panel hides, then shows again only once hidden, and if
   Glide still has the keyboard, it hands activation to the app the user was in.
 - **A look at the screen in a batch** comes back after the batch instead of failing it.
-- **The click preview** (Balanced pace) is 60 ms, down from 160 ms.
+- **The click preview** (Balanced pace) is 25 ms, down from 160 ms then 60 ms. The pointer's
+  glide shows where it goes and the ring stays up after the click; at 60 ms, nine Calculator
+  keys spent half a second in the beat alone. The click no longer waits 30 ms after its last
+  mouse-up either (only between the clicks of a double click). Real-Mac cost per click was about
+  120 ms; this takes roughly 65 ms of it. Still to measure on the Mac.
+- **One character per key event.** Typed text went out 16 characters per event: a text field
+  takes all of them, but Calculator kept only the first, so "4827*39=" came out as "4" and the
+  model spent a second step clicking nine buttons (6.5 s for the task, 2 steps). Each character
+  now has its own event; a whole emoji or accented letter stays in one.
 
 ## Voice: the agent starts while the user finishes
 

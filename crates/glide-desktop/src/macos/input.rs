@@ -71,11 +71,16 @@ pub fn click(at: Point, button: Button, count: u8) {
         Button::Left => (kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGMouseButtonLeft),
         Button::Right => (kCGEventRightMouseDown, kCGEventRightMouseUp, kCGMouseButtonRight),
     };
-    for n in 1..=i64::from(count.max(1)) {
+    let count = i64::from(count.max(1));
+    for n in 1..=count {
         mouse(down, at, b, n);
         sleep(Duration::from_millis(12));
         mouse(up, at, b, n);
-        sleep(Duration::from_millis(30));
+        // The gap inside a double click; after the last up the window server already has the
+        // events in order, so the next action doesn't need to wait on this one.
+        if n < count {
+            sleep(Duration::from_millis(30));
+        }
     }
 }
 
@@ -120,54 +125,34 @@ pub fn chord(c: Chord) {
 const RETURN: Chord = Chord { key: 36, mods: Modifiers { cmd: false, shift: false, alt: false, ctrl: false, func: false } };
 
 /// Type text as Unicode key events, independent of keyboard layout. Newlines press Return.
+///
+/// One character per event: a text field takes a whole string from one event, but apps that
+/// read keys (Calculator, games, terminals' key handlers) keep only its first character, and
+/// "4827*39=" came out as "4". A character is everything drawn as one (👩‍💻, 🇵🇹, é), so its
+/// parts never land as separate keys.
 pub fn type_text(text: &str) {
     for (i, line) in text.split('\n').enumerate() {
         if i > 0 {
             chord(RETURN);
         }
-        for chunk in utf16_chunks(line, 16) {
+        for (n, c) in glide_core::text::pieces(line, 1).iter().enumerate() {
+            let units: Vec<u16> = c.encode_utf16().collect();
             for down in [true, false] {
                 // SAFETY: fresh keyboard event; the UTF-16 slice outlives the call.
                 unsafe {
                     let e = CGEventCreateKeyboardEvent(ptr::null_mut(), 0, down);
                     if !e.is_null() {
-                        CGEventKeyboardSetUnicodeString(e, chunk.len(), chunk.as_ptr());
+                        CGEventKeyboardSetUnicodeString(e, units.len(), units.as_ptr());
                     }
                     post(e, Some(0));
                 }
             }
-            sleep(Duration::from_millis(4));
+            // A breath every few keys so a slow app's queue keeps up (the old 16-unit events
+            // paused the same 4 ms after each).
+            if n % 8 == 7 {
+                sleep(Duration::from_millis(4));
+            }
         }
     }
 }
 
-/// `text` as UTF-16 in events of at most `max` units, never splitting a character: half of an
-/// emoji's surrogate pair in one event and half in the next comes out as two "�".
-fn utf16_chunks(text: &str, max: usize) -> Vec<Vec<u16>> {
-    let mut chunks: Vec<Vec<u16>> = vec![];
-    let mut buf = [0u16; 2];
-    for c in text.chars() {
-        let units = c.encode_utf16(&mut buf);
-        match chunks.last_mut() {
-            Some(last) if last.len() + units.len() <= max => last.extend_from_slice(units),
-            _ => chunks.push(units.to_vec()),
-        }
-    }
-    chunks
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typing_never_splits_a_character_between_events() {
-        // 15 letters, then an emoji (2 units) that would straddle a 16-unit cut.
-        let text = "abcdefghijklmno😀z";
-        let chunks = utf16_chunks(text, 16);
-        assert_eq!(chunks.len(), 2);
-        assert!(chunks.iter().all(|c| c.len() <= 16));
-        let back: String = chunks.iter().map(|c| String::from_utf16(c).expect("whole characters")).collect();
-        assert_eq!(back, text);
-    }
-}

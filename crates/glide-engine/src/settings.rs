@@ -17,9 +17,10 @@ impl Pace {
     pub fn preview_ms(self) -> u64 {
         match self {
             Self::Fast => 0,
-            // The pointer's own glide to the target shows where it's going; this is the beat
-            // before the click.
-            Self::Balanced => 60,
+            // The pointer's own glide to the target shows where it's going and the ring stays
+            // up after the click; this is only the beat before it (it adds up: nine Calculator
+            // keys spent half a second in it at 60 ms).
+            Self::Balanced => 25,
             Self::Deliberate => 450,
         }
     }

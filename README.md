@@ -151,4 +151,4 @@ swift scripts/icons.swift app/assets    # redraw the app and menu-bar icons
 
 ## License
 
-MIT, as declared in `Cargo.toml`.
+MIT. See [LICENSE](LICENSE).

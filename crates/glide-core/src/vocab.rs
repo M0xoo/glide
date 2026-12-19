@@ -194,7 +194,9 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
                 after_app_verb: after(&tokens, start, APP_VERBS),
                 right_after_app_verb: start > 0 && SLOT_OPENERS.contains(&tokens[start - 1].word.as_str()),
                 only_links: tokens[start..start + len].iter().all(|t| LINKS.contains(&t.word.as_str())),
-                app_slot: !APP_VERBS.contains(&tokens[start].word.as_str()) && !(len > 1 && FILLERS.contains(&tokens[start].word.as_str())) && after(&tokens, start, APP_VERBS) && tokens[start + len..].iter().all(|t| FILLERS.contains(&t.word.as_str())),
+                // "Open the window": an article says a thing follows, not an app.
+                app_slot: !(start > 0 && ARTICLES.contains(&tokens[start - 1].word.as_str()))
+                    && !APP_VERBS.contains(&tokens[start].word.as_str()) && !(len > 1 && FILLERS.contains(&tokens[start].word.as_str())) && after(&tokens, start, APP_VERBS) && tokens[start + len..].iter().all(|t| FILLERS.contains(&t.word.as_str())),
             });
         }
     }
@@ -340,6 +342,9 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
 
 /// Words straight before an app's name ("switch to …", "open …").
 const SLOT_OPENERS: &[&str] = &["to", "open", "launch", "start", "quit"];
+
+/// Words before a thing's name, not an app's.
+const ARTICLES: &[&str] = &["the", "a", "an", "my", "this", "that", "your", "our", "his", "her", "their"];
 
 /// How much closer to an app name anything said in an app's slot already is.
 const APP_SLOT_SLACK: f32 = 0.1;
@@ -680,6 +685,18 @@ mod tests {
         assert_eq!(got("Open a new window."), "Open a new window.");
         assert_eq!(got("Quit it."), "Quit it.");
         assert_eq!(got("Open the snack menu"), "Open the snack menu");
+    }
+
+    #[test]
+    fn a_thing_after_the_is_not_an_app_misheard() {
+        // "Open the window" sounds a little like "open Finder", but "the" says a thing follows.
+        let v = Vocab::for_glide(&["Finder".into(), "Slack".into(), "Notes".into()], &[]);
+        let got = |h: &str| correct(&[h.to_string()], &v).text;
+        assert_eq!(got("Open the window."), "Open the window.");
+        assert_eq!(got("Close the window"), "Close the window");
+        assert_eq!(got("Open my folder."), "Open my folder.");
+        assert_eq!(got("Open the Finder."), "Open the Finder.", "said right, it stays");
+        assert_eq!(got("Quit snack."), "Quit Slack.", "no article: still the app slot");
     }
 
     #[test]

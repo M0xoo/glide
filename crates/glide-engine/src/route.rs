@@ -99,7 +99,10 @@ fn message(inner: &Arc<Inner>, text: &str) {
     });
     match outgoing {
         // Behind any message still reading the screen, so they arrive in order.
-        Outgoing::Now(message) => inner.queue_send(move || session.send(&message)),
+        Outgoing::Now(message) => {
+            let sender = inner.clone();
+            inner.queue_send(move || current_session(&sender, session).send(&message));
+        }
         // The screen goes with it, so the model can act on what's there without looking first
         // (a step, ~1.4 s; reading it takes tens of ms).
         Outgoing::Request(message) => send_with_screen(inner, session, move |screen| match screen {
@@ -128,16 +131,30 @@ enum Outgoing {
 /// app's accessibility tree can take a while.
 fn send_with_screen(inner: &Arc<Inner>, session: Arc<dyn glide_provider::Session>, message: impl FnOnce(Option<String>) -> String + Send + 'static) {
     let reader = inner.clone();
-    inner.queue_send(move || session.send(&message(screen_within(&reader, SCREEN_BUDGET))));
+    inner.queue_send(move || {
+        let text = message(screen_within(&reader, SCREEN_BUDGET));
+        current_session(&reader, session).send(&text);
+    });
+}
+
+/// The session to send to now: the one a message was queued for may have been replaced while
+/// it waited (a model change restarts it), and a message sent to the old one is lost.
+fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
+    inner.session().unwrap_or(queued_for)
 }
 
 /// The user's screen, if it can be read within `budget`: an app that hangs makes every
-/// accessibility call wait out its timeout, and the request must not wait on that.
+/// accessibility call wait out its timeout, and the request must not wait on that. A read that
+/// ends later is dropped whole, its element ids too (the agent never saw them).
 fn screen_within(inner: &Arc<Inner>, budget: std::time::Duration) -> Option<String> {
+    let started = std::time::Instant::now();
+    // The reader keeps its ids only if it ends a little before the wait does, so a read that
+    // made it is always the one sent.
+    let keep_by = started + budget.saturating_sub(SCREEN_MARGIN);
     let (tx, rx) = std::sync::mpsc::channel();
     let inner = inner.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::tools::screen_now(&inner));
+        let _ = tx.send(crate::tools::screen_now(&inner, keep_by));
     });
     rx.recv_timeout(budget).ok().flatten()
 }
@@ -145,6 +162,8 @@ fn screen_within(inner: &Arc<Inner>, budget: std::time::Duration) -> Option<Stri
 /// The longest a message waits for the screen to go with it (a read takes tens of ms; a
 /// hung app, seconds).
 const SCREEN_BUDGET: std::time::Duration = std::time::Duration::from_millis(500);
+/// Between the read's last moment to keep its ids and the end of the wait for it.
+const SCREEN_MARGIN: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Arrow keys said on their own: pressed at once, and the agent told with the next message.
 /// On a thread of their own: typed words arrive on the UI thread, which must not sit out the
@@ -198,4 +217,83 @@ pub fn resume(inner: &Arc<Inner>) {
 
 pub fn answer(inner: &Inner, verdict: Verdict) {
     inner.update(|s| s.close_review(verdict));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A desktop whose screen takes `read` to read.
+    struct Slow {
+        read: Duration,
+    }
+
+    impl glide_desktop::Desktop for Slow {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+            std::thread::sleep(self.read);
+            Ok(glide_desktop::Observation::default())
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+            None
+        }
+        fn perform(&self, _: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn pointer(&self) -> glide_core::Point {
+            Default::default()
+        }
+        fn screen(&self) -> glide_core::Rect {
+            Default::default()
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+            Ok(())
+        }
+    }
+
+    fn inner(read_ms: u64) -> Arc<Inner> {
+        Arc::new(Inner::new(Arc::new(Slow { read: Duration::from_millis(read_ms) }), Default::default(), std::env::temp_dir()))
+    }
+
+    #[test]
+    fn a_hung_app_doesnt_hold_up_the_request() {
+        let started = Instant::now();
+        assert!(screen_within(&inner(3_000), Duration::from_millis(100)).is_none());
+        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+        assert!(screen_within(&inner(5), Duration::from_millis(500)).is_some());
+    }
+
+    #[test]
+    fn messages_go_out_in_the_order_they_were_said() {
+        let inner = inner(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        for n in 0..20 {
+            let tx = tx.clone();
+            // The first one is slow, as a screen read would be: the rest still wait for it.
+            inner.queue_send(move || {
+                if n == 0 {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                tx.send(n).unwrap();
+            });
+        }
+        let got: Vec<i32> = (0..20).map(|_| rx.recv_timeout(Duration::from_secs(2)).unwrap()).collect();
+        assert_eq!(got, (0..20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn one_failed_message_doesnt_stop_the_rest() {
+        let inner = inner(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        inner.queue_send(|| panic!("a message blew up"));
+        inner.queue_send(move || tx.send("next").unwrap());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok("next"));
+    }
 }

@@ -192,7 +192,8 @@ fn keep_going(inner: &Inner, ok: bool, result: &str) -> bool {
         true
     });
     if again {
-        session.send(prompts::KEEP_GOING);
+        // In the outbox, behind anything the user said that's still going out.
+        inner.queue_send(move || session.send(prompts::KEEP_GOING));
     }
     again
 }

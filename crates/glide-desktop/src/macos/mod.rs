@@ -26,6 +26,15 @@ use std::time::Duration;
 #[derive(Default)]
 struct Latest {
     elements: Vec<Ax>,
+    /// Bumped each time `elements` is replaced.
+    generation: u64,
+}
+
+impl Latest {
+    fn replace(&mut self, elements: Vec<Ax>) {
+        self.elements = elements;
+        self.generation += 1;
+    }
 }
 
 #[derive(Default)]
@@ -128,9 +137,12 @@ impl MacDesktop {
 }
 
 /// Whether the keyboard is in a field that edits text (it has a selection to type over), not
-/// an app that reads keys one at a time.
+/// an app that reads keys one at a time. A web page as a whole may report a selection too, but
+/// a game on it reads keys: only a field inside it counts.
 fn text_field_focused() -> bool {
-    Ax::system_wide().element("AXFocusedUIElement").is_some_and(|f| f.attr("AXSelectedTextRange").is_some())
+    Ax::system_wide()
+        .element("AXFocusedUIElement")
+        .is_some_and(|f| f.string("AXRole").as_deref() != Some("AXWebArea") && f.attr("AXSelectedTextRange").is_some())
 }
 
 /// The app with the keyboard, as Accessibility sees it.
@@ -172,16 +184,21 @@ impl Desktop for MacDesktop {
 
     fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
         let (observation, elements) = self.walk_front(opts)?;
-        self.latest.lock().unwrap_or_else(|p| p.into_inner()).elements = elements;
+        self.latest.lock().unwrap_or_else(|p| p.into_inner()).replace(elements);
         Ok(observation)
     }
 
-    fn observe_users_app(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
+    fn observe_users_app(&self, opts: &ObserveOptions, keep_by: std::time::Instant) -> Result<Observation, DesktopError> {
         self.require_accessibility()?;
+        let started = self.latest.lock().unwrap_or_else(|p| p.into_inner()).generation;
         // Walking Glide's own UI from the thread that serves it would wait out every request.
         let pid = users_app(focused_pid(), apps::frontmost_pid, std::process::id() as i32).ok_or_else(|| DesktopError::NotFound("the app in front".into()))?;
         let (observation, elements) = self.walk_app(opts, pid)?;
-        self.latest.lock().unwrap_or_else(|p| p.into_inner()).elements = elements;
+        let mut latest = self.latest.lock().unwrap_or_else(|p| p.into_inner());
+        if std::time::Instant::now() > keep_by || latest.generation != started {
+            return Err(DesktopError::Failed("the screen was read too late to use".into()));
+        }
+        latest.replace(elements);
         Ok(observation)
     }
 

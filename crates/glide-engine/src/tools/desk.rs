@@ -42,8 +42,8 @@ pub fn observe(inner: &Inner, args: &Value) -> ToolOutput {
 
 /// The screen as `observe` would report it, to hand the model with a message instead of
 /// leaving it to ask (a round trip, ~1.3 s). Its element ids are good for the next act.
-pub fn screen_now(inner: &Inner) -> Option<String> {
-    inner.desktop.observe_users_app(&ObserveOptions::default()).ok().map(|o| format::observation(&o))
+pub fn screen_now(inner: &Inner, keep_by: std::time::Instant) -> Option<String> {
+    inner.desktop.observe_users_app(&ObserveOptions::default(), keep_by).ok().map(|o| format::observation(&o))
 }
 
 fn observation(inner: &Inner, opts: &ObserveOptions) -> Result<String, DesktopError> {

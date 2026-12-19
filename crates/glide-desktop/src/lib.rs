@@ -50,8 +50,11 @@ pub trait Desktop: Send + Sync {
     /// Names of what's on screen (buttons, tabs, menu items, files), for hearing them right.
     /// Never changes the element ids the agent has.
     /// Like [`Desktop::observe`], but of the app the user is working in, never Glide's own
-    /// panel (which has the keyboard while they type to it).
-    fn observe_users_app(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
+    /// panel (which has the keyboard while they type to it). Its element ids replace the
+    /// agent's only if the walk ends by `keep_by` and nothing else observed meanwhile: a walk
+    /// that ran late was never shown to the agent, so its ids must not be the ones it acts on.
+    fn observe_users_app(&self, opts: &ObserveOptions, keep_by: std::time::Instant) -> Result<Observation, DesktopError> {
+        let _ = keep_by;
         self.observe(opts)
     }
 

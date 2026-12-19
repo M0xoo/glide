@@ -67,7 +67,10 @@ fn finish(inner: &Arc<Inner>, id: u64, title: &str, ok: bool, result: String) {
     });
     if send_now {
         match inner.session() {
-            Some(fg) => fg.send(&prompts::background_done(title, &result)),
+            Some(fg) => {
+                let message = prompts::background_done(title, &result);
+                inner.queue_send(move || fg.send(&message));
+            }
             None => inner.update(|s| s.phase = Phase::Idle),
         }
     }

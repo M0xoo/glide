@@ -1,0 +1,76 @@
+//! The whole Glide app, listening hands-free: what reaches Claude.
+//!
+//! Claude is replaced by a stub that records and never answers, so nothing happens on screen.
+
+use std::time::Duration;
+
+use glide_e2e::app::GlideApp;
+use glide_e2e::fixtures::{self, MEDIA_SPEECH, USER_REQUEST};
+use glide_e2e::metrics::{leaked_words, wer, Heard};
+use glide_e2e::report::record;
+use glide_e2e::speakers::{self, Volume};
+use glide_e2e::wait_for;
+use serde_json::json;
+
+const VOLUME: u8 = 70;
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn control_without_echo_cancellation_a_video_becomes_a_request() {
+    // Proves the rig: with echo cancellation off, the old bug shows (the video is sent to Claude).
+    let _v = Volume::set(VOLUME);
+    let g = GlideApp::launch("control", &[("GLIDE_VOICE_AEC", "0".into())]);
+    speakers::play(&fixtures::media_speech());
+    let sent = wait_for(Duration::from_secs(15), || {
+        let s = g.requests();
+        (!s.is_empty()).then_some(s)
+    })
+    .unwrap_or_default();
+    record("app control: echo cancellation off, video sent to Claude", !sent.is_empty(), json!({ "sent": sent }));
+    assert!(!sent.is_empty(), "with echo cancellation off the video should reach Claude");
+}
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn a_video_playing_never_becomes_a_request() {
+    let _v = Volume::set(VOLUME);
+    let g = GlideApp::launch("media", &[]);
+    speakers::play(&fixtures::media_speech());
+    speakers::play(&fixtures::music_with_speech());
+    std::thread::sleep(Duration::from_secs(6)); // longer than any end-of-turn wait
+    let sent = g.requests();
+    let heard = Heard::from(&g.voice_events());
+    let mut m = heard.summary();
+    m["sent"] = json!(sent);
+    record("app: a video and music playing are never sent to Claude", sent.is_empty(), m);
+    assert!(sent.is_empty(), "Glide acted on the speakers: {sent:?}");
+}
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn the_persons_request_over_a_video_reaches_claude_once() {
+    let _v = Volume::set(VOLUME);
+    let user = fixtures::user_request();
+    let g = GlideApp::launch("request", &[("GLIDE_VOICE_INJECT", format!("{}@2.0", user.display()))]);
+    let mut video = speakers::play_async(&fixtures::media_speech());
+    wait_for(Duration::from_secs(30), || (!g.requests().is_empty()).then_some(()));
+    let _ = video.wait();
+    std::thread::sleep(Duration::from_secs(4)); // anything sent late would show now
+    let sent = g.sent_to_claude();
+    let events = g.voice_events();
+    let speech_end = events.iter().find(|e| e.kind() == "injected").map(|e| e.t());
+    let turn_ms = speech_end.zip(sent.first()).map(|(end, (t, _))| *t as i64 - end as i64);
+    let texts: Vec<String> = sent.into_iter().map(|(_, t)| t).collect();
+    let text = texts.join(" ");
+    let w = wer(USER_REQUEST, &text);
+    let leaked = leaked_words(MEDIA_SPEECH, &text);
+    let ok = texts.len() == 1 && w <= 0.25 && leaked.is_empty();
+    record(
+        "app: the person's request over a video reaches Claude once",
+        ok,
+        json!({ "sent": texts, "wer": w, "leaked_words": leaked, "end_of_speech_to_sent_ms": turn_ms }),
+    );
+    assert_eq!(texts.len(), 1, "expected one request: {texts:?}");
+    assert!(leaked.is_empty(), "the video got into the request: {text:?}");
+    assert!(w <= 0.25, "misheard the request (wer {w}): {text:?}");
+}

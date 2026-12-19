@@ -172,6 +172,23 @@ scripts/shots.sh                        # re-render every screenshot in shots/ a
 swift scripts/icons.swift app/assets    # redraw the app and menu-bar icons
 ```
 
+### End-to-end tests
+
+`scripts/e2e.sh` runs Glide on your Mac with the real mic, the real speakers and the real app,
+and checks it hears you and nothing else: a video or music playing on the Mac, people or a TV
+talking across the room. It also checks that a request said over a playing video reaches the
+agent once, intact. Claude is replaced by a stub that only records, so nothing happens on
+screen. Each case logs its measurements (word error rate, how loud each heard segment was,
+latency) to `target/e2e/report.jsonl`, to compare runs before and after a change.
+
+```sh
+scripts/e2e.sh            # everything (about 3 minutes; sets the volume to 70% and restarts Glide, then puts both back)
+scripts/e2e.sh voice      # the speech helper only
+GLIDE_E2E_VIDEO=1 cargo test -p glide-e2e --test calibrate -- --ignored --nocapture   # your own voice, over a video
+```
+
+They need Glide's Microphone permission for the certificate Glide is signed with.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

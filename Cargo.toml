@@ -8,6 +8,7 @@ members = [
     "crates/glide-engine",
     "crates/glide-voice",
     "app",
+    "e2e",
 ]
 
 [workspace.package]

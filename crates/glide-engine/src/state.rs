@@ -42,6 +42,9 @@ pub struct State {
     pub opened_hands_free: bool,
     /// Engine clock (ms) of the last loud input, to tell when a hands-free speaker paused.
     pub last_loud_ms: u64,
+    /// When the current stretch of sound began (hands-free, sound alone holds Glide's next
+    /// action only briefly: longer, it takes words that are the user's).
+    pub loud_since_ms: u64,
     /// The user asked a question mid-task; the agent's next message may answer it.
     pub reply_due: bool,
     /// The user's latest message asked for information, so the turn's answer may be shown.

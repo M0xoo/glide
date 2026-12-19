@@ -91,6 +91,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "glide-e2e"
+version = "0.1.0"
+dependencies = [
+ "glide-desktop",
+ "serde_json",
+]
+
+[[package]]
 name = "glide-engine"
 version = "0.1.0"
 dependencies = [

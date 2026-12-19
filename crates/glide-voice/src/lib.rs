@@ -7,7 +7,7 @@
 pub mod apple;
 mod event;
 
-pub use event::{parse, Mic, VoiceEvent};
+pub use event::{parse, Loudness, Mic, VoiceEvent};
 
 /// A streaming recognizer. Calls return at once; results arrive as [`VoiceEvent`]s.
 pub trait Recognizer: Send + Sync {

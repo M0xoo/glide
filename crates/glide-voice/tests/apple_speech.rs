@@ -82,7 +82,7 @@ fn next_splits_turns_without_losing_words() {
     };
     while let Ok(ev) = events.recv_timeout(Duration::from_secs(30)) {
         match ev {
-            VoiceEvent::Final { u, text } => {
+            VoiceEvent::Final { u, text, .. } => {
                 let i = turn(&mut turns, u);
                 turns[i].1.push_str(&text);
             }

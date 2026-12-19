@@ -10,17 +10,23 @@
 //     {"type":"status","message":"…"}             e.g. downloading the speech model
 //     {"type":"listening","u":3}                   utterance 3 is taking the audio
 //     {"type":"level","rms":0.12}                  input level, ~20 a second
-//     {"type":"partial","u":3,"text":"…"}          volatile text: replaces the previous partial
-//     {"type":"final","u":3,"text":"…"}            settled text: append it, clear the partial
+//     {"type":"partial","u":3,"text":"…","loud":…}  volatile text: replaces the previous partial
+//     {"type":"final","u":3,"text":"…","loud":0.4,"peak":0.12}
+//                                                  settled text: append it, clear the partial.
+//                                                  loud: share of its audio above the talking
+//                                                  level; peak: its loudest moment (someone at the
+//                                                  mic is loud, a voice across the room is not)
 //     {"type":"ended","u":3,"finalize_ms":120}     after `stop`/`next`: all of 3 has been delivered
 //     {"type":"cancelled","u":3}
 //     {"type":"error","message":"…","permission":true?}
+//   Every event also carries "t": when it happened, in ms since 1970.
 //
 // `glide-voice --file speech.aiff [--cut-at 2.5]…` streams a file through the same path in real
 // time (calling `next` at each cut) and exits: Glide's tests use it.
 //
 // The mic is open only between `start` and `stop`/`cancel`, so macOS shows its recording
-// indicator only while the user is talking to Glide.
+// indicator only while the user is talking to Glide. It runs through Apple's voice processing
+// (echo cancellation), so sound the Mac itself plays is not heard as the user talking.
 
 import AVFoundation
 import Foundation
@@ -32,6 +38,8 @@ let out = FileHandle.standardOutput
 let outLock = NSLock()
 
 func emit(_ fields: [String: Any]) {
+    var fields = fields
+    fields["t"] = Int(Date().timeIntervalSince1970 * 1000)  // when it happened (ms since 1970)
     guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return }
     outLock.lock()
     out.write(data + Data([0x0A]))
@@ -56,6 +64,13 @@ final class Utterance {
     let input: AsyncStream<AnalyzerInput>.Continuation
     private let stream: AsyncStream<AnalyzerInput>
     private var results: Task<Void, Never>?
+    /// How loud each chunk of this utterance's audio was: (frame the chunk ends at, its level).
+    /// Lets each final segment say how loud the audio behind its words was, so Glide can tell
+    /// someone at the mic from a voice across the room.
+    private var levels: [(from: Int, to: Int, rms: Float)] = []
+    private var frames = 0
+    private var rate: Double = 16000
+    private let levelLock = NSLock()
 
     init(locale: Locale, context: [String]) async throws {
         Utterance.count += 1
@@ -64,24 +79,86 @@ final class Utterance {
             locale: locale,
             transcriptionOptions: [],
             reportingOptions: [.volatileResults, .fastResults],
-            attributeOptions: []
+            attributeOptions: [.audioTimeRange]  // each word's audio: see `spoken`
         )
         let ctx = AnalysisContext()
         if !context.isEmpty { ctx.contextualStrings[.general] = context }
         analyzer = SpeechAnalyzer(modules: [transcriber])
         (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
         try await analyzer.setContext(ctx)
-        try await analyzer.prepareToAnalyze(in: await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]))
+        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        if let format { rate = format.sampleRate }
+        try await analyzer.prepareToAnalyze(in: format)
+    }
+
+    /// Audio for this utterance, with its level.
+    func take(_ chunk: Chunk) {
+        levelLock.lock()
+        levels.append((frames, frames + chunk.frames, chunk.rms))
+        frames += chunk.frames
+        levelLock.unlock()
+        input.yield(chunk.input)
+    }
+
+    /// How loud the speech in `range` (seconds into this utterance) was: the share of it above
+    /// the talking level, and its loudest chunk. Measured over the voiced part only: a range can
+    /// start long before the words (a partial's runs from the last final), and the silence
+    /// before and after them says nothing about who spoke.
+    func loudness(of range: CMTimeRange) -> (loud: Double, peak: Double) {
+        let start = Int(range.start.seconds * rate), end = Int(range.end.seconds * rate)
+        guard end > start else { return (0, 0) }
+        levelLock.lock(); defer { levelLock.unlock() }
+        let spans = levels.compactMap { c -> (frames: Int, rms: Float)? in
+            let overlap = min(c.to, end) - max(c.from, start)
+            return overlap > 0 ? (overlap, c.rms) : nil
+        }
+        guard let first = spans.firstIndex(where: { $0.rms > voiceLevel }),
+              let last = spans.lastIndex(where: { $0.rms > voiceLevel })
+        else { return (0, Double(spans.map(\.rms).max() ?? 0)) }
+        var loud = 0, total = 0, peak: Float = 0
+        for s in spans[first...last] {
+            total += s.frames
+            if s.rms > talkingLevel { loud += s.frames }
+            peak = max(peak, s.rms)
+        }
+        return (Double(loud) / Double(total), Double(peak))
+    }
+
+    /// The audio the words of a result came from: from its first word's start to its last
+    /// word's end. A result's own range runs back to the previous final, over whatever was
+    /// there before the words (a TV, the echo of a video), which says nothing about who spoke.
+    static func spoken(_ r: SpeechTranscriber.Result) -> CMTimeRange {
+        var start: CMTime?, end: CMTime?
+        for run in r.text.runs {
+            guard let t = run.audioTimeRange, t.duration.seconds > 0 else { continue }
+            if start == nil || t.start < start! { start = t.start }
+            if end == nil || t.end > end! { end = t.end }
+        }
+        guard let start, let end, end > start else { return r.range }
+        return CMTimeRange(start: start, end: end)
+    }
+
+    /// Words up to `frame` are settled: later ranges never reach back before it.
+    func forget(before seconds: Double) {
+        let frame = Int(seconds * rate)
+        levelLock.lock(); defer { levelLock.unlock() }
+        levels.removeAll { $0.to <= frame }
     }
 
     func begin() async throws {
         let transcriber = self.transcriber
         let id = self.id
-        results = Task {
+        results = Task { [weak self] in
             do {
                 for try await r in transcriber.results {
                     let text = String(r.text.characters)
-                    emit(["type": r.isFinal ? "final" : "partial", "u": id, "text": text])
+                    var event: [String: Any] = ["type": r.isFinal ? "final" : "partial", "u": id, "text": text]
+                    if let (loud, peak) = self?.loudness(of: Utterance.spoken(r)) {
+                        event["loud"] = (loud * 1000).rounded() / 1000
+                        event["peak"] = (peak * 10000).rounded() / 10000
+                    }
+                    emit(event)
+                    if r.isFinal { self?.forget(before: r.range.end.seconds) }
                 }
             } catch is CancellationError {
                 // Cancelled on purpose (`cancel`): not a failure.
@@ -108,22 +185,35 @@ final class Utterance {
 
 // MARK: - Audio
 
+/// The level above which the input counts as someone talking (Glide's engine uses the same).
+let talkingLevel: Float = 0.012
+/// Above this there's a voice at all (with echo cancellation, a quiet room sits at about 0.001;
+/// a TV across the room talks at 0.003–0.03).
+let voiceLevel: Float = 0.003
+
+/// A piece of converted audio, its length in the analyzer's frames and how loud it was.
+struct Chunk {
+    let input: AnalyzerInput
+    let frames: Int
+    let rms: Float
+}
+
 /// Where converted audio goes: the live utterance, or (between two, for the moment a cold
 /// analyzer takes to build) a short backlog handed to the next one, so no word is dropped.
 final class Sink: @unchecked Sendable {
     private let lock = NSLock()
-    private var target: AsyncStream<AnalyzerInput>.Continuation?
-    private var backlog: [AnalyzerInput] = []
+    private var target: Utterance?
+    private var backlog: [Chunk] = []
 
-    func yield(_ input: AnalyzerInput) {
+    func yield(_ chunk: Chunk) {
         lock.lock(); defer { lock.unlock() }
-        if let target { target.yield(input) } else if backlog.count < 400 { backlog.append(input) }
+        if let target { target.take(chunk) } else if backlog.count < 400 { backlog.append(chunk) }
     }
 
-    /// Send from now on to `next` (backlog first). Returns the previous target.
-    func attach(_ next: AsyncStream<AnalyzerInput>.Continuation) {
+    /// Send from now on to `next` (backlog first).
+    func attach(_ next: Utterance) {
         lock.lock(); defer { lock.unlock() }
-        for b in backlog { next.yield(b) }
+        for b in backlog { next.take(b) }
         backlog.removeAll()
         target = next
     }
@@ -149,10 +239,15 @@ final class Feeder {
 
     init(target: AVAudioFormat) { self.target = target }
 
-    func feed(_ buffer: AVAudioPCMBuffer, into input: Sink) {
-        reportLevel(buffer)
+    func feed(_ raw: AVAudioPCMBuffer, into input: Sink) {
+        // With voice processing on, the input can carry several channels: the first is the
+        // cleaned-up voice, the rest are reference signals. Recognize the voice alone.
+        let buffer = Feeder.firstChannel(of: raw)
+        Injector.shared?.mix(into: buffer)
+        let rms = Feeder.rms(of: buffer)
+        reportLevel(rms)
         if buffer.format == target {
-            input.yield(AnalyzerInput(buffer: buffer))
+            input.yield(Chunk(input: AnalyzerInput(buffer: buffer), frames: Int(buffer.frameLength), rms: rms))
             return
         }
         if converter == nil || converter?.inputFormat != buffer.format {
@@ -171,18 +266,100 @@ final class Feeder {
             status.pointee = .haveData
             return buffer
         }
-        if error == nil, outBuf.frameLength > 0 { input.yield(AnalyzerInput(buffer: outBuf)) }
+        if error == nil, outBuf.frameLength > 0 {
+            input.yield(Chunk(input: AnalyzerInput(buffer: outBuf), frames: Int(outBuf.frameLength), rms: rms))
+        }
     }
 
-    private func reportLevel(_ buffer: AVAudioPCMBuffer) {
-        let now = Date()
-        guard now.timeIntervalSince(lastLevel) >= 0.05, let ch = buffer.floatChannelData?[0] else { return }
-        lastLevel = now
+    static func firstChannel(of buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
+        let f = buffer.format
+        guard f.channelCount > 1, f.commonFormat == .pcmFormatFloat32, let src = buffer.floatChannelData,
+              let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: f.sampleRate, channels: 1, interleaved: false),
+              let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength)
+        else { return buffer }
+        out.frameLength = buffer.frameLength
         let n = Int(buffer.frameLength)
-        guard n > 0 else { return }
+        if f.isInterleaved {
+            let stride = Int(f.channelCount)
+            for i in 0..<n { out.floatChannelData![0][i] = src[0][i * stride] }
+        } else {
+            out.floatChannelData![0].update(from: src[0], count: n)
+        }
+        return out
+    }
+
+    static func rms(of buffer: AVAudioPCMBuffer) -> Float {
+        guard let ch = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        let n = Int(buffer.frameLength)
         var sum: Float = 0
         for i in 0..<n { sum += ch[i] * ch[i] }
-        emit(["type": "level", "rms": Double((sum / Float(n)).squareRoot())])
+        return (sum / Float(n)).squareRoot()
+    }
+
+    /// The level for the panel's dot and Glide's "they're talking", about 20 times a second.
+    private func reportLevel(_ rms: Float) {
+        let now = Date()
+        guard now.timeIntervalSince(lastLevel) >= 0.05 else { return }
+        lastLevel = now
+        emit(["type": "level", "rms": Double(rms)])
+    }
+}
+
+/// Tests only: `GLIDE_VOICE_INJECT=/path/speech.aiff@3.0` adds that recording to the mic signal
+/// (after echo cancellation), starting 3 s after the mic first opens, as if the person had said it
+/// into the mic. It plays once per process. Glide's end-to-end tests use it to check that the
+/// person is still heard while the Mac plays something, which can't be done with the speakers
+/// (whatever they play is cancelled).
+final class Injector: @unchecked Sendable {
+    static let shared: Injector? = {
+        guard let spec = ProcessInfo.processInfo.environment["GLIDE_VOICE_INJECT"], !spec.isEmpty else { return nil }
+        let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
+        return Injector(url: URL(fileURLWithPath: parts[0]), delay: parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
+    }()
+
+    private let url: URL
+    private let delay: Double
+    private var samples: [Float] = []
+    private var rate: Double = 0
+    private var elapsed = 0
+    private let lock = NSLock()
+
+    init(url: URL, delay: Double) { self.url = url; self.delay = delay }
+
+    func mix(into buffer: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        guard let ch = buffer.floatChannelData else { return }
+        let sr = buffer.format.sampleRate
+        if rate != sr { samples = Injector.load(url, at: sr); rate = sr }
+        let n = Int(buffer.frameLength), start = Int(delay * sr)
+        let stride = buffer.format.isInterleaved ? Int(buffer.format.channelCount) : 1
+        for i in 0..<n {
+            let t = elapsed + i - start
+            if t >= 0, t < samples.count { ch[0][i * stride] += samples[t] }
+        }
+        // Tell the tests exactly when the "person" starts and stops talking.
+        if elapsed <= start, elapsed + n > start { emit(["type": "injecting"]) }
+        let end = start + samples.count
+        if elapsed <= end, elapsed + n > end { emit(["type": "injected"]) }
+        elapsed += n
+    }
+
+    /// The whole file as mono float samples at `rate`.
+    private static func load(_ url: URL, at rate: Double) -> [Float] {
+        guard let file = try? AVAudioFile(forReading: url),
+              let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+              (try? file.read(into: inBuf)) != nil,
+              let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+              let conv = AVAudioConverter(from: file.processingFormat, to: mono)
+        else { fail("Couldn't load \(url.path) to inject"); return [] }
+        let cap = AVAudioFrameCount(Double(file.length) * rate / file.processingFormat.sampleRate) + 1024
+        guard let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: cap) else { return [] }
+        var fed = false
+        conv.convert(to: out, error: nil) { _, status in
+            if fed { status.pointee = .endOfStream; return nil }
+            fed = true; status.pointee = .haveData; return inBuf
+        }
+        return Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
     }
 }
 
@@ -271,14 +448,16 @@ actor Voice {
         try await u.begin()
         live = u
         emit(["type": "listening", "u": u.id])
-        sink.attach(u.input)
+        sink.attach(u)
         await prewarm()
     }
 
     /// The input device changed (AirPods connected, a mic plugged in): AVAudioEngine stops and
     /// drops its tap. Reopen on the new device and carry on with the same utterance.
     func inputChanged() {
-        guard micOpen else { return }
+        // The engine posts this for any change (voice processing coming on, headphones for the
+        // output); it only needs reopening when the change stopped it.
+        guard micOpen, !audio.isRunning else { return }
         micOpen = false
         audio.inputNode.removeTap(onBus: 0)
         audio.stop()
@@ -299,6 +478,7 @@ actor Voice {
         let feeder = Feeder(target: format)
         let sink = self.sink
         let node = audio.inputNode
+        cancelEcho(on: node)
         // 512 frames (~11 ms): the level, and so "you're talking", shows without delay.
         node.installTap(onBus: 0, bufferSize: 512, format: node.outputFormat(forBus: 0)) { buffer, _ in
             feeder.feed(buffer, into: sink)
@@ -309,6 +489,22 @@ actor Voice {
             throw error
         }
         micOpen = true
+    }
+
+    /// Echo cancellation: Apple's voice processing takes what the Mac is playing (a video, music,
+    /// a call) out of the mic signal, so Glide hears the person, not the speakers. Other apps'
+    /// audio dips only while the person is actually talking, and as little as macOS allows.
+    /// `GLIDE_VOICE_AEC=0` turns it off (for comparison); if the device can't do it, Glide
+    /// listens to the plain mic as before.
+    private func cancelEcho(on node: AVAudioInputNode) {
+        guard ProcessInfo.processInfo.environment["GLIDE_VOICE_AEC"] != "0", !node.isVoiceProcessingEnabled else { return }
+        do {
+            try node.setVoiceProcessingEnabled(true)
+            node.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: true, duckingLevel: .min)
+        } catch {
+            emit(["type": "status", "message": "Echo cancellation is unavailable: \(error.localizedDescription)"])
+        }
     }
 
     private func closeMic() {

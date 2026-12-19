@@ -19,7 +19,7 @@ use crate::route;
 use crate::state::{State, Talk};
 use glide_core::{FeedKind, VoiceState};
 use glide_voice::apple::AppleSpeech;
-use glide_voice::{Mic, VoiceEvent};
+use glide_voice::{Loudness, Mic, VoiceEvent};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +30,17 @@ const TAP: Duration = Duration::from_millis(250);
 const SPEAKING_MS: u64 = 600;
 /// Input louder than this (RMS) counts as the user talking.
 const LOUD: f32 = 0.012;
+/// Hands-free, words count as the user's only if they were said at the Mac: loud for at least
+/// this share of their audio, or with a moment at least [`NEAR_PEAK`] loud. Measured (e2e
+/// `calibrate` and the room cases): a person at a MacBook 0.48–0.59 of the time loud, peaks
+/// 0.03–0.09; a TV across the room, 19 segments, at most 0.32 and 0.029, even when the
+/// recognizer makes out its words. Push-to-talk is never filtered: holding the key says it's
+/// for Glide.
+const NEAR: f32 = 0.4;
+const NEAR_PEAK: f32 = 0.05;
+/// Hands-free, sound without words of the user's holds Glide's next action this long at most:
+/// enough to cover the moment before the first words are recognized, not a TV talking on.
+const SOUND_ONLY_MS: u64 = 1_500;
 /// The longest Glide holds an action for someone talking.
 const MAX_HOLD: Duration = Duration::from_secs(8);
 
@@ -154,7 +165,9 @@ pub fn user_talking(s: &State, now_ms: u64) -> bool {
     matches!(s.talk, Talk::Held { .. })
         || s.voice.state == VoiceState::Finishing
         || (s.talk == Talk::HandsFree
-            && (!s.transcript.is_empty() || !s.closing.is_empty() || now_ms.saturating_sub(s.last_loud_ms) < SPEAKING_MS))
+            && (!s.transcript.is_empty()
+                || !s.closing.is_empty()
+                || (now_ms.saturating_sub(s.last_loud_ms) < SPEAKING_MS && now_ms.saturating_sub(s.loud_since_ms) < SOUND_ONLY_MS)))
 }
 
 /// Hold a screen action while the user talks, so their words land first (up to a few seconds).
@@ -192,6 +205,10 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
     let now = inner.now_ms();
     match ev {
         VoiceEvent::Ready { .. } => {
+            // App names are what people say that a recognizer gets wrong ("text edit").
+            if let Some(rec) = inner.voice.get() {
+                rec.set_context(&glide_desktop::apps::app_names());
+            }
             inner.update(|s| {
                 if matches!(s.voice.state, VoiceState::Unavailable(_)) {
                     s.voice.state = VoiceState::Off;
@@ -206,14 +223,29 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         VoiceEvent::Level(rms) => inner.update(|s| {
             s.voice.level = (rms * 8.0).min(1.0);
             if rms > LOUD {
+                if now.saturating_sub(s.last_loud_ms) >= SPEAKING_MS {
+                    s.loud_since_ms = now;
+                }
                 s.last_loud_ms = now;
             }
             s.voice.speaking = now.saturating_sub(s.last_loud_ms) < SPEAKING_MS;
         }),
         VoiceEvent::Listening { u } => inner.update(|s| s.utt = Some(u)),
         // Words of the live utterance show as they come; a closed turn's last words join it.
-        VoiceEvent::Partial { u, text } => inner.update(|s| words(s, u, &text, false)),
-        VoiceEvent::Final { u, text } => inner.update(|s| words(s, u, &text, true)),
+        VoiceEvent::Partial { u, text, loudness } => inner.update(|s| {
+            if overheard(s, loudness) {
+                drop_guess(s, u);
+            } else {
+                words(s, u, &text, false);
+            }
+        }),
+        VoiceEvent::Final { u, text, loudness } => inner.update(|s| {
+            if overheard(s, loudness) {
+                drop_guess(s, u);
+            } else {
+                words(s, u, &text, true);
+            }
+        }),
         VoiceEvent::Ended { u, .. } => {
             if inner.read(|s| s.utt == Some(u)) {
                 finished(inner);
@@ -268,6 +300,23 @@ fn words(s: &mut State, u: u64, text: &str, settled: bool) {
     } else {
         t.guess(text);
     }
+    if live {
+        s.voice.text = s.transcript.text();
+    }
+}
+
+/// Words the always-on mic picked up from across the room (a TV, people talking), not from
+/// someone at the Mac.
+/// Words without a loudness (a recognizer that doesn't report it) count as the user's.
+fn overheard(s: &State, loudness: Option<Loudness>) -> bool {
+    s.opened_hands_free && loudness.is_some_and(|l| l.loud < NEAR && l.peak < NEAR_PEAK)
+}
+
+/// Overheard words are not the user's: forget the recognizer's guess of them.
+fn drop_guess(s: &mut State, u: u64) {
+    let live = s.utt == Some(u);
+    let t = if live { &mut s.transcript } else { &mut s.closing };
+    t.guess("");
     if live {
         s.voice.text = s.transcript.text();
     }
@@ -385,6 +434,61 @@ mod tests {
         s
     }
 
+    /// What the event pump does with recognized words.
+    fn heard(s: &mut State, text: &str, settled: bool, loud: f32, peak: f32) {
+        if overheard(s, Some(Loudness { loud, peak })) {
+            drop_guess(s, 1);
+        } else {
+            words(s, 1, text, settled);
+        }
+    }
+
+    #[test]
+    fn a_voice_across_the_room_is_not_the_user() {
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        // Measured TV segments: up to 0.32 loud, peaks up to 0.029.
+        heard(&mut s, "Maybe now's not the", false, 0.2, 0.02);
+        heard(&mut s, "Maybe now's not the best time, Detective.", true, 0.32, 0.029);
+        assert!(s.transcript.is_empty(), "the TV's words are dropped: {:?}", s.transcript.text());
+        assert!(!user_talking(&s, 10_000), "and don't hold Glide's next action");
+    }
+
+    #[test]
+    fn the_user_at_the_mac_is_heard_even_with_a_tv_on() {
+        let mut s = hands_free();
+        s.opened_hands_free = true;
+        // Measured: the user's normal voice 0.59 / 0.085, leaning back 0.48 / 0.030.
+        heard(&mut s, "Open TextEdit", false, 0.59, 0.085);
+        heard(&mut s, "Open TextEdit.", true, 0.59, 0.085);
+        heard(&mut s, "Case closed", false, 0.1, 0.01); // the TV, after
+        assert_eq!(s.transcript.text(), "Open TextEdit.");
+        heard(&mut s, "and write a note", false, 0.48, 0.03);
+        assert_eq!(s.transcript.text(), "Open TextEdit. and write a note");
+        heard(&mut s, "Hello?", true, 0.2, 0.09); // short but loud: still them
+        assert_eq!(s.transcript.text(), "Open TextEdit. Hello?");
+    }
+
+    #[test]
+    fn sound_alone_holds_actions_only_briefly() {
+        let mut s = hands_free();
+        s.transcript = Default::default();
+        s.loud_since_ms = 1_000;
+        s.last_loud_ms = 2_000;
+        assert!(user_talking(&s, 2_100), "a moment of sound: maybe the first word, hold");
+        s.last_loud_ms = 3_000;
+        assert!(!user_talking(&s, 3_100), "2 s of sound and no words of theirs: a TV, go on");
+        words(&mut s, 1, "wait", false);
+        assert!(user_talking(&s, 3_100), "their words hold it");
+    }
+
+    #[test]
+    fn push_to_talk_keeps_quiet_words() {
+        let mut s = State { talk: Talk::Held { since: std::time::Instant::now() }, utt: Some(1), ..Default::default() };
+        heard(&mut s, "open notes", true, 0.1, 0.01);
+        assert_eq!(s.transcript.text(), "open notes");
+    }
+
     #[test]
     fn a_pause_mid_thought_does_not_end_the_turn() {
         let mut s = hands_free();
@@ -440,6 +544,7 @@ mod tests {
     #[test]
     fn sound_holds_glides_actions_before_any_word_is_recognized() {
         let mut s = hands_free();
+        s.loud_since_ms = 9_800;
         s.last_loud_ms = 10_000;
         assert!(user_talking(&s, 10_300), "talking, no words yet");
         assert!(!user_talking(&s, 11_000), "quiet again");

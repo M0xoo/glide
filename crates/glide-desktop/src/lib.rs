@@ -6,6 +6,7 @@
 //! for pixels when structure isn't enough.
 
 mod action;
+pub mod apps;
 pub mod format;
 pub mod keys;
 mod types;

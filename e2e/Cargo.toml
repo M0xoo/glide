@@ -1,0 +1,14 @@
+[package]
+name = "glide-e2e"
+description = "End-to-end tests that run Glide on this Mac: real mic, real speakers, real app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json = { workspace = true }
+glide-desktop = { workspace = true }
+
+[lints]
+workspace = true

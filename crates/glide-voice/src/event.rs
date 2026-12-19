@@ -9,6 +9,16 @@ pub enum Mic {
     Undetermined,
 }
 
+/// How loud the audio behind some recognized words was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loudness {
+    /// Share of the audio above the talking level (0–1): someone at the mic is loud most of the
+    /// time they talk, a voice across the room only now and then.
+    pub loud: f32,
+    /// The loudest moment (RMS).
+    pub peak: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum VoiceEvent {
     /// The model is loaded and an utterance is warm.
@@ -21,9 +31,10 @@ pub enum VoiceEvent {
     /// Input level, root mean square, roughly 0 to 1.
     Level(f32),
     /// Volatile words of utterance `u`: replace the previous guess.
-    Partial { u: u64, text: String },
-    /// Settled words of utterance `u`: append them.
-    Final { u: u64, text: String },
+    Partial { u: u64, text: String, loudness: Option<Loudness> },
+    /// Settled words of utterance `u`: append them. `loudness` is `None` when the recognizer
+    /// doesn't report it.
+    Final { u: u64, text: String, loudness: Option<Loudness> },
     /// Everything said in utterance `u` has been delivered (after `stop` or `next`).
     Ended { u: u64, finalize_ms: u64 },
     Cancelled { u: u64 },
@@ -37,6 +48,7 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
     let v: Value = serde_json::from_str(line.trim()).ok()?;
     let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let u = v["u"].as_u64().unwrap_or(0);
+    let loudness = || Some(Loudness { loud: v["loud"].as_f64()? as f32, peak: v["peak"].as_f64()? as f32 });
     Some(match v["type"].as_str()? {
         "ready" => VoiceEvent::Ready { locale: text("locale") },
         "permission" => VoiceEvent::Permission(match v["mic"].as_str()? {
@@ -47,8 +59,8 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
         "status" => VoiceEvent::Status(text("message")),
         "listening" => VoiceEvent::Listening { u },
         "level" => VoiceEvent::Level(v["rms"].as_f64()? as f32),
-        "partial" => VoiceEvent::Partial { u, text: text("text") },
-        "final" => VoiceEvent::Final { u, text: text("text") },
+        "partial" => VoiceEvent::Partial { u, text: text("text"), loudness: loudness() },
+        "final" => VoiceEvent::Final { u, text: text("text"), loudness: loudness() },
         "ended" => VoiceEvent::Ended { u, finalize_ms: v["finalize_ms"].as_u64().unwrap_or(0) },
         "cancelled" => VoiceEvent::Cancelled { u },
         "error" => VoiceEvent::Error { message: text("message"), permission: v["permission"].as_bool().unwrap_or(false) },
@@ -65,8 +77,12 @@ mod tests {
         assert_eq!(parse(r#"{"type":"ready","locale":"en_US"}"#), Some(VoiceEvent::Ready { locale: "en_US".into() }));
         assert_eq!(parse(r#"{"type":"permission","mic":"denied"}"#), Some(VoiceEvent::Permission(Mic::Denied)));
         assert_eq!(parse(r#"{"type":"listening","u":2}"#), Some(VoiceEvent::Listening { u: 2 }));
-        assert_eq!(parse(r#"{"type":"partial","u":2,"text":"open saf"}"#), Some(VoiceEvent::Partial { u: 2, text: "open saf".into() }));
-        assert_eq!(parse(r#"{"type":"final","u":2,"text":"Open Safari."}"#), Some(VoiceEvent::Final { u: 2, text: "Open Safari.".into() }));
+        assert_eq!(parse(r#"{"type":"partial","u":2,"text":"open saf"}"#), Some(VoiceEvent::Partial { u: 2, text: "open saf".into(), loudness: None }));
+        assert_eq!(parse(r#"{"type":"final","u":2,"text":"Open Safari."}"#), Some(VoiceEvent::Final { u: 2, text: "Open Safari.".into(), loudness: None }));
+        assert_eq!(
+            parse(r#"{"type":"final","u":2,"text":"Hi.","loud":0.25,"peak":0.02,"t":1}"#),
+            Some(VoiceEvent::Final { u: 2, text: "Hi.".into(), loudness: Some(Loudness { loud: 0.25, peak: 0.02 }) })
+        );
         assert_eq!(parse(r#"{"type":"level","rms":0.25}"#), Some(VoiceEvent::Level(0.25)));
         assert_eq!(parse(r#"{"type":"ended","u":2,"finalize_ms":207}"#), Some(VoiceEvent::Ended { u: 2, finalize_ms: 207 }));
         assert_eq!(parse(r#"{"type":"cancelled","u":2}"#), Some(VoiceEvent::Cancelled { u: 2 }));

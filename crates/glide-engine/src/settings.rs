@@ -73,8 +73,12 @@ impl Settings {
     }
 }
 
-/// `~/Library/Application Support/Glide`.
+/// `~/Library/Application Support/Glide`, or `GLIDE_SUPPORT_DIR` (tests run Glide with their own
+/// settings there, leaving the user's alone).
 pub fn support_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("GLIDE_SUPPORT_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join("Library/Application Support/Glide")
 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 pub fn spawn(inner: &Arc<Inner>, title: &str, instructions: &str) -> Result<u64, String> {
     let settings = inner.settings();
     let spec = SessionSpec {
-        system_prompt: prompts::BACKGROUND.into(),
+        system_prompt: format!("{}{}", prompts::BACKGROUND, crate::profile::for_prompt(&inner.support_dir)),
         model: settings.model,
         effort: settings.effort,
         profile: ToolProfile::WebOnly,

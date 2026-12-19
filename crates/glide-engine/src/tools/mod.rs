@@ -43,6 +43,7 @@ impl ToolHandler for Tools {
             "confirm" => talk::confirm(inner, args),
             "ask_user" => talk::ask_user(inner, args),
             "spawn_background" => talk::spawn_background(inner, args),
+            "remember" => talk::remember(inner, args),
             other => ToolOutput::error(format!("unknown tool {other}")),
         };
         if let Some(t) = &inner.trace {

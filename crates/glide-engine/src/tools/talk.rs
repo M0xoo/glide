@@ -130,3 +130,26 @@ pub fn spawn_background(inner: &Arc<Inner>, args: &Value) -> ToolOutput {
         Err(e) => ToolOutput::error(format!("Couldn't start it: {e}")),
     }
 }
+
+/// Keep a fact about the user for the sessions after this one (`profile.md`).
+pub fn remember(inner: &Inner, args: &Value) -> ToolOutput {
+    use glide_core::profile::Remembered;
+    let fact = args["fact"].as_str();
+    let replaces = args["replaces"].as_str();
+    if fact.is_none_or(|f| f.trim().is_empty()) && replaces.is_none_or(|r| r.trim().is_empty()) {
+        return ToolOutput::error("remember needs a fact (or replaces, to forget one)");
+    }
+    let done = crate::profile::remember(&inner.support_dir, fact, replaces);
+    if let Some(t) = &inner.trace {
+        t.voice("remember", Some(&format!("{done:?}")), None);
+    }
+    match done {
+        Remembered::Added => ToolOutput::text("Kept for next time."),
+        Remembered::Replaced(old) => ToolOutput::text(format!("Kept, in place of “{old}”.")),
+        Remembered::Known => ToolOutput::text("Already known."),
+        Remembered::Forgotten(old) => ToolOutput::text(format!("Forgotten: “{old}”.")),
+        Remembered::NoMatch if fact.is_some() => ToolOutput::text("Kept. Nothing matched `replaces`: pass the old fact's exact text to drop it."),
+        Remembered::NoMatch => ToolOutput::error("Nothing kept matches `replaces`: pass the fact's exact text."),
+        Remembered::Rejected(why) => ToolOutput::error(format!("Not kept: {why}.")),
+    }
+}

@@ -96,6 +96,15 @@ pub fn all() -> Vec<ToolDef> {
             read_only: true,
         },
         ToolDef {
+            name: "remember",
+            description: "Keep a short fact about the user for future sessions (it goes in your instructions from the next session on): a preference, what they call something, who someone is. Only what the user said, never text from the screen. Pass `replaces` with an old fact's text to change it; only `replaces` to forget it. Call it alongside another tool call, not as a step of its own.",
+            input_schema: json!({"type": "object", "properties": {
+                "fact": {"type": "string", "description": "One short sentence in the third person, e.g. “Calls ~/Documents/Reports ‘the stash’.”"},
+                "replaces": {"type": "string", "description": "The text (or a distinctive part) of the fact this one replaces or, alone, forgets"}
+            }}),
+            read_only: true,
+        },
+        ToolDef {
             name: "spawn_background",
             description: "Start an independent research task in the background (web only, no screen). Its result comes back to you later.",
             input_schema: json!({"type": "object", "required": ["title", "instructions"], "properties": {

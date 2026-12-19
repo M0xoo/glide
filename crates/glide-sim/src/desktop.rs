@@ -101,6 +101,16 @@ impl SimDesktop {
         launched.is_some()
     }
 
+    /// Open TextEdit, in front, with `text` in its document.
+    pub fn open_text(&self, text: &str) {
+        self.open("TextEdit");
+        self.with(|w| {
+            if let Some(app) = w.apps.iter_mut().find(|a| a.name() == "TextEdit") {
+                let _ = app.set_value(0, text);
+            }
+        });
+    }
+
     /// Start 2048 in a browser tab, seeded, in front.
     pub fn open_game(&self, seed: u64) {
         self.with(|w| {

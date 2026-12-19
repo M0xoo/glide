@@ -12,6 +12,7 @@ mod engine;
 mod foreground;
 mod inner;
 mod learning;
+mod profile;
 mod prompts;
 mod publisher;
 mod route;

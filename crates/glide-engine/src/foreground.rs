@@ -53,7 +53,8 @@ fn start(inner: &Arc<Inner>) -> Result<(), String> {
         return Err(health.detail);
     }
     let spec = SessionSpec {
-        system_prompt: prompts::FOREGROUND.into(),
+        // What the user told Glide before goes in the system prompt: cached with it.
+        system_prompt: format!("{}{}", prompts::FOREGROUND, crate::profile::for_prompt(&inner.support_dir)),
         model: settings.model,
         effort: settings.effort,
         profile: ToolProfile::Desk,

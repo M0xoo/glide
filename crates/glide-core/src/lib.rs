@@ -10,6 +10,7 @@ pub mod intent;
 pub mod learn;
 pub mod names;
 pub mod pacing;
+pub mod profile;
 pub mod review;
 pub mod snapshot;
 pub mod stage;

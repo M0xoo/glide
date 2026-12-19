@@ -42,6 +42,9 @@ on [Rune](https://github.com/anomalyco/rune).
   (edit or forget them), and stay on your Mac. It learns how long you pause mid-thought too, so
   it waits for you if you pause long and doesn't keep you waiting if you don't. Nothing to set
   up. See [docs/learning.md](docs/learning.md).
+- **It remembers what you tell it.** Say "when I say the stash I mean my Reports folder" once, and
+  "put it in the stash" works in every session after. What it keeps is a short list in the menu
+  bar, for you to read, edit or forget.
 - **Quick on its feet.** It starts on your first sentence while you finish the next, and waits for
   the screen to settle instead of for a fixed time, so a step costs about the model's answer
   and little more. The numbers are in [docs/speed.md](docs/speed.md).

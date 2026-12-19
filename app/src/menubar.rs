@@ -92,6 +92,13 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
         items.push(action("forget", "Forget the words Glide learned", true));
         items.push(TrayItem::Separator);
     }
+    let facts = engine.profile_count();
+    if facts > 0 {
+        let things = if facts == 1 { "1 thing".to_string() } else { format!("{facts} things") };
+        items.push(action("profile", &format!("What Glide knows about you ({things})…"), true));
+        items.push(action("forget-profile", "Forget what Glide knows about you", true));
+        items.push(TrayItem::Separator);
+    }
     items.extend(crate::updates::menu_items());
     items.push(action("quit", "Quit Glide", true));
     items
@@ -110,6 +117,8 @@ fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
         ("grant", Some(e)) => e.request_permissions(),
         ("learned", Some(e)) => e.edit_learned(),
         ("forget", Some(e)) => e.forget_learned(),
+        ("profile", Some(e)) => e.edit_profile(),
+        ("forget-profile", Some(e)) => e.forget_profile(),
         ("quit", e) => {
             if let Some(e) = e {
                 e.shutdown();

@@ -112,6 +112,22 @@ impl Engine {
         crate::learning::forget(&self.inner);
     }
 
+    /// How many facts Glide keeps about the user (`profile.md`).
+    pub fn profile_count(&self) -> usize {
+        crate::profile::count(&self.inner)
+    }
+
+    /// Open what Glide knows about the user in a text editor (one `- fact` a line; edits count
+    /// from the next session).
+    pub fn edit_profile(&self) {
+        crate::profile::open_in_editor(&self.inner);
+    }
+
+    /// Forget everything Glide was told to keep about the user.
+    pub fn forget_profile(&self) {
+        crate::profile::forget(&self.inner);
+    }
+
     /// How to make the panel let go of the keyboard. Glide calls it before it presses keys or
     /// types while the panel has the keyboard, so its keys reach the app, not its own field.
     pub fn on_release_keys(&self, f: impl Fn() + Send + Sync + 'static) {

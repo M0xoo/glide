@@ -6,17 +6,11 @@
 use crate::inner::Inner;
 use crate::state::Talk;
 use glide_core::training::{self, Training};
-use std::collections::HashSet;
-use std::sync::{Arc, OnceLock};
+use crate::soundalikes::in_word_list;
+use std::sync::Arc;
 
 /// After a session ends, how long words still being said are taken as its last phrase.
 const TAIL_MS: u64 = 4_000;
-
-/// English words (the Mac's word list, read once): a mishearing into one isn't learned.
-fn is_word(w: &str) -> bool {
-    static WORDS: OnceLock<HashSet<String>> = OnceLock::new();
-    WORDS.get_or_init(crate::soundalikes::dictionary).contains(w)
-}
 
 /// Start a session: the phrases on the panel, and the mic listening hands-free. Not while the
 /// agent works: what the user says then is for it.
@@ -120,7 +114,7 @@ pub fn heard(inner: &Arc<Inner>, readings: &[String]) -> bool {
     };
     let Some((learn, done)) = inner.update(|s| {
         let t = s.training.as_mut()?;
-        let learn = t.heard(best, is_word);
+        let learn = t.heard(best, in_word_list);
         Some((learn, t.done()))
     }) else {
         return false;

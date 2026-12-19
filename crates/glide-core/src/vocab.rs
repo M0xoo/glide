@@ -44,6 +44,9 @@ pub struct Vocab {
     seen: std::collections::HashSet<Vec<char>>,
     /// Learned entries by the first character of their sound key and of their letters.
     learned: std::collections::HashMap<char, Vec<usize>>,
+    /// Whether a word (lowercase) is in the Mac's word list: real words said are matched to a
+    /// learned mishearing by spelling only.
+    is_word: Option<fn(&str) -> bool>,
 }
 
 impl Vocab {
@@ -80,6 +83,13 @@ impl Vocab {
     /// they're said: one "no, I said bag" mustn't turn every "big" into "bag". The first
     /// [`LEARNED_NAMES`] meant words are added as names too, so other mishearings of them match
     /// after an action word (all of them would slow every utterance).
+    /// The word list to tell real words from mishearings ("go to" is two words, not "goddo",
+    /// a guess at how Godot is heard).
+    pub fn with_words(&mut self, is_word: fn(&str) -> bool) -> &mut Vocab {
+        self.is_word = Some(is_word);
+        self
+    }
+
     pub fn add_learned<S: AsRef<str>>(&mut self, pairs: impl IntoIterator<Item = (S, S, bool)>) -> &mut Vocab {
         for (i, (heard, meant, anywhere)) in pairs.into_iter().enumerate() {
             let (heard, meant) = (heard.as_ref().trim(), meant.as_ref().trim());
@@ -209,6 +219,7 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
                 after_app_verb: after(&tokens, start, APP_VERBS),
                 right_after_app_verb: start > 0 && SLOT_OPENERS.contains(&tokens[start - 1].word.as_str()),
                 only_links: tokens[start..start + len].iter().all(|t| LINKS.contains(&t.word.as_str())),
+                english: vocab.is_word.is_some_and(|has| tokens[start..start + len].iter().all(|t| crate::soundalike::is_english(&t.word, has))),
                 // "Open the window": an article says a thing follows, not an app.
                 app_slot: !(start > 0 && ARTICLES.contains(&tokens[start - 1].word.as_str()))
                     && !APP_VERBS.contains(&tokens[start].word.as_str()) && !(len > 1 && FILLERS.contains(&tokens[start].word.as_str())) && after(&tokens, start, APP_VERBS) && tokens[start + len..].iter().all(|t| FILLERS.contains(&t.word.as_str())),
@@ -357,8 +368,10 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
     }
     // A one-word key or command said alone goes out as a key press, and one-syllable
     // words sound alike ("Dan", "Don", "town" all key as "down"): match it by spelling.
-    // So is a short learned word: "big" learned as "bag" isn't "bug".
-    let by_spelling = e.words == 1 && (matches!(e.kind, Kind::Key | Kind::Command) || e.kind == Kind::Learned && e.letters.len() <= 4);
+    // So is a short learned word: "big" learned as "bag" isn't "bug". And a learned mishearing
+    // where real words were said: "go to" is what the user said, not "goddo" (Godot).
+    let by_spelling = e.words == 1 && (matches!(e.kind, Kind::Key | Kind::Command) || e.kind == Kind::Learned && e.letters.len() <= 4)
+        || e.kind == Kind::Learned && w.english;
     let sim = if by_spelling {
         ratio(&w.letters, &e.letters, row)
     } else {
@@ -446,6 +459,8 @@ struct Window {
     only_links: bool,
     /// Straight after "to", "open"…: "switch to it on" is an app, "switch it on" isn't.
     right_after_app_verb: bool,
+    /// Real words only, by the word list (none given: never).
+    english: bool,
 }
 
 /// Every word before `start` and from `end` on is one of `allowed`.
@@ -749,6 +764,22 @@ mod tests {
         for other in ["Open Chromium.", "Open Chromebook.", "Open Slackbot.", "Switch to Slackbot.", "Open Notesnook."] {
             assert_eq!(got(other), other);
         }
+    }
+
+    #[test]
+    fn real_words_said_are_not_a_mishearing_that_sounds_like_them() {
+        fn is_word(w: &str) -> bool {
+            ["go", "to", "this", "and", "click", "on", "read", "my", "note", "open", "sigma"].contains(&w)
+        }
+        let mut v = vocab();
+        v.with_words(is_word).add_learned([("goddo", "Godot", true), ("sigma", "Figma", true), ("Chronodan", "Chrome", true)]);
+        let fix = |heard: &str| correct(&[heard.to_string()], &v).text;
+        // The user's own words, from their log: "goddo" was a guess at how Godot is heard.
+        assert_eq!(fix("Go to this and click on read my notes."), "Go to this and click on read my notes.");
+        // What was learned still applies where it was heard.
+        assert_eq!(fix("Open goddo"), "Open Godot");
+        assert_eq!(fix("Open sigma"), "Open Figma");
+        assert_eq!(fix("Open Chrona Dan"), "Open Chrome");
     }
 
     #[test]

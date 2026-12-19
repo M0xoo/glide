@@ -84,6 +84,12 @@ network wait to a request.
   word list ("notes", "email") count as English. Each utterance looks at the 400 newest fixes at
   most, 4 per name.
 
+A learned mishearing, or a name heard ahead of time, is matched by sound only where what was
+said isn't real words. "Go to" is two words in the Mac's word list, so it stays "go to" even
+though "goddo" (how a system voice's Godot was heard) sounds like it. Replaying this Mac's 143
+logged requests, that took "Godot" out of 5 ("Go to Notes." had become "Godot Notes.") and
+changed nothing else.
+
 ### Training to the user's voice
 
 **Train Glide to your voice…** in the menu bar shows up to 24 phrases, one at a time: the

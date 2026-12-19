@@ -502,6 +502,7 @@ fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> Strin
     let apps = glide_desktop::apps::app_names();
     let screen = inner.read(|s| s.screen_words.clone());
     let mut vocab = glide_core::vocab::Vocab::for_glide(&apps, &screen);
+    vocab.with_words(crate::soundalikes::in_word_list);
     crate::learning::refresh(inner);
     // What this user corrected before (a few hundred entries at most: microseconds).
     vocab.add_learned(inner.learned.lock().unwrap_or_else(|p| p.into_inner()).as_pairs());

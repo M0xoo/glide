@@ -91,8 +91,7 @@ fn round(inner: &Arc<Inner>) {
         return;
     }
     let Some(helper) = glide_voice::apple::helper() else { return };
-    let words = dictionary();
-    let is_word = |w: &str| soundalike::is_english(w, |x| words.contains(x));
+    let is_word = |w: &str| soundalike::is_english(w, in_word_list);
     let known = inner.heard_names.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let mut seen = HashSet::new();
     let todo: Vec<String> = candidates()
@@ -179,8 +178,14 @@ fn hear(inner: &Inner, helper: &Path, names: &[String]) -> Vec<(String, Vec<Stri
     out
 }
 
-/// English words, to tell names from ordinary words (the Mac's word list; read for a round).
-pub(crate) fn dictionary() -> HashSet<String> {
+/// English words, to tell names from ordinary words (the Mac's word list).
+/// Whether a word (lowercase) is in the Mac's word list, read once.
+pub(crate) fn in_word_list(w: &str) -> bool {
+    static WORDS: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+    WORDS.get_or_init(dictionary).contains(w)
+}
+
+fn dictionary() -> HashSet<String> {
     std::fs::read_to_string("/usr/share/dict/words").map(|t| t.lines().map(str::to_lowercase).collect()).unwrap_or_default()
 }
 

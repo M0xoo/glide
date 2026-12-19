@@ -17,7 +17,8 @@ pub fn record(case: &str, passed: bool, measurements: Value) {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
-    let line = json!({ "case": case, "passed": passed, "at": at, "commit": commit, "m": measurements });
+    let model = std::env::var("GLIDE_VOICE_MODEL").unwrap_or_else(|_| "speech".into());
+    let line = json!({ "case": case, "passed": passed, "at": at, "commit": commit, "model": model, "m": measurements });
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

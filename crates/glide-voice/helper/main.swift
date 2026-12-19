@@ -60,7 +60,7 @@ final class Utterance {
     nonisolated(unsafe) static var count = 0
     let id: Int
     let analyzer: SpeechAnalyzer
-    let transcriber: SpeechTranscriber
+    let transcriber: any SpeechModule
     let input: AsyncStream<AnalyzerInput>.Continuation
     private let stream: AsyncStream<AnalyzerInput>
     private var results: Task<Void, Never>?
@@ -75,12 +75,7 @@ final class Utterance {
     init(locale: Locale, context: [String]) async throws {
         Utterance.count += 1
         id = Utterance.count
-        transcriber = SpeechTranscriber(
-            locale: locale,
-            transcriptionOptions: [],
-            reportingOptions: [.volatileResults, .fastResults],
-            attributeOptions: [.audioTimeRange]  // each word's audio: see `spoken`
-        )
+        transcriber = Utterance.makeTranscriber(locale: locale)
         let ctx = AnalysisContext()
         if !context.isEmpty { ctx.contextualStrings[.general] = context }
         analyzer = SpeechAnalyzer(modules: [transcriber])
@@ -89,6 +84,29 @@ final class Utterance {
         let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         if let format { rate = format.sampleRate }
         try await analyzer.prepareToAnalyze(in: format)
+    }
+
+    /// Which of Apple's on-device recognizers: `GLIDE_VOICE_MODEL=dictation` for
+    /// DictationTranscriber (built for live dictation), else SpeechTranscriber.
+    static let dictation = ProcessInfo.processInfo.environment["GLIDE_VOICE_MODEL"] == "dictation"
+
+    static func makeTranscriber(locale: Locale) -> any SpeechModule {
+        // Each word's audio time is needed to tell who said it (see `spoken`).
+        if dictation {
+            return DictationTranscriber(
+                locale: locale,
+                contentHints: [.shortForm],
+                transcriptionOptions: [.punctuation],
+                reportingOptions: [.volatileResults, .frequentFinalization],
+                attributeOptions: [.audioTimeRange]
+            )
+        }
+        return SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: [],
+            reportingOptions: [.volatileResults, .fastResults],
+            attributeOptions: [.audioTimeRange]
+        )
     }
 
     /// Audio for this utterance, with its level.
@@ -127,14 +145,14 @@ final class Utterance {
     /// The audio the words of a result came from: from its first word's start to its last
     /// word's end. A result's own range runs back to the previous final, over whatever was
     /// there before the words (a TV, the echo of a video), which says nothing about who spoke.
-    static func spoken(_ r: SpeechTranscriber.Result) -> CMTimeRange {
+    static func spoken(_ text: AttributedString, in range: CMTimeRange) -> CMTimeRange {
         var start: CMTime?, end: CMTime?
-        for run in r.text.runs {
+        for run in text.runs {
             guard let t = run.audioTimeRange, t.duration.seconds > 0 else { continue }
             if start == nil || t.start < start! { start = t.start }
             if end == nil || t.end > end! { end = t.end }
         }
-        guard let start, let end, end > start else { return r.range }
+        guard let start, let end, end > start else { return range }
         return CMTimeRange(start: start, end: end)
     }
 
@@ -146,19 +164,30 @@ final class Utterance {
     }
 
     func begin() async throws {
-        let transcriber = self.transcriber
+        if let t = transcriber as? SpeechTranscriber {
+            results = pump(t.results) { ($0.text, $0.range, $0.isFinal) }
+        } else if let t = transcriber as? DictationTranscriber {
+            results = pump(t.results) { ($0.text, $0.range, $0.isFinal) }
+        }
+        try await analyzer.start(inputSequence: stream)
+    }
+
+    /// Reports each result as it comes: its words, and how loud the audio behind them was.
+    private func pump<S: AsyncSequence & Sendable>(
+        _ results: S, _ parts: @escaping @Sendable (S.Element) -> (AttributedString, CMTimeRange, Bool)
+    ) -> Task<Void, Never> {
         let id = self.id
-        results = Task { [weak self] in
+        return Task { [weak self] in
             do {
-                for try await r in transcriber.results {
-                    let text = String(r.text.characters)
-                    var event: [String: Any] = ["type": r.isFinal ? "final" : "partial", "u": id, "text": text]
-                    if let (loud, peak) = self?.loudness(of: Utterance.spoken(r)) {
+                for try await r in results {
+                    let (text, range, isFinal) = parts(r)
+                    var event: [String: Any] = ["type": isFinal ? "final" : "partial", "u": id, "text": String(text.characters)]
+                    if let (loud, peak) = self?.loudness(of: Utterance.spoken(text, in: range)) {
                         event["loud"] = (loud * 1000).rounded() / 1000
                         event["peak"] = (peak * 10000).rounded() / 10000
                     }
                     emit(event)
-                    if r.isFinal { self?.forget(before: r.range.end.seconds) }
+                    if isFinal { self?.forget(before: range.end.seconds) }
                 }
             } catch is CancellationError {
                 // Cancelled on purpose (`cancel`): not a failure.
@@ -166,7 +195,6 @@ final class Utterance {
                 if !Task.isCancelled { fail("Transcription failed: \(error.localizedDescription)") }
             }
         }
-        try await analyzer.start(inputSequence: stream)
     }
 
     /// No more audio: deliver everything said so far.
@@ -569,13 +597,16 @@ func micState() -> String {
 /// audio format the analyzer wants.
 func prepare() async throws -> (Locale, AVAudioFormat) {
     let wanted = ProcessInfo.processInfo.environment["GLIDE_VOICE_LOCALE"].map { Locale(identifier: $0) } ?? Locale.current
-    var found = await SpeechTranscriber.supportedLocale(equivalentTo: wanted)
-    if found == nil { found = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en_US")) }
+    func supported(_ l: Locale) async -> Locale? {
+        Utterance.dictation ? await DictationTranscriber.supportedLocale(equivalentTo: l) : await SpeechTranscriber.supportedLocale(equivalentTo: l)
+    }
+    var found = await supported(wanted)
+    if found == nil { found = await supported(Locale(identifier: "en_US")) }
     guard let locale = found else {
         throw NSError(domain: "glide-voice", code: 1, userInfo: [NSLocalizedDescriptionKey: "Speech recognition isn't available on this Mac."])
     }
-    let probe = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
-    let installed = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }
+    let probe = Utterance.makeTranscriber(locale: locale)
+    let installed = await (Utterance.dictation ? DictationTranscriber.installedLocales : SpeechTranscriber.installedLocales).map { $0.identifier(.bcp47) }
     if !installed.contains(locale.identifier(.bcp47)), let request = try await AssetInventory.assetInstallationRequest(supporting: [probe]) {
         emit(["type": "status", "message": "Downloading the speech model for \(locale.identifier)…"])
         try await request.downloadAndInstall()

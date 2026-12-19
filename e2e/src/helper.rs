@@ -86,6 +86,12 @@ impl Helper {
         std::fs::write(&events_path, "").unwrap();
         let mut open = Command::new("open");
         open.args(["-n", "-W"]);
+        // Helper settings from the test run (e.g. GLIDE_VOICE_MODEL=dictation) go through.
+        for (k, v) in std::env::vars().filter(|(k, _)| k.starts_with("GLIDE_VOICE_")) {
+            if !env.iter().any(|(e, _)| *e == k) {
+                open.args(["--env", &format!("{k}={v}")]);
+            }
+        }
         for (k, v) in env {
             open.args(["--env", &format!("{k}={v}")]);
         }

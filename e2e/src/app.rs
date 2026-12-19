@@ -75,6 +75,8 @@ impl GlideApp {
             ("GLIDE_VOICE_HELPER".into(), dir.join("voice.sh").display().to_string()),
             ("GLIDE_CLAUDE_BIN".into(), dir.join("claude.sh").display().to_string()),
         ];
+        // Helper settings from the test run (e.g. GLIDE_VOICE_MODEL=dictation) go through.
+        all.extend(std::env::vars().filter(|(k, _)| k.starts_with("GLIDE_VOICE_") && !env.iter().any(|(e, _)| e == k)));
         all.extend(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
         for (k, v) in &all {
             open.args(["--env", &format!("{k}={v}")]);

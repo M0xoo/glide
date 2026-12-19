@@ -17,6 +17,7 @@ mod preview;
 mod scenes;
 mod stage;
 mod theme;
+mod updates;
 
 use glide_engine::Engine;
 use panel::Panel;
@@ -110,6 +111,7 @@ fn main() {
         let stages = Stages::create(&mut app);
         let refit = stages.clone();
         app = app.on_displays(move |_, displays| refit.fit(displays));
+        updates::start(engine.as_ref().map(|(e, _)| e.clone()), show_panel);
         menubar::install(engine.as_ref().map(|(e, _)| e.clone()), show_panel);
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stages.clone()));

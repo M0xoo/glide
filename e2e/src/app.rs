@@ -27,11 +27,11 @@ pub fn app_path() -> PathBuf {
     std::env::var_os("GLIDE_E2E_APP").map(PathBuf::from).unwrap_or_else(|| root().join("target/Glide.app"))
 }
 
-fn glide_running() -> bool {
+pub fn glide_running() -> bool {
     Command::new("pgrep").args(["-x", "glide"]).output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-fn quit_glide() {
+pub fn quit_glide() {
     let _ = Command::new("osascript").args(["-e", "quit app id \"dev.glide.Glide\""]).status();
     if wait_for(Duration::from_secs(5), || (!glide_running()).then_some(())).is_none() {
         let _ = Command::new("pkill").args(["-x", "glide"]).status();

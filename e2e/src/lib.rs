@@ -10,6 +10,7 @@
 //! as the user's Glide, and launches it through LaunchServices, so Glide's grant applies.
 
 pub mod app;
+pub mod copy;
 pub mod fixtures;
 pub mod helper;
 pub mod metrics;

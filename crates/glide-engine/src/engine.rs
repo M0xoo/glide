@@ -89,6 +89,11 @@ impl Engine {
         voice::open_mic_settings();
     }
 
+    /// Show a message from Glide itself (not the agent) in the panel, like an answer.
+    pub fn tell(&self, text: &str) {
+        self.inner.update(|s| s.show_reply(text));
+    }
+
     /// Forget the current and parked tasks (after a stop, "never mind").
     /// Close the answer shown in the panel.
     pub fn dismiss_reply(&self) {

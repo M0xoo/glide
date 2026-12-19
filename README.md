@@ -88,6 +88,11 @@ scripts/bundle.sh release --install
 That builds `Glide.app`, signs it, copies it to `/Applications` and opens it. Glide shows up in
 the Dock and in the menu bar.
 
+**Updates.** Glide checks for a new release once a day; **Check for Updates…** in the menu-bar
+menu checks now. When there is one, the menu offers **Install Glide x.y.z and Relaunch**: Glide
+downloads it from GitHub Releases and installs it only if the checksum, the Developer ID
+signature and Apple's notarization check out. Your permissions carry over.
+
 ### Permissions
 
 **Grant permissions on first run.** The panel says *Needs permissions*: press **Grant** and turn
@@ -126,7 +131,7 @@ Signing`, and set its type to *Code Signing*. You can also use your own identity
 | **Hold right ⌥** | Push to talk, when the mic is off. |
 | **Move the mouse or type** | Take control; Glide pauses. Press **Continue** (or say "continue") to hand it back. |
 | **Esc Esc** | Stop the task. |
-| **Menu bar** | Show Glide, turn hands-free listening on or off, stop or continue the task, quit. |
+| **Menu bar** | Show Glide, turn hands-free listening on or off, stop or continue the task, update Glide, quit. |
 
 Things to try:
 
@@ -143,6 +148,7 @@ different model, change `"model"` in `settings.json` (default `sonnet`).
 
 ```
 app (Rune UI) ─── panel · on-screen stage · Dock and menu bar
+   ├── glide-update     new releases from GitHub: checked, verified, swapped in, relaunched
    │
 glide-engine ──── the conductor: task stack, routing what you say, review gates,
    │              takeover, voice turn-taking, background tasks
@@ -181,13 +187,15 @@ swift scripts/icons.swift app/assets    # redraw the app and menu-bar icons
 `scripts/e2e.sh` runs Glide on your Mac with the real mic, the real speakers and the real app,
 and checks it hears you and nothing else: a video or music playing on the Mac, people or a TV
 talking across the room. It also checks that a request said over a playing video reaches the
-agent once, intact. Claude is replaced by a stub that only records, so nothing happens on
+agent once, intact, and that an older Glide updates itself from its menu to the latest release
+(and a Glide it can't write to stays as it was). Claude is replaced by a stub that only records, so nothing happens on
 screen. Each case logs its measurements (word error rate, how loud each heard segment was,
 latency) to `target/e2e/report.jsonl`, to compare runs before and after a change.
 
 ```sh
 scripts/e2e.sh            # everything (about 3 minutes; sets the volume to 70% and restarts Glide, then puts both back)
 scripts/e2e.sh voice      # the speech helper only
+scripts/e2e.sh update     # updating from the menu (downloads the latest release; the terminal needs Accessibility)
 GLIDE_E2E_VIDEO=1 cargo test -p glide-e2e --test calibrate -- --ignored --nocapture   # your own voice, over a video
 ```
 

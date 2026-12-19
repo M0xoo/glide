@@ -1,24 +1,35 @@
 //! Glide in the menu bar and the Dock, so it's always findable while it runs.
 //!
 //! - Menu bar: Glide's pointer mark; its menu shows the panel, turns the mic on or off, stops a
-//!   task and quits. Built fresh each time it opens, so it always matches what Glide is doing.
+//!   task, updates Glide and quits. Built fresh each time it opens, so it always matches what Glide is doing.
 //! - Dock: Glide's icon; clicking it brings the panel up, ready to type.
 //!
 //! Neither takes focus from the app the user (or Glide) is working in until they click it.
 
 use glide_engine::Engine;
 use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 const ICON: &[u8] = include_bytes!("../assets/tray.png");
 pub const APP_ICON: &[u8] = include_bytes!("../assets/glide.png");
 
 /// The menu-bar item lives as long as the app.
 static TRAY: OnceLock<Tray> = OnceLock::new();
+/// The engine the menu was built for, so [`refresh`] can rebuild it from any thread.
+static MENU_ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+
+/// Rebuild the menu now (an update check changed what it offers).
+pub fn refresh() {
+    if let Some(t) = TRAY.get() {
+        let engine = MENU_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        t.set_menu(menu(engine.as_ref()));
+    }
+}
 
 /// Put Glide in the menu bar. Main thread. `show` brings up the panel; `engine` is `None` when
 /// Glide couldn't start (the menu then only offers Quit).
 pub fn install(engine: Option<Engine>, show: fn()) {
+    *MENU_ENGINE.lock().unwrap_or_else(|p| p.into_inner()) = engine.clone();
     let icon = match TrayIcon::from_png(ICON) {
         Ok(i) => i.template(true),
         Err(e) => return eprintln!("glide: menu-bar icon: {e}"),
@@ -45,7 +56,14 @@ pub fn install(engine: Option<Engine>, show: fn()) {
 /// The menu as Glide stands now.
 fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
     let action = |id: &str, label: &str, enabled: bool| TrayItem::Action { id: id.into(), label: label.into(), enabled };
-    let Some(engine) = engine else { return vec![action("quit", "Quit Glide", true)] };
+    let Some(engine) = engine else {
+        let mut items = crate::updates::menu_items();
+        if !items.is_empty() {
+            items.push(TrayItem::Separator);
+        }
+        items.push(action("quit", "Quit Glide", true));
+        return items;
+    };
     let snap = engine.snapshot();
     let voice_ok = !matches!(snap.voice.state, glide_core::VoiceState::Unavailable(_));
     let mut items = vec![
@@ -67,11 +85,15 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
     if !matches!(items.last(), Some(TrayItem::Separator)) {
         items.push(TrayItem::Separator);
     }
+    items.extend(crate::updates::menu_items());
     items.push(action("quit", "Quit Glide", true));
     items
 }
 
 fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
+    if crate::updates::pick(id) {
+        return;
+    }
     match (id, engine) {
         ("show", _) => show(),
         ("voice", Some(e)) => e.toggle_voice(),

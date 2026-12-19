@@ -1,0 +1,13 @@
+[package]
+name = "glide-update"
+edition.workspace = true
+version.workspace = true
+description = "Glide updates: finds a newer release on GitHub, checks it's really ours, swaps it in and relaunches."
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

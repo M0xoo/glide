@@ -78,6 +78,18 @@ pub fn answer(p: &mut Panel) {
     });
 }
 
+/// "Check for Updates…" found a newer release.
+pub fn update(p: &mut Panel) {
+    idle(p);
+    let release = glide_update::parse_release(
+        r#"{"tag_name":"v0.3.0","html_url":"https://github.com/M0xoo/glide/releases/tag/v0.3.0","assets":[{"name":"Glide.zip","browser_download_url":"u"}]}"#,
+    )
+    .expect("release");
+    let current = glide_update::Version::parse("0.2.0").expect("version");
+    let text = crate::updates::message(&current, &glide_update::Status::Available(release)).unwrap_or_default();
+    p.snap.reply = Some(glide_core::Reply { id: 9, text });
+}
+
 /// An answer longer than the card: it scrolls; the panel stays its size.
 pub fn long_answer(p: &mut Panel) {
     idle(p);

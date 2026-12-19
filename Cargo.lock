@@ -75,6 +75,7 @@ dependencies = [
  "glide-core",
  "glide-desktop",
  "glide-engine",
+ "glide-update",
  "pulldown-cmark",
  "rune",
 ]
@@ -95,6 +96,7 @@ name = "glide-e2e"
 version = "0.2.0"
 dependencies = [
  "glide-desktop",
+ "glide-update",
  "serde_json",
 ]
 
@@ -124,6 +126,14 @@ dependencies = [
 name = "glide-provider"
 version = "0.2.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "glide-update"
+version = "0.2.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 

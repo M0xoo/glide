@@ -28,6 +28,8 @@ fn feed(items: &[(FeedKind, &str)]) -> Vec<FeedItem> {
 }
 
 fn base(p: &mut Panel) {
+    // The panel low on the screen, its card above (the *_top scenes park it at the top).
+    crate::dock::set_side(crate::dock::Side::Bottom);
     p.snap.permissions = Permissions { accessibility: true, screen_recording: true };
     p.snap.provider = ProviderView { label: "Claude".into(), model: "sonnet".into(), ready: true, detail: String::new() };
 }
@@ -168,4 +170,16 @@ pub fn talking(p: &mut Panel) {
         text: "actually make it Porto instead of Lisbon please".into(),
         ..Default::default()
     };
+}
+
+/// The answer with the panel parked near the top of the screen: the card opens below the line.
+pub fn answer_top(p: &mut Panel) {
+    answer(p);
+    crate::dock::set_side(crate::dock::Side::Top);
+}
+
+/// A question with the panel parked near the top of the screen.
+pub fn ask_top(p: &mut Panel) {
+    ask(p);
+    crate::dock::set_side(crate::dock::Side::Top);
 }

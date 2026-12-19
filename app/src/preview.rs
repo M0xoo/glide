@@ -17,7 +17,7 @@ pub fn run(which: &str) {
         rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
     } else {
         rune::run(AppSpec {
-            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("answer", scenes::answer), ("long_answer", scenes::long_answer), ("update", scenes::update), ("paused", scenes::paused), ("setup", scenes::setup)],
+            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("answer", scenes::answer), ("long_answer", scenes::long_answer), ("update", scenes::update), ("paused", scenes::paused), ("setup", scenes::setup), ("answer_top", scenes::answer_top), ("ask_top", scenes::ask_top)],
             ..AppSpec::new("panel", (360.0, 520.0), || Panel::new(None), panel_view)
         });
     }
@@ -28,7 +28,10 @@ fn wallpaper() -> El {
 }
 
 fn panel_view(s: &Panel, cx: &mut Cx<Panel>) -> El {
-    wallpaper().padding(40.0).justify_end().child(panel::view(s, cx))
+    // Where the panel sits on screen: low (the card above), or parked near the top.
+    let w = wallpaper().padding(40.0);
+    let w = if crate::dock::card_below() { w.justify_start() } else { w.justify_end() };
+    w.child(panel::view(s, cx))
 }
 
 fn stage_view(s: &StageView, cx: &mut Cx<StageView>) -> El {

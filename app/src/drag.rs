@@ -27,7 +27,8 @@ pub const TEXT_SLOP: f64 = 24.0;
 /// How far a press anywhere else must travel: past a click's wobble (Rune still takes a press
 /// that moved up to 8 pt as a click).
 pub const SLOP: f64 = 8.0;
-/// The one-line strip at the panel's bottom; above it, the card (text).
+/// The one-line strip at the panel's bottom (top, when the card opens below); beside it, the
+/// card (text).
 const LINE_H: f64 = 44.0;
 
 /// The input's rect in the panel's window points (top-left origin), from its layout.
@@ -60,9 +61,10 @@ thread_local! {
 }
 
 /// Whether a press at `(x, y)` (window points, top-left origin) in a window `h` tall is on
-/// text: the input, or the card above the line.
-pub fn on_text(x: f64, y: f64, h: f64, input: Option<[f32; 4]>) -> bool {
-    y < h - LINE_H || in_rect(x, y, input)
+/// text: the input, or the card beside the line (above it, or below it when `card_below`).
+pub fn on_text(x: f64, y: f64, h: f64, card_below: bool, input: Option<[f32; 4]>) -> bool {
+    let on_card = if card_below { y > LINE_H } else { y < h - LINE_H };
+    on_card || in_rect(x, y, input)
 }
 
 /// Whether `(x, y)` is inside `rect` (`[x, y, w, h]`).
@@ -114,7 +116,7 @@ fn handle(event: &NSEvent, panel: fn() -> Option<u32>) -> Option<*mut NSEvent> {
         let at = event.location_in_window();
         let input = *INPUT.lock().unwrap_or_else(|p| p.into_inner());
         let (x, y) = (at.x, frame.size.height - at.y);
-        let slop = if on_text(x, y, frame.size.height, input) { TEXT_SLOP } else { SLOP };
+        let slop = if on_text(x, y, frame.size.height, crate::dock::card_below(), input) { TEXT_SLOP } else { SLOP };
         let reply = *REPLY.lock().unwrap_or_else(|p| p.into_inner());
         let on_selectable = in_rect(x, y, input) || in_rect(x, y, reply);
         PRESS.with(|p| *p.borrow_mut() = Some(Press { window, from: NSEvent::mouse_location(), origin: frame.origin, slop, on_selectable, moving: false }));
@@ -181,11 +183,14 @@ mod tests {
     fn text_is_the_input_and_the_card() {
         let input = Some([40.0, 8.0, 200.0, 28.0]);
         // One line, 44 tall: the input is text, the dot beside it isn't.
-        assert!(on_text(100.0, 20.0, 44.0, input));
-        assert!(!on_text(15.0, 20.0, 44.0, input));
+        assert!(on_text(100.0, 20.0, 44.0, false, input));
+        assert!(!on_text(15.0, 20.0, 44.0, false, input));
         // A card above the line is text.
-        assert!(on_text(15.0, 30.0, 200.0, input));
-        assert!(!on_text(15.0, 180.0, 200.0, None));
+        assert!(on_text(15.0, 30.0, 200.0, false, input));
+        assert!(!on_text(15.0, 180.0, 200.0, false, None));
+        // Near the top of the screen the card opens below the line: the text is down there.
+        assert!(on_text(15.0, 180.0, 200.0, true, None));
+        assert!(!on_text(15.0, 20.0, 200.0, true, None));
     }
 
     #[test]

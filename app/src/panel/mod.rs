@@ -99,15 +99,16 @@ fn tail(text: &str, n: usize) -> String {
     format!("…{}", cut.trim_start())
 }
 
-/// What opens above the line: a question waiting for the user first, else Glide's answer.
-fn card(s: &Panel) -> Option<El> {
+/// What opens beside the line (above it, or `below`): a question waiting for the user first,
+/// else Glide's answer.
+fn card(s: &Panel, below: bool) -> Option<El> {
     // A drag that starts where a reply's text was must not count as on text once it's gone.
     if s.snap.review.is_some() || s.snap.reply.is_none() {
         crate::drag::set_reply_rect(None);
     }
     match (&s.snap.review, &s.snap.reply) {
-        (Some(r), _) => Some(question::view(r)),
-        (None, Some(r)) => Some(reply::view(r)),
+        (Some(r), _) => Some(question::view(r, below)),
+        (None, Some(r)) => Some(reply::view(r, below)),
         (None, None) => None,
     }
 }
@@ -124,11 +125,16 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
         .child(controls::status_dot(s))
         .child(composer::view(s))
         .children(controls::view(s));
+    // The card opens on the side with room: above the line, or below it when the panel is
+    // parked near the top of the screen (crate::dock).
+    let below = crate::dock::card_below();
+    let (above, under) = if below { (None, card(s, below)) } else { (card(s, below), None) };
     col()
         .key("panel")
         .w_full()
-        .children(card(s))
+        .children(above)
         .child(line)
+        .children(under)
         .radius(size::PANEL_RADIUS)
         .continuous_corners()
         .clip_rounded(size::PANEL_RADIUS)

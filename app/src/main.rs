@@ -38,7 +38,7 @@ fn home() -> OverlayPlacement {
 
 /// Where the user left the panel last time, else home.
 fn start_at() -> OverlayPlacement {
-    dock::saved(screen_size(), (theme::size::PANEL_W, 44.0)).unwrap_or_else(home)
+    dock::saved(screen_size(), theme::size::PANEL_W).unwrap_or_else(home)
 }
 
 fn panel_spec() -> OverlaySpec<Panel> {

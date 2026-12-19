@@ -130,7 +130,7 @@ use: 27 sent turns, 25 turn ends and 28 mid-thought pauses in the recording
 (`examples/turn_replay`). Glide's learned waits had already come down to a median of 1.1 s
 (mean 1.26 s) after a finished turn, so there was less to save than the earlier 1.7 s
 suggested. And this user's mid-thought pauses often *sound* finished: the model was ≥ 0.9
-sure at 11 of the 28, for example "Go to flash score and gro…" (0.93, then 670 ms of quiet)
+sure at 12 of the 28, for example "Go to flash score and gro…" (0.93, then 670 ms of quiet)
 and "…getting much better and faster" (0.96, 1.2 s, then "especially…").
 
 | θ | wait | turns sped up | saved | cut-offs |

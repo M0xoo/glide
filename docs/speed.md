@@ -74,7 +74,38 @@ Voice, end of speech → request at the agent (`scripts/e2e.sh app`):
 
 Word error rate 0 in all of them.
 
+## Measuring without the Mac
+
+The suites above take over the screen, keyboard, mic and speakers. Two modes don't, so they run
+while someone uses the computer:
+
+- `scripts/e2e.sh sim`: the real engine and the real agent on a simulated Mac (`glide-sim`).
+  Its apps live in memory (TextEdit, Calculator, Finder, 2048 in Chrome): an accessibility tree, a
+  rendered screenshot, menus and shortcuts, a disk and a Trash. The simulated actions take as
+  long as on a MacBook Pro (an app launch 450 ms, a look 40 ms, a screenshot 120 ms). Each case is
+  checked on the app's state and timed from its trace, and what Glide sent the agent is logged.
+- `scripts/e2e.sh quiet`: the app's voice cases on the same engine, with the speech helper
+  hearing a virtual mic (`GLIDE_VOICE_VIRTUAL_MIC=1`): a quiet room at real-time pace plus the
+  test's recordings, through the same path as the real mic. The cases that need the speakers
+  (echo cancellation) are skipped.
+
+On the real Mac and in quiet mode, the voice cases agree: end of speech → sent 0.07–0.10 s and
+0.15–0.19 s with a TV, 0.83 s and 0.86–0.89 s for the paused request.
+
+## Fewer steps (measured on the simulator)
+
+- **Back from a pause, the screen comes with "continue".** Glide used to ask the model to look
+  before acting; it always spent a step on it. Now the observation travels with the message,
+  marked as current. Takeover and continue: 4–6 steps, 6.2–10.2 s → 2 steps, 5.5–6.1 s (4 of 4
+  runs).
+- **A no ends it.** After the user declined a deletion, the model was told to "ask what they
+  want instead", so it opened a second question. Now it stops and says what it left as it was.
+  Trash refused: 3–4 steps → 2–3.
+
 ## Tried and not kept
 
+- **Thinking off** (`MAX_THINKING_TOKENS=0`), on the simulator, 2 runs of 7 cases each way: the
+  model's time per step stayed at ~1.4 s, and a case took a step more. At effort low it hardly
+  thinks anyway.
 - **Haiku instead of Sonnet.** All 6 tasks passed, about 10× cheaper, but not faster: some
   first answers took about 5 s, and it took more steps.

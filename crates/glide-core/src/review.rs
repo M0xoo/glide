@@ -46,7 +46,9 @@ impl Verdict {
     pub fn for_agent(&self) -> String {
         match self {
             Self::Approved => "Approved by the user. Go ahead.".into(),
-            Self::Denied => "The user declined. Do not do it; ask what they want instead if unclear.".into(),
+            // Not "ask what they want instead": a second question after a no is a step and a
+            // card the user didn't ask for. They say so if they want something else.
+            Self::Denied => "The user declined. Do not do it. If they said what to do instead, do that; otherwise don't ask them again: stop, and say in one short sentence what you left as it was.".into(),
             Self::Answer(a) => format!("The user answered: {a}"),
             Self::TimedOut => "No answer from the user. Do not proceed with this action.".into(),
         }

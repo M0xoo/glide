@@ -17,6 +17,9 @@ const VOLUME: u8 = 70;
 #[test]
 #[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
 fn control_without_echo_cancellation_a_video_becomes_a_request() {
+    if glide_e2e::quiet() {
+        return println!("skipped when quiet: it needs the speakers");
+    }
     // Proves the rig: with echo cancellation off, the old bug shows (the video is sent to Claude).
     let _v = Volume::set(VOLUME);
     let g = GlideApp::launch("control", &[("GLIDE_VOICE_AEC", "0".into())]);
@@ -33,6 +36,9 @@ fn control_without_echo_cancellation_a_video_becomes_a_request() {
 #[test]
 #[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
 fn a_video_playing_never_becomes_a_request() {
+    if glide_e2e::quiet() {
+        return println!("skipped when quiet: it needs the speakers");
+    }
     let _v = Volume::set(VOLUME);
     let g = GlideApp::launch("media", &[]);
     speakers::play(&fixtures::media_speech());
@@ -49,6 +55,9 @@ fn a_video_playing_never_becomes_a_request() {
 #[test]
 #[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
 fn the_persons_request_over_a_video_reaches_claude_once() {
+    if glide_e2e::quiet() {
+        return println!("skipped when quiet: it needs the speakers");
+    }
     let _v = Volume::set(VOLUME);
     let user = fixtures::user_request();
     let g = GlideApp::launch("request", &[("GLIDE_VOICE_INJECT", format!("{}@2.0", user.display()))]);

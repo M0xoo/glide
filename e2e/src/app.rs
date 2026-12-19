@@ -20,6 +20,8 @@ pub struct GlideApp {
     voice_log: PathBuf,
     claude_log: PathBuf,
     user_had_glide: bool,
+    /// Quiet runs: the engine in this process, on a simulated desktop.
+    engine: Option<glide_engine::Engine>,
 }
 
 /// The Glide.app under test: `GLIDE_E2E_APP`, else `target/Glide.app` (`scripts/bundle.sh`).
@@ -47,6 +49,9 @@ fn script(path: &Path, body: &str) {
 impl GlideApp {
     /// Launches Glide with voice on and `env`, and waits until it is listening hands-free.
     pub fn launch(label: &str, env: &[(&str, String)]) -> GlideApp {
+        if crate::quiet() {
+            return Self::launch_quiet(label, env);
+        }
         let app = app_path();
         assert!(app.exists(), "{} is missing: run scripts/bundle.sh debug first", app.display());
         let user_had_glide = glide_running();
@@ -82,7 +87,48 @@ impl GlideApp {
             open.args(["--env", &format!("{k}={v}")]);
         }
         assert!(open.status().unwrap().success(), "couldn't open {}", app.display());
-        let g = GlideApp { dir, voice_log, claude_log, user_had_glide };
+        let g = GlideApp { dir, voice_log, claude_log, user_had_glide, engine: None };
+        let listening = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "listening").then_some(()));
+        assert!(listening.is_some(), "Glide didn't start listening hands-free: {:?}", g.voice_events());
+        g
+    }
+
+    /// Like [`GlideApp::launch`], but nothing on this Mac is used: Glide's engine runs in this
+    /// process on a simulated desktop, and the speech helper hears a virtual mic (a quiet room
+    /// plus the test's recordings) instead of the real one. The user's Glide keeps running.
+    pub fn launch_quiet(label: &str, env: &[(&str, String)]) -> GlideApp {
+        let dir = out_dir().join("quiet").join(label);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("support")).unwrap();
+        std::fs::write(dir.join("support/settings.json"), json!({ "voice": true }).to_string()).unwrap();
+        let (voice_log, claude_log) = (dir.join("voice.jsonl"), dir.join("claude.jsonl"));
+        std::fs::write(&voice_log, "").unwrap();
+        std::fs::write(&claude_log, "").unwrap();
+        let helper = root().join("target/debug/glide-voice");
+        assert!(helper.exists(), "{} is missing: cargo build -p glide-voice", helper.display());
+        script(&dir.join("voice.sh"), &format!("'{}' \"$@\" | tee -a '{}'", helper.display(), voice_log.display()));
+        script(
+            &dir.join("claude.sh"),
+            &format!("perl -MTime::HiRes=time -ne '$|=1; printf \"%d %s\", time()*1000, $_' >> '{}'", claude_log.display()),
+        );
+        let mut all: Vec<(String, String)> = vec![
+            ("GLIDE_SUPPORT_DIR".into(), dir.join("support").display().to_string()),
+            ("GLIDE_VOICE_HELPER".into(), dir.join("voice.sh").display().to_string()),
+            ("GLIDE_CLAUDE_BIN".into(), dir.join("claude.sh").display().to_string()),
+            ("GLIDE_TRACE".into(), dir.join("trace.jsonl").display().to_string()),
+            ("GLIDE_VOICE_VIRTUAL_MIC".into(), "1".into()),
+        ];
+        all.extend(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        // Cases run one at a time; what one case set mustn't leak into the next.
+        for k in ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR", "GLIDE_VOICE_INJECT_SOLO", "GLIDE_VOICE_AEC", "GLIDE_VOICE"] {
+            std::env::remove_var(k);
+        }
+        for (k, v) in &all {
+            std::env::set_var(k, v);
+        }
+        let engine = glide_engine::Engine::new(std::sync::Arc::new(glide_sim::SimDesktop::default()), |_| {}).expect("engine");
+        engine.start();
+        let g = GlideApp { dir, voice_log, claude_log, user_had_glide: false, engine: Some(engine) };
         let listening = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "listening").then_some(()));
         assert!(listening.is_some(), "Glide didn't start listening hands-free: {:?}", g.voice_events());
         g
@@ -142,6 +188,10 @@ impl GlideApp {
 
 impl Drop for GlideApp {
     fn drop(&mut self) {
+        if let Some(engine) = self.engine.take() {
+            engine.shutdown();
+            return;
+        }
         quit_glide();
         if self.user_had_glide {
             let installed = Path::new("/Applications/Glide.app");

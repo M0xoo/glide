@@ -197,6 +197,11 @@ agent once, intact, and that an older Glide updates itself from its menu to the 
 records, so nothing happens on screen. Each case logs its measurements (word error rate, how loud each heard segment was,
 latency) to `target/e2e/report.jsonl`, to compare runs before and after a change.
 
+`scripts/e2e.sh sim` and `scripts/e2e.sh quiet` measure the same things without this Mac's
+screen, keyboard, mic or speakers: the agent cases on a simulated Mac (`crates/glide-sim`), and
+the voice cases with a virtual mic. They can run while you use the computer
+([docs/speed.md](docs/speed.md)).
+
 The `agent` suite runs Glide with the real agent on your subscription and checks the result on
 screen and on disk: a note typed in TextEdit, a sum worked out in Calculator and answered in the
 panel, a folder made in Finder, a request corrected mid-task, a pause when you move the mouse

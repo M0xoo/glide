@@ -7,6 +7,7 @@ use crate::inner::Inner;
 use crate::engine::pause;
 use crate::prompts;
 use glide_core::{classify, quiet, Command, FeedKind, IntentContext, Phase, ReviewKind, Verdict};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 pub fn submit(inner: &Arc<Inner>, text: &str) {
@@ -87,7 +88,8 @@ fn message(inner: &Arc<Inner>, text: &str) {
         Phase::Paused { .. } => {
             s.gate.reset();
             s.phase = Phase::Thinking;
-            format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)")
+            // Sent below, with the screen as it is now.
+            String::new()
         }
         _ => {
             s.gate.reset();
@@ -97,8 +99,42 @@ fn message(inner: &Arc<Inner>, text: &str) {
             with_notes(notes, text)
         }
     });
+    wait_for_earlier_sends(inner);
+    if outgoing.is_empty() {
+        // Back from a pause: the screen as it is now, so the model needn't ask for it.
+        let text = text.to_string();
+        send_with_screen(inner, session, move |screen| match screen {
+            Some(screen) => prompts::after_pause_seen(&text, &screen),
+            None => format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)"),
+        });
+        return;
+    }
     session.send(&outgoing);
 }
+
+/// Read the user's screen and send what `message` makes of it, on a thread of its own: the
+/// caller may be the UI thread (a typed message, the Continue button) or the voice thread, and
+/// reading an app's accessibility tree can take a while.
+fn send_with_screen(inner: &Arc<Inner>, session: Arc<dyn glide_provider::Session>, message: impl FnOnce(Option<String>) -> String + Send + 'static) {
+    // Counted here, on the caller's thread: whatever is said next waits for it.
+    inner.sends_pending.fetch_add(1, Ordering::SeqCst);
+    let inner = inner.clone();
+    std::thread::spawn(move || {
+        session.send(&message(crate::tools::screen_now(&inner)));
+        inner.sends_pending.fetch_sub(1, Ordering::SeqCst);
+    });
+}
+
+/// A message being put together on its own thread goes first (a few hundred ms at most).
+fn wait_for_earlier_sends(inner: &Inner) {
+    let started = std::time::Instant::now();
+    while inner.sends_pending.load(Ordering::SeqCst) > 0 && started.elapsed() < SEND_WAIT_MAX {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// How long a message waits for an earlier one still being put together.
+const SEND_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Arrow keys said on their own: pressed at once, and the agent told with the next message.
 /// On a thread of their own: typed words arrive on the UI thread, which must not sit out the
@@ -142,7 +178,11 @@ pub fn resume(inner: &Arc<Inner>) {
     if resumed && foreground::ensure(inner) {
         if let Some(session) = inner.session() {
             let to_the_end = inner.read(|s| s.to_the_end.is_some());
-            session.send(&if to_the_end { format!("{}\n\n{}", prompts::RESUME, prompts::TO_THE_END) } else { prompts::RESUME.to_string() });
+            wait_for_earlier_sends(inner);
+            send_with_screen(inner, session, move |screen| {
+                let resume = screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen));
+                if to_the_end { format!("{resume}\n\n{}", prompts::TO_THE_END) } else { resume }
+            });
         }
     }
 }

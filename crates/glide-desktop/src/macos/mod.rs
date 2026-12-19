@@ -170,6 +170,15 @@ impl Desktop for MacDesktop {
         Ok(observation)
     }
 
+    fn observe_users_app(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
+        self.require_accessibility()?;
+        // Walking Glide's own UI from the thread that serves it would wait out every request.
+        let pid = users_app(focused_pid(), apps::frontmost_pid, std::process::id() as i32).ok_or_else(|| DesktopError::NotFound("the app in front".into()))?;
+        let (observation, elements) = self.walk_app(opts, pid)?;
+        self.latest.lock().unwrap_or_else(|p| p.into_inner()).elements = elements;
+        Ok(observation)
+    }
+
     fn screen_words(&self) -> Vec<String> {
         if self.require_accessibility().is_err() {
             return vec![];

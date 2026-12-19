@@ -8,6 +8,7 @@ members = [
     "crates/glide-engine",
     "crates/glide-voice",
     "crates/glide-update",
+    "crates/glide-sim",
     "app",
     "e2e",
 ]

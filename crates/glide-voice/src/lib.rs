@@ -27,4 +27,6 @@ pub trait Recognizer: Send + Sync {
     /// Words likely to be said (names on screen), to bias recognition. Applies from the next
     /// utterance.
     fn set_context(&self, words: &[String]);
+    /// Glide is closing: end the recognizer for good (the mic closes with it).
+    fn shutdown(&self) {}
 }

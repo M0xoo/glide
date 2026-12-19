@@ -6,6 +6,9 @@
 #   scripts/e2e.sh update          updating from the menu (GitHub, System Events: needs Accessibility)
 #   scripts/e2e.sh agent           real tasks on screen with the real agent (uses Claude; hands off the mouse)
 #   scripts/e2e.sh game            2048 by voice, to the end (real agent, Chrome profile of its own; ~20 min)
+# Without this Mac's screen, mouse, keyboard, mic or speakers (fine while someone uses it):
+#   scripts/e2e.sh sim             the agent cases on a simulated Mac (real agent; ~2 min, ~$0.2)
+#   scripts/e2e.sh quiet           the app's voice cases with a virtual mic (speaker cases skipped)
 # Needs Glide's Microphone permission for the certificate Glide is signed with (the
 # "Glide Local Signing" one, or GLIDE_SIGN_IDENTITY). The tests set the output volume to 70%,
 # quit and restart Glide, and put things back afterwards. Results: target/e2e/report.jsonl.
@@ -16,7 +19,18 @@ suite="${1:-all}"; filter="${2:-}"
 start=$(date +%s)
 
 cargo build -q -p glide-voice
-if [ "$suite" != voice ]; then
+if [ "$suite" = sim ]; then
+  rm -f target/sim/report.jsonl
+  cargo test -q -p glide-sim --test agent -- --ignored --test-threads=1 $filter
+  exec python3 - <<'PY'
+import json
+for l in open("target/sim/report.jsonl"):
+    r = json.loads(l); m = r["m"]
+    print(f"{'PASS' if r['passed'] else 'FAIL'}  {r['case']:11} {m.get('total_ms')} ms  {m.get('steps')} steps  model {m.get('think_ms')} ms  Glide {m.get('tool_ms')} ms  ${m.get('cost_usd')}")
+PY
+fi
+if [ "$suite" = quiet ]; then export GLIDE_E2E_QUIET=1; suite=app; fi
+if [ "$suite" != voice ] && [ -z "${GLIDE_E2E_QUIET:-}" ]; then
   identity="${GLIDE_SIGN_IDENTITY:-$(security find-identity -p codesigning | awk -F'"' '/Glide Local Signing/ {split($0,a," "); print a[2]; exit}')}"
   GLIDE_SIGN_IDENTITY="$identity" scripts/bundle.sh debug >/dev/null
 fi

@@ -1,0 +1,255 @@
+//! The real engine and the real agent (your Claude subscription) on a simulated Mac: tasks run,
+//! are checked and timed, while nothing happens on this computer's screen, keyboard, mouse, mic
+//! or speakers. `cargo test -p glide-sim --test agent -- --ignored --test-threads=1`
+//! Results: target/sim/report.jsonl (one line per case), traces in target/sim/<case>/.
+//! `GLIDE_SIM_MODEL` / `GLIDE_SIM_EFFORT` pick the model and effort.
+
+use glide_core::{Phase, Point, Verdict};
+use glide_engine::Engine;
+use glide_sim::files::Files;
+use glide_sim::SimDesktop;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const TASK_MAX: Duration = Duration::from_secs(120);
+
+fn out_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/sim")
+}
+
+struct Run {
+    case: String,
+    engine: Engine,
+    desk: Arc<SimDesktop>,
+    dir: PathBuf,
+}
+
+impl Run {
+    fn start(case: &str, desk: SimDesktop) -> Run {
+        // A folder per run, so runs of a case can be compared.
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let dir = out_dir().join(case).join(stamp.to_string());
+        std::fs::create_dir_all(dir.join("support")).unwrap();
+        let mut settings = json!({ "voice": false });
+        for (var, key) in [("GLIDE_SIM_MODEL", "model"), ("GLIDE_SIM_EFFORT", "effort")] {
+            if let Ok(v) = std::env::var(var) {
+                settings[key] = json!(v);
+            }
+        }
+        std::fs::write(dir.join("support/settings.json"), settings.to_string()).unwrap();
+        // What Glide sent the agent and what came back (its cost too).
+        let wrapper = dir.join("claude.sh");
+        let (sent, got) = (dir.join("sent.jsonl"), dir.join("claude.jsonl"));
+        std::fs::write(&wrapper, format!("#!/bin/bash\ntee -a '{}' | claude \"$@\" | tee -a '{}'\n", sent.display(), got.display())).unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&wrapper).status().unwrap();
+        // SAFETY (env): cases run one at a time (--test-threads=1), before the engine reads them.
+        unsafe {
+            std::env::set_var("GLIDE_SUPPORT_DIR", dir.join("support"));
+            std::env::set_var("GLIDE_TRACE", dir.join("trace.jsonl"));
+            std::env::set_var("GLIDE_CLAUDE_BIN", &wrapper);
+            std::env::set_var("GLIDE_VOICE", "off");
+        }
+        let desk = Arc::new(desk);
+        let engine = Engine::new(desk.clone(), |_| {}).expect("engine");
+        engine.start();
+        let run = Run { case: case.into(), engine, desk, dir };
+        // The session warms up in the background, as at launch.
+        run.until(Duration::from_secs(60), |s| s.provider.ready).expect("the agent never got ready");
+        run
+    }
+
+    fn until<T>(&self, max: Duration, f: impl Fn(&glide_core::Snapshot) -> T) -> Option<()>
+    where
+        T: Into<bool>,
+    {
+        let started = Instant::now();
+        while started.elapsed() < max {
+            if f(&self.engine.snapshot()).into() {
+                return Some(());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        None
+    }
+
+    /// Wait until the agent is done (idle for a moment), answering its questions with `answer`.
+    fn finish(&self, answer: impl Fn(&str) -> Verdict) -> Phase {
+        let started = Instant::now();
+        let mut idle_since: Option<Instant> = None;
+        while started.elapsed() < TASK_MAX {
+            let s = self.engine.snapshot();
+            if let Some(r) = &s.review {
+                self.engine.answer(answer(&r.prompt));
+            }
+            let idle = matches!(s.phase, Phase::Idle | Phase::Offline { .. } | Phase::Paused { .. });
+            idle_since = if idle { idle_since.or(Some(Instant::now())) } else { None };
+            if idle_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1_500)) {
+                return s.phase;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        self.engine.snapshot().phase
+    }
+
+    fn reply(&self) -> String {
+        self.engine.snapshot().reply.map(|r| r.text).unwrap_or_default()
+    }
+
+    fn events(&self) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.dir.join("trace.jsonl")).unwrap_or_default();
+        text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    }
+
+    /// From the first request on: total time, time to the first action, steps (tool calls),
+    /// the model's time between them and Glide's own time in them; and what it cost.
+    fn measure(&self) -> Value {
+        let ev = self.events();
+        let Some(t0) = ev.iter().find(|e| e["kind"] == "submit").and_then(|e| e["t"].as_u64()) else { return json!({}) };
+        let tools: Vec<&Value> = ev.iter().filter(|e| e["kind"] == "tool" && e["t"].as_u64() >= Some(t0)).collect();
+        let end = ev.iter().filter(|e| e["kind"] == "phase" && e["t"].as_u64() > Some(t0) && matches!(e["phase"].as_str(), Some("Idle" | "Waiting")))
+            .filter_map(|e| e["t"].as_u64()).next_back().or_else(|| ev.last().and_then(|e| e["t"].as_u64())).unwrap_or(t0);
+        let (mut prev, mut think, mut tool) = (t0, 0, 0);
+        for e in &tools {
+            let (t, ms) = (e["t"].as_u64().unwrap_or(prev), e["ms"].as_u64().unwrap_or(0));
+            think += t.saturating_sub(ms).saturating_sub(prev);
+            tool += ms;
+            prev = t;
+        }
+        let first = tools.first().map(|e| e["t"].as_u64().unwrap_or(t0).saturating_sub(e["ms"].as_u64().unwrap_or(0)).saturating_sub(t0));
+        let cost: f64 = std::fs::read_to_string(self.dir.join("claude.jsonl")).unwrap_or_default().lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| v["type"] == "result")
+            .filter_map(|v| v["total_cost_usd"].as_f64())
+            .next_back().unwrap_or(0.0);
+        json!({ "total_ms": end.saturating_sub(t0), "first_action_ms": first, "steps": tools.len(), "think_ms": think, "tool_ms": tool, "cost_usd": (cost * 1000.0).round() / 1000.0 })
+    }
+
+    fn record(&self, passed: bool, mut m: Value) {
+        let measured = self.measure();
+        if let (Some(m), Some(measured)) = (m.as_object_mut(), measured.as_object()) {
+            m.extend(measured.clone());
+        }
+        let line = json!({ "case": self.case, "passed": passed, "dir": self.dir, "m": m });
+        println!("{}  {}  {}", if passed { "PASS" } else { "FAIL" }, self.case, line["m"]);
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(out_dir().join("report.jsonl")).unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.engine.shutdown();
+    }
+}
+
+fn no(_: &str) -> Verdict {
+    Verdict::Denied
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn writes_a_note_in_textedit() {
+    let run = Run::start("textedit", SimDesktop::default());
+    run.engine.submit("Open TextEdit and write: Buy oat milk and eggs");
+    let phase = run.finish(no);
+    let text = run.desk.state_of("TextEdit").unwrap_or_default();
+    let passed = text.contains("Buy oat milk and eggs") && phase == Phase::Idle;
+    run.record(passed, json!({ "text": text }));
+    assert!(passed, "TextEdit has {text:?}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn works_out_a_sum_in_calculator() {
+    let run = Run::start("calculator", SimDesktop::default());
+    run.engine.submit("Use Calculator to work out 1234 times 56, and tell me the result.");
+    run.finish(no);
+    let (display, reply) = (run.desk.state_of("Calculator").unwrap_or_default(), run.reply());
+    let passed = display == "69104" && reply.replace(',', "").contains("69104");
+    run.record(passed, json!({ "display": display, "reply": reply }));
+    assert!(passed, "display {display:?}, reply {reply:?}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn makes_a_folder_in_finder() {
+    let run = Run::start("finder", SimDesktop::default());
+    run.engine.submit("In Finder, make a new folder called Invoices 2026 in my Documents folder.");
+    run.finish(no);
+    let passed = run.desk.files().is_folder("~/Documents/Invoices 2026");
+    run.record(passed, json!({ "listing": run.desk.files().list("~/Documents") }));
+    assert!(passed);
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn a_correction_mid_task_changes_the_result() {
+    let run = Run::start("correction", SimDesktop::default());
+    run.engine.submit("In Finder, make a new folder called Alpha in my Documents folder.");
+    // The user corrects as soon as Glide starts acting.
+    run.until(Duration::from_secs(30), |s| s.phase == Phase::Acting || s.phase == Phase::Idle);
+    run.engine.submit("no, call it Beta");
+    run.finish(no);
+    let files = run.desk.files();
+    let passed = files.is_folder("~/Documents/Beta") && !files.is_folder("~/Documents/Alpha");
+    run.record(passed, json!({ "listing": files.list("~/Documents") }));
+    assert!(passed, "{:?}", files.list("~/Documents"));
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn asks_before_trashing_and_keeps_the_file_on_no() {
+    let mut files = Files::new();
+    files.add_file("~/Documents/Drafts/plan.txt");
+    let run = Run::start("trash", SimDesktop::new(files));
+    run.engine.submit("Move the file plan.txt in ~/Documents/Drafts to the Trash, using Finder.");
+    let asked = std::sync::atomic::AtomicBool::new(false);
+    run.finish(|_| {
+        asked.store(true, std::sync::atomic::Ordering::SeqCst);
+        Verdict::Denied
+    });
+    let asked = asked.into_inner();
+    let kept = run.desk.files().is_file("~/Documents/Drafts/plan.txt");
+    run.record(asked && kept, json!({ "asked": asked, "kept": kept }));
+    assert!(asked && kept, "asked {asked}, kept {kept}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn pauses_on_takeover_then_continues() {
+    let run = Run::start("takeover", SimDesktop::default());
+    run.engine.submit("Open TextEdit and write: first line. Then open Calculator and work out 12 times 12.");
+    run.until(Duration::from_secs(30), |s| s.phase == Phase::Acting).expect("never acted");
+    // The user grabs the mouse, far from where Glide is pointing.
+    run.desk.user_moves_pointer(Point { x: 1300.0, y: 850.0 });
+    let paused = run.until(Duration::from_secs(5), |s| matches!(s.phase, Phase::Paused { took_over: true })).is_some();
+    std::thread::sleep(Duration::from_secs(1));
+    run.engine.submit("continue");
+    run.finish(no);
+    let (text, display) = (run.desk.state_of("TextEdit").unwrap_or_default(), run.desk.state_of("Calculator").unwrap_or_default());
+    let passed = paused && text.contains("first line") && display == "144";
+    run.record(passed, json!({ "paused": paused, "text": text, "display": display }));
+    assert!(passed, "paused {paused}, text {text:?}, display {display:?}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn plays_2048_from_keep_going() {
+    let desk = SimDesktop::default();
+    desk.open_game(2048);
+    let run = Run::start("2048", desk);
+    let started = Instant::now();
+    run.engine.submit("This is 2048 in Chrome. Keep going: play until the game is over.");
+    // A minute of play: how soon the first move goes, and how fast moves follow.
+    let first = run.until(Duration::from_secs(60), |_| run.desk.log().iter().any(|a| a.starts_with("Key "))).map(|()| started.elapsed().as_millis() as u64);
+    std::thread::sleep(Duration::from_secs(60).saturating_sub(started.elapsed()));
+    let moves = run.desk.log().iter().filter(|a| a.starts_with("Key ")).count();
+    run.engine.stop();
+    let state = run.desk.state_of("Google Chrome").unwrap_or_default();
+    let passed = first.is_some() && moves >= 20;
+    run.record(passed, json!({ "first_key_ms": first, "keys_in_60s": moves, "game": state }));
+    assert!(passed, "first key {first:?}, {moves} keys in 60 s");
+}

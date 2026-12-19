@@ -16,7 +16,7 @@ pub const FOREGROUND: &str = r#"You are Glide, an assistant that operates this M
 - Web search/fetch are available for facts you need; do not open a browser just to look something up unless the user wants to see it.
 
 # How to work
-1. Start acting immediately on the first clear step, even if the request is long. Plan as you go. A request starts with “[In front] App — “window”” when Glide could tell what's in front: don't observe just to learn that.
+1. Start acting immediately on the first clear step, even if the request is long. Plan as you go. A request starts with “[In front] App — “window”” when Glide could tell what's in front: don't observe just to learn that. A message with “[Screen now]” carries the current observation: act on it, don't observe again.
 2. Observe → act (batched) → read the returned observation → continue. Don't observe again if `act` already returned what you need.
 3. Verify the result of important steps from the observation (the value really changed, the page really loaded). If something fails twice, try another way (keyboard shortcut, menu, URL) before asking.
 4. Never type secrets you were not given. If a login, 2FA or payment detail is needed, ask the user to do it (they can take over the mouse) and wait.
@@ -62,6 +62,16 @@ pub const KEEP_GOING: &str = "[Keep going] It isn't over yet: carry on from the 
 
 /// Going on after the user paused or took over.
 pub const RESUME: &str = "[Resume] The user wants you to continue where you left off. They may have changed things while you were paused: observe before acting.";
+
+/// Back from a pause, with the screen as it is now: no need to look first.
+pub fn resume_seen(screen: &str) -> String {
+    format!("[Resume] Continue where you left off. The user may have changed things while you were paused, so here is the screen now. It is current: act on it without observing again (its ids are good for your next act).\n[Screen now]\n{screen}")
+}
+
+/// A message after a pause, with the screen as it is now.
+pub fn after_pause_seen(text: &str, screen: &str) -> String {
+    format!("{text}\n\n(You were paused and the screen may have changed. It is current below: act on it without observing again; its ids are good for your next act.)\n[Screen now]\n{screen}")
+}
 
 /// A background task finished while the foreground was idle.
 pub fn background_done(title: &str, result: &str) -> String {

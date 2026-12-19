@@ -61,6 +61,12 @@ impl Recognizer for AppleSpeech {
     fn cancel(&self) {
         self.send("cancel");
     }
+    fn shutdown(&self) {
+        self.send("quit");
+        let mut child = self.child.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
     fn set_context(&self, words: &[String]) {
         let clean: Vec<String> = words.iter().map(|w| w.replace(['\t', '\n'], " ")).filter(|w| !w.trim().is_empty()).collect();
         self.send(&format!("context {}", clean.join("\t")));
@@ -69,8 +75,7 @@ impl Recognizer for AppleSpeech {
 
 impl Drop for AppleSpeech {
     fn drop(&mut self) {
-        self.send("quit");
-        let _ = self.child.lock().unwrap_or_else(|p| p.into_inner()).kill();
+        self.shutdown();
     }
 }
 

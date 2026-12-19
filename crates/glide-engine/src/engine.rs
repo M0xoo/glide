@@ -156,11 +156,15 @@ impl Engine {
     }
 
     pub fn shutdown(&self) {
+        self.inner.closed.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(fg) = self.inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take() {
             fg.session.kill();
         }
         if let Some(p) = self.inner.publisher.get() {
             p.stop();
+        }
+        if let Some(rec) = self.inner.voice.get() {
+            rec.shutdown();
         }
     }
 }
@@ -195,7 +199,7 @@ pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
 fn spawn_ticker(inner: Arc<Inner>) {
     std::thread::Builder::new()
         .name("glide-ticker".into())
-        .spawn(move || loop {
+        .spawn(move || while !inner.is_closed() {
             std::thread::sleep(Duration::from_millis(200));
             let now = inner.now_ms();
             let stale = inner.read(|s| s.stage.has_expired(now));

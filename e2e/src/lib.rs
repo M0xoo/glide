@@ -27,6 +27,13 @@ pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
+/// `GLIDE_E2E_QUIET=1`: run the app cases without this Mac's screen, mic or speakers (the
+/// engine on a simulated desktop, a virtual mic carrying the test recordings). Cases that need
+/// the speakers (echo cancellation) are skipped.
+pub fn quiet() -> bool {
+    std::env::var("GLIDE_E2E_QUIET").is_ok_and(|v| v == "1")
+}
+
 /// `target/e2e`: fixtures, probe bundles, logs and the report.
 pub fn out_dir() -> PathBuf {
     let d = root().join("target/e2e");

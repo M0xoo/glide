@@ -1,0 +1,19 @@
+[package]
+name = "glide-sim"
+edition.workspace = true
+version.workspace = true
+description = "A simulated Mac desktop for Glide: apps that live in memory, so the real engine and agent can be tested and timed without touching the screen, mouse, keyboard, mic or speakers."
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+glide-core = { workspace = true }
+glide-desktop = { workspace = true }
+jpeg-encoder = "0.6"
+
+[dev-dependencies]
+glide-engine = { workspace = true }
+serde_json = { workspace = true }

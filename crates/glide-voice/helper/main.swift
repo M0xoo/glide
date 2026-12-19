@@ -463,6 +463,42 @@ final class Injector: @unchecked Sendable {
     }
 }
 
+/// Tests: `GLIDE_VOICE_VIRTUAL_MIC=1` listens to no device. The "mic" is a quiet room at
+/// real-time pace, plus the recordings `GLIDE_VOICE_INJECT(_DIR)` adds, through the same path as
+/// the real one. Nothing is recorded and no permission is needed, so a test can run while someone
+/// is using the computer.
+final class VirtualMic: @unchecked Sendable {
+    static let on = ProcessInfo.processInfo.environment["GLIDE_VOICE_VIRTUAL_MIC"] == "1"
+    private let lock = NSLock()
+    private var generation = 0
+
+    func start(feeding sink: Sink, format target: AVAudioFormat) {
+        lock.lock(); generation += 1; let mine = generation; lock.unlock()
+        let feeder = Feeder(target: target)
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false) else { return }
+        Thread {
+            let t0 = Date()
+            var sent = 0
+            while self.current(mine) {
+                // Whatever real time owes, in 512-frame buffers as the mic tap delivers them.
+                if Int(Date().timeIntervalSince(t0) * 48_000) - sent < 512 {
+                    Thread.sleep(forTimeInterval: 0.003)
+                    continue
+                }
+                guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512), let ch = buf.floatChannelData else { return }
+                buf.frameLength = 512
+                for i in 0..<512 { ch[0][i] = Float.random(in: -0.0004...0.0004) }
+                feeder.feed(buf, into: sink)
+                sent += 512
+            }
+        }.start()
+    }
+
+    func stop() { lock.lock(); generation += 1; lock.unlock() }
+
+    private func current(_ g: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return g == generation }
+}
+
 // MARK: - The service
 
 actor Voice {
@@ -487,6 +523,7 @@ actor Voice {
 
     private let sink = Sink()
     private var micOpen = false
+    private let virtualMic = VirtualMic()
 
     func start() async {
         if let u = live {
@@ -565,7 +602,7 @@ actor Voice {
     func inputChanged() {
         // The engine posts this for any change (voice processing coming on, headphones for the
         // output); it only needs reopening when the change stopped it.
-        guard micOpen, !audio.isRunning else { return }
+        guard micOpen, !VirtualMic.on, !audio.isRunning else { return }
         micOpen = false
         audio.inputNode.removeTap(onBus: 0)
         audio.stop()
@@ -583,6 +620,11 @@ actor Voice {
     }
 
     private func installTap() throws {
+        if VirtualMic.on {
+            virtualMic.start(feeding: sink, format: format)
+            micOpen = true
+            return
+        }
         let feeder = Feeder(target: format)
         let sink = self.sink
         let node = audio.inputNode
@@ -619,11 +661,13 @@ actor Voice {
         sink.reset()
         guard micOpen else { return }
         micOpen = false
+        if VirtualMic.on { virtualMic.stop(); return }
         audio.inputNode.removeTap(onBus: 0)
         audio.stop()
     }
 
     private func micAllowed() async -> Bool {
+        if VirtualMic.on { return true }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return true
         case .notDetermined:
@@ -666,6 +710,8 @@ actor Voice {
 // MARK: - Setup
 
 func micState() -> String {
+    // The virtual mic needs no permission: the launcher's own (maybe denied) one doesn't apply.
+    if VirtualMic.on { return "granted" }
     switch AVCaptureDevice.authorizationStatus(for: .audio) {
     case .authorized: return "granted"
     case .notDetermined: return "undetermined"

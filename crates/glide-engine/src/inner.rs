@@ -22,6 +22,11 @@ pub struct Inner {
     pub trace: Option<crate::trace::Trace>,
     /// The UI's way to make the panel let go of the keyboard (see [`crate::Engine::on_release_keys`]).
     pub release_keys: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// Messages to the agent still being put together on a thread of their own (reading the
+    /// screen to go with them): later ones wait, so they arrive in the order they were said.
+    pub sends_pending: std::sync::atomic::AtomicUsize,
+    /// Set by [`crate::Engine::shutdown`]: the background loops end.
+    pub closed: std::sync::atomic::AtomicBool,
     clock: Instant,
 }
 
@@ -32,6 +37,11 @@ pub struct Foreground {
 }
 
 impl Inner {
+    /// Whether the engine was shut down.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn new(desktop: Arc<dyn Desktop>, settings: Settings, support_dir: PathBuf) -> Self {
         Self {
             state: Mutex::new(State::default()),
@@ -44,6 +54,8 @@ impl Inner {
             voice: OnceLock::new(),
             trace: crate::trace::Trace::from_env(),
             release_keys: OnceLock::new(),
+            sends_pending: std::sync::atomic::AtomicUsize::new(0),
+            closed: std::sync::atomic::AtomicBool::new(false),
             clock: Instant::now(),
         }
     }

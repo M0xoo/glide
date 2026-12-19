@@ -63,6 +63,11 @@ const SAID_TO_GLIDE: &[&str] = &["up", "down", "left", "right", "up arrow", "dow
 
 /// Start the recognizer (in the background; it reports when ready).
 pub fn start(inner: &Arc<Inner>) {
+    // Tests on a simulated desktop: no speech helper, so the mic is never touched.
+    if std::env::var("GLIDE_VOICE").is_ok_and(|v| v == "off") {
+        inner.update(|s| s.voice.state = VoiceState::Unavailable("Voice is off (GLIDE_VOICE=off).".into()));
+        return;
+    }
     match AppleSpeech::spawn() {
         Ok((rec, events)) => {
             let _ = inner.voice.set(Arc::new(rec));
@@ -754,7 +759,7 @@ fn pause_to_settle(s: &State, now_ms: u64) -> bool {
 /// Hands-free: end the turn once the speaker has paused for as long as their words call for
 /// ([`glide_core::turn_ends_after_ms`]). The mic stays open for what they say next.
 fn endpoint(inner: &Arc<Inner>) {
-    loop {
+    while !inner.is_closed() {
         std::thread::sleep(Duration::from_millis(40));
         let now = inner.now_ms();
         let mut heard = None;

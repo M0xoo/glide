@@ -40,6 +40,12 @@ pub fn observe(inner: &Inner, args: &Value) -> ToolOutput {
     out
 }
 
+/// The screen as `observe` would report it, to hand the model with a message instead of
+/// leaving it to ask (a round trip, ~1.3 s). Its element ids are good for the next act.
+pub fn screen_now(inner: &Inner) -> Option<String> {
+    inner.desktop.observe_users_app(&ObserveOptions::default()).ok().map(|o| format::observation(&o))
+}
+
 fn observation(inner: &Inner, opts: &ObserveOptions) -> Result<String, DesktopError> {
     inner.desktop.observe(opts).map(|o| format::observation(&o))
 }
@@ -98,7 +104,10 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
     });
     let mut text = report.lines.join("\n");
     // A look asked for in the batch (`{"do": "observe"}`) is taken even when nothing else ran.
-    if (args["observe_after"].as_bool() != Some(false) && report.ran_any) || parse::wants_observation(args) {
+    // Not once the user stopped it: they're about to change the screen, and the look Glide
+    // hands over with their "continue" must be the last one (its ids are the ones that hold).
+    let stopped = inner.read(|s| s.is_paused());
+    if !stopped && ((args["observe_after"].as_bool() != Some(false) && report.ran_any) || parse::wants_observation(args)) {
         inner.desktop.settle(SETTLE_QUIET, SETTLE_MAX);
         match observation(inner, &ObserveOptions::default()) {
             Ok(o) => text = format!("{text}\n\nNow:\n{o}"),

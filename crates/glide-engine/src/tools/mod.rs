@@ -7,7 +7,7 @@ mod plan;
 mod schema;
 mod talk;
 
-pub use desk::press_keys;
+pub use desk::{press_keys, screen_now};
 
 use crate::inner::Inner;
 use glide_mcp::{ToolDef, ToolHandler, ToolOutput};

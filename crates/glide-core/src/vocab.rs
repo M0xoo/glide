@@ -179,6 +179,10 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
     let mut windows: Vec<Window> = vec![];
     for len in 1..=(MAX_WORDS + 1).min(tokens.len()) {
         for start in 0..=tokens.len() - len {
+            // "the first one", "the next one": which of the things on screen, never a name.
+            if tokens[start..start + len].iter().any(|t| ORDINALS.contains(&t.word.as_str())) {
+                continue;
+            }
             let said: Vec<&str> = tokens[start..start + len].iter().map(|t| t.word.as_str()).collect();
             let said = said.join(" ");
             windows.push(Window {
@@ -342,6 +346,9 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
 
 /// Words straight before an app's name ("switch to …", "open …").
 const SLOT_OPENERS: &[&str] = &["to", "open", "launch", "start", "quit"];
+
+/// Words that pick one of several things on screen.
+const ORDINALS: &[&str] = &["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "last", "next", "previous"];
 
 /// Words before a thing's name, not an app's.
 const ARTICLES: &[&str] = &["the", "a", "an", "my", "this", "that", "your", "our", "his", "her", "their"];
@@ -697,6 +704,18 @@ mod tests {
         assert_eq!(got("Open my folder."), "Open my folder.");
         assert_eq!(got("Open the Finder."), "Open the Finder.", "said right, it stays");
         assert_eq!(got("Quit snack."), "Quit Slack.", "no article: still the app slot");
+    }
+
+    #[test]
+    fn which_one_is_never_a_name() {
+        // Heard live: "Open the first one." went out as "Open the FaceTime."
+        let v = Vocab::for_glide(&["FaceTime".into(), "Finder".into(), "Notes".into(), "Safari".into()], &[]);
+        let got = |h: &str| correct(&[h.to_string()], &v).text;
+        assert_eq!(got("Open the first one."), "Open the first one.");
+        assert_eq!(got("Open the second one"), "Open the second one");
+        assert_eq!(got("Click the last one."), "Click the last one.");
+        assert_eq!(got("open the next one"), "open the next one");
+        assert_eq!(got("Open face time."), "Open FaceTime.", "the app itself still comes through");
     }
 
     #[test]

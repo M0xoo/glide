@@ -121,6 +121,9 @@ pub enum Move {
     Pin(Pin),
     /// The spot doesn't fit the screen any more: back to the default place.
     Home,
+    /// The panel grew the wrong way from its spot (a card pushed its line off it): place it
+    /// at its spot again. Not saved: the spot hasn't changed.
+    Replace(Pin),
 }
 
 /// The dock's decisions, apart from any window (so they can be tested).
@@ -138,6 +141,10 @@ pub struct Tracker {
     /// We just pinned it to the other edge, and when: until its window lands there, the frames
     /// seen are the old layout's (read from the new side they'd look off-screen).
     flipped: Option<(Pin, Instant)>,
+    /// Since when the panel has looked grown the wrong way.
+    wrong_since: Option<Instant>,
+    /// The height it was put back at already (once per card, never a loop).
+    replaced_at: Option<f64>,
 }
 
 /// How long a window may take to land after its side flipped.
@@ -149,6 +156,9 @@ impl Tracker {
     }
 
     pub fn look(&mut self, frame: Rect, screen: (f32, f32), now: Instant, button_down: bool) -> Option<Move> {
+        if let Some(fix) = self.grew_wrong_way(frame, screen, now, button_down) {
+            return fix;
+        }
         // The line is the frame's top strip when the card opens below it, else its bottom one:
         // a card opening or closing doesn't move the line, so it isn't a move.
         let line_top = match self.side {
@@ -195,6 +205,44 @@ impl Tracker {
     }
 }
 
+impl Tracker {
+    /// A card should grow the panel away from its pinned edge, leaving the line where it is.
+    /// If the line is where it rests but on the wrong strip of the frame (the card went the
+    /// other way, off the screen's edge), put the panel back at its spot, once per card. Read
+    /// as a move instead, it would be pinned in the wrong place or sent home.
+    /// `Some(decision)` when the frame is grown the wrong way; `None` to look as usual.
+    fn grew_wrong_way(&mut self, frame: Rect, screen: (f32, f32), now: Instant, button_down: bool) -> Option<Option<Move>> {
+        let card = frame.h as f32 - LINE_H;
+        if card <= SLOP {
+            self.replaced_at = None;
+        }
+        let rest = self.rest.filter(|_| card > SLOP && !button_down && self.flipped.is_none());
+        let Some(rest) = rest else {
+            self.wrong_since = None;
+            return None;
+        };
+        let expected = rest.line_top(screen.1);
+        let (top_strip, bottom_strip) = (frame.y as f32, (frame.y + frame.h) as f32 - LINE_H);
+        let (here, other) = match self.side {
+            Side::Top => (top_strip, bottom_strip),
+            Side::Bottom => (bottom_strip, top_strip),
+        };
+        if (here - expected).abs() <= SLOP || (other - expected).abs() > SLOP {
+            self.wrong_since = None;
+            return None;
+        }
+        let since = *self.wrong_since.get_or_insert(now);
+        // Two looks in a row (~100 ms): long enough to skip a frame mid-resize, short enough
+        // that a card on the wrong side only flickers.
+        if now.duration_since(since) < POLL || self.replaced_at == Some(frame.h) {
+            return Some(None);
+        }
+        self.replaced_at = Some(frame.h);
+        self.wrong_since = None;
+        Some(Some(Move::Replace(rest)))
+    }
+}
+
 /// Where the panel was left last time, if it still fits on a `screen` (w, h) display for a
 /// panel `width` wide; the card opens on the side that keeps it on screen.
 pub fn saved(screen: (f32, f32), width: f32) -> Option<OverlayPlacement> {
@@ -222,6 +270,7 @@ pub fn start(panel: OverlayHandle<Panel>, screen: fn() -> (f32, f32), home: fn()
                         let _ = std::fs::remove_file(file());
                         (home(), Side::Bottom)
                     }
+                    Some(Move::Replace(pin)) => (pin.placement(), pin.side),
                     None => continue,
                 };
                 // The card moves to the side that has room: redrawn with it there, then placed.
@@ -281,7 +330,7 @@ mod tests {
         rest(&mut t, &mut clock, at(822.0, 1014.0), SCREEN);
         let moved = rest(&mut t, &mut clock, at(300.0, 60.0), SCREEN);
         assert_eq!(moved, Some(Move::Pin(Pin { left: 300.0, margin: 60.0, side: Side::Top })));
-        assert!(matches!(moved.map(|m| match m { Move::Pin(p) => p.placement(), Move::Home => unreachable!() }),
+        assert!(matches!(moved.map(|m| match m { Move::Pin(p) => p.placement(), _ => unreachable!() }),
             Some(OverlayPlacement::Edge { edge: ScreenEdge::Top, .. })));
         // Placed there, a card opens: the panel grows downward, its line stays at the top.
         rest(&mut t, &mut clock, at(300.0, 60.0), SCREEN);
@@ -346,6 +395,39 @@ mod tests {
         assert!(matches!(rest(&mut t, &mut clock, at(300.0, 800.0), SCREEN), Some(Move::Pin(_))));
         let tall = Rect::new(300.0, 600.0, 276.0, 244.0);
         assert_eq!(rest(&mut t, &mut clock, tall, SCREEN), None, "same bottom-left: stays");
+    }
+
+    #[test]
+    fn a_panel_that_grew_the_wrong_way_is_put_back_not_sent_home() {
+        // Reopened at its saved spot near the top (card below). Seen live: a card made it grow
+        // upward instead, off the top of the screen, and the panel was sent home.
+        let (mut t, mut clock) = (Tracker::new(Side::Top), Instant::now());
+        assert_eq!(rest(&mut t, &mut clock, at(1600.0, 74.0), SCREEN), None);
+        let grew_up = Rect::new(1600.0, -126.0, 276.0, 244.0);
+        let pin = Pin { left: 1600.0, margin: 74.0, side: Side::Top };
+        assert_eq!(rest(&mut t, &mut clock, grew_up, SCREEN), Some(Move::Replace(pin)));
+        // Put back, it grows the right way: nothing more to do.
+        assert_eq!(rest(&mut t, &mut clock, Rect::new(1600.0, 74.0, 276.0, 244.0), SCREEN), None);
+        assert_eq!(rest(&mut t, &mut clock, at(1600.0, 74.0), SCREEN), None, "card closed");
+    }
+
+    #[test]
+    fn a_low_panel_that_grew_down_is_put_back_too() {
+        let (mut t, mut clock) = (Tracker::new(Side::Bottom), Instant::now());
+        assert_eq!(rest(&mut t, &mut clock, at(822.0, 900.0), SCREEN), None);
+        let grew_down = Rect::new(822.0, 900.0, 276.0, 244.0);
+        assert_eq!(rest(&mut t, &mut clock, grew_down, SCREEN), Some(Move::Replace(Pin { left: 822.0, margin: 136.0, side: Side::Bottom })));
+    }
+
+    #[test]
+    fn putting_back_is_tried_once_per_card_not_forever() {
+        let (mut t, mut clock) = (Tracker::new(Side::Top), Instant::now());
+        rest(&mut t, &mut clock, at(1600.0, 74.0), SCREEN);
+        let grew_up = Rect::new(1600.0, -126.0, 276.0, 244.0);
+        assert!(matches!(rest(&mut t, &mut clock, grew_up, SCREEN), Some(Move::Replace(_))));
+        for _ in 0..5 {
+            assert_eq!(rest(&mut t, &mut clock, grew_up, SCREEN), None, "still wrong: not again and again, and not home");
+        }
     }
 
     #[test]

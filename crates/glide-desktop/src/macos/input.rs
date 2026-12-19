@@ -125,8 +125,7 @@ pub fn type_text(text: &str) {
         if i > 0 {
             chord(RETURN);
         }
-        let units: Vec<u16> = line.encode_utf16().collect();
-        for chunk in units.chunks(16) {
+        for chunk in utf16_chunks(line, 16) {
             for down in [true, false] {
                 // SAFETY: fresh keyboard event; the UTF-16 slice outlives the call.
                 unsafe {
@@ -139,5 +138,36 @@ pub fn type_text(text: &str) {
             }
             sleep(Duration::from_millis(4));
         }
+    }
+}
+
+/// `text` as UTF-16 in events of at most `max` units, never splitting a character: half of an
+/// emoji's surrogate pair in one event and half in the next comes out as two "�".
+fn utf16_chunks(text: &str, max: usize) -> Vec<Vec<u16>> {
+    let mut chunks: Vec<Vec<u16>> = vec![];
+    let mut buf = [0u16; 2];
+    for c in text.chars() {
+        let units = c.encode_utf16(&mut buf);
+        match chunks.last_mut() {
+            Some(last) if last.len() + units.len() <= max => last.extend_from_slice(units),
+            _ => chunks.push(units.to_vec()),
+        }
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_never_splits_a_character_between_events() {
+        // 15 letters, then an emoji (2 units) that would straddle a 16-unit cut.
+        let text = "abcdefghijklmno😀z";
+        let chunks = utf16_chunks(text, 16);
+        assert_eq!(chunks.len(), 2);
+        assert!(chunks.iter().all(|c| c.len() <= 16));
+        let back: String = chunks.iter().map(|c| String::from_utf16(c).expect("whole characters")).collect();
+        assert_eq!(back, text);
     }
 }

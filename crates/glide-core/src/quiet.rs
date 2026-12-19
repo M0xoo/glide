@@ -33,7 +33,7 @@ pub fn worth_showing(text: &str, user_asked: bool) -> bool {
 /// Does the user's message ask for information (rather than for something to be done)?
 pub fn is_question(text: &str) -> bool {
     let t = text.trim().to_lowercase();
-    t.ends_with('?') || ASKING.iter().any(|w| t.starts_with(w))
+    t.ends_with('?') || ASKING.iter().any(|w| t.starts_with(w)) || ASKING_ANYWHERE.iter().any(|w| t.contains(w))
 }
 
 /// Openers of a request for information.
@@ -41,6 +41,9 @@ const ASKING: &[&str] = &[
     "what", "what's", "how ", "how's", "when", "where", "who", "which", "why", "is ", "are ", "does ", "do ", "did ", "can you tell", "tell me",
     "find out", "check ", "look up", "how much", "how many",
 ];
+
+/// Requests for an answer anywhere in a message ("work it out in Calculator, then tell me").
+const ASKING_ANYWHERE: &[&str] = &["tell me", "let me know", "show me what", "give me the", "report back", "what's the", "what is the", "how much", "how many"];
 
 /// Openers of messages that only report what the user just saw.
 const WRAP_UP: &[&str] = &[
@@ -53,7 +56,15 @@ const PROBLEM: &[&str] = &["couldn't", "could not", "can't", "cannot", "failed",
 
 #[cfg(test)]
 mod tests {
-    use super::worth_showing;
+    use super::{is_question, worth_showing};
+
+    #[test]
+    fn asking_for_the_result_mid_sentence_is_a_question() {
+        assert!(is_question("Use the Calculator app to work out 4827 times 39, then tell me the result."));
+        assert!(is_question("check the weather in Porto and let me know if it rains"));
+        assert!(!is_question("Open TextEdit and write a note about the meeting."));
+        assert!(!is_question("Move the report to the Trash"));
+    }
 
     #[test]
     fn reports_of_watched_work_stay_quiet() {

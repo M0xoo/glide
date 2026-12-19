@@ -15,6 +15,8 @@ pub fn actions(args: &Value) -> Result<Vec<Action>, String> {
 
 pub fn action(a: &Value) -> Result<Action, String> {
     let kind = a["do"].as_str().or_else(|| a["type"].as_str()).ok_or("missing \"do\"")?;
+    // A stray character from the model ("type,") shouldn't fail a whole batch.
+    let kind = kind.trim().trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
     let text = |k: &str| a[k].as_str().map(str::to_string).ok_or(format!("{kind} needs \"{k}\""));
     let id = || a["id"].as_u64().map(|i| i as u32).ok_or(format!("{kind} needs \"id\""));
     Ok(match kind {
@@ -52,6 +54,12 @@ fn target(v: &Value) -> Option<Target> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_stray_character_in_the_action_name_is_forgiven() {
+        let a = action(&serde_json::json!({"do": "type,", "text": "hi"})).unwrap();
+        assert_eq!(a, Action::Type { text: "hi".into() });
+    }
 
     #[test]
     fn parses_a_typical_batch() {

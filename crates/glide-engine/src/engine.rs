@@ -33,7 +33,13 @@ impl Engine {
         )?;
         let _ = inner.mcp.set(McpEndpoint { name: "glide".into(), url: mcp.url.clone(), token: mcp.token.clone() });
         let render_inner = inner.clone();
-        let _ = inner.publisher.set(Publisher::start(move || on_change(render_inner.read(|s| s.snapshot()))));
+        let _ = inner.publisher.set(Publisher::start(move || {
+            let snap = render_inner.read(|s| s.snapshot());
+            if let Some(t) = &render_inner.trace {
+                t.snapshot(&snap);
+            }
+            on_change(snap)
+        }));
         Ok(Self { inner, _mcp: Arc::new(mcp) })
     }
 
@@ -87,6 +93,12 @@ impl Engine {
     /// The microphone was refused: open its page in System Settings.
     pub fn open_mic_settings(&self) {
         voice::open_mic_settings();
+    }
+
+    /// How to make the panel let go of the keyboard. Glide calls it before it presses keys or
+    /// types while the panel has the keyboard, so its keys reach the app, not its own field.
+    pub fn on_release_keys(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.inner.release_keys.set(Box::new(f));
     }
 
     /// Show a message from Glide itself (not the agent) in the panel, like an answer.

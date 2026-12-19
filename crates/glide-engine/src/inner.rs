@@ -18,6 +18,10 @@ pub struct Inner {
     pub publisher: OnceLock<Publisher>,
     /// Speech-to-text, when this Mac has it.
     pub voice: OnceLock<Arc<dyn glide_voice::Recognizer>>,
+    /// `GLIDE_TRACE`: a line per thing Glide did (tests, diagnosis).
+    pub trace: Option<crate::trace::Trace>,
+    /// The UI's way to make the panel let go of the keyboard (see [`crate::Engine::on_release_keys`]).
+    pub release_keys: OnceLock<Box<dyn Fn() + Send + Sync>>,
     clock: Instant,
 }
 
@@ -38,6 +42,8 @@ impl Inner {
             mcp: OnceLock::new(),
             publisher: OnceLock::new(),
             voice: OnceLock::new(),
+            trace: crate::trace::Trace::from_env(),
+            release_keys: OnceLock::new(),
             clock: Instant::now(),
         }
     }

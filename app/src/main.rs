@@ -71,9 +71,17 @@ fn screen_size() -> (f32, f32) {
 /// Bring the panel up with the cursor in its field (⌥Space, the Dock icon, the menu bar).
 fn show_panel() {
     if let Some(p) = PANEL.get() {
-        p.show();
-        p.request_keys();
+        ready_to_type(p);
     }
+}
+
+/// Show the panel with the caret in its field, so typing goes straight in (taking the
+/// window's keys alone leaves no field focused until it's clicked). After a frame, so the field
+/// exists on first launch.
+fn ready_to_type(p: &OverlayHandle<Panel>) {
+    p.show();
+    p.request_keys();
+    p.after_presented(|_, _, tx| tx.focus("composer", false));
 }
 
 fn toggle_panel(_: &mut Hub, _: &mut Tx) {
@@ -115,10 +123,21 @@ fn main() {
         menubar::install(engine.as_ref().map(|(e, _)| e.clone()), show_panel);
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stages.clone()));
+            // Hiding resigns the keyboard; showing again doesn't take it back.
+            let p = panel.clone();
+            engine.on_release_keys(move || {
+                p.hide();
+                p.show();
+            });
             engine.start();
             stages.fit(&rune::displays());
-            panel.show();
-            panel.request_keys();
+            ready_to_type(&panel);
+            // Launching, the app becomes active a moment after the panel first shows; ask again
+            // then, or the first keys go nowhere.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                show_panel();
+            });
         }
         dock::start(panel.clone(), screen_size, home);
         let _ = PANEL.set(panel);

@@ -14,6 +14,11 @@ const ESCAPE_KEY: i64 = 53;
 const TALK_KEY: i64 = 61;
 /// `NX_DEVICERALTKEYMASK`: Right Option is down (the generic ⌥ flag can't tell left from right).
 const RIGHT_ALT_DOWN: u64 = 0x40;
+/// ⌥Space is Glide's own shortcut: pressing it mid-task means "let me talk to Glide", not
+/// "I'm taking over".
+const SPACE_KEY: i64 = 49;
+/// `kCGEventFlagMaskAlternate`: either Option key is down.
+const ALT_DOWN: u64 = 0x0008_0000;
 const DOUBLE_PRESS: Duration = Duration::from_millis(450);
 
 struct TapState {
@@ -91,7 +96,10 @@ extern "C" fn callback(_proxy: CGEventTapProxy, kind: u32, event: CGEventRef, us
         UserSignal::TalkKey(flags & RIGHT_ALT_DOWN != 0)
     } else if kind == kCGEventKeyDown {
         // SAFETY: live event.
-        let key = unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) };
+        let (key, flags) = unsafe { (CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode), CGEventGetFlags(event)) };
+        if key == SPACE_KEY && flags & ALT_DOWN != 0 {
+            return event;
+        }
         state.key(key)
     } else {
         // SAFETY: live event.

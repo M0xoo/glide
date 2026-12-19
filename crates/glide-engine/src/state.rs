@@ -47,6 +47,9 @@ pub struct State {
     pub loud_since_ms: u64,
     /// The user asked a question mid-task; the agent's next message may answer it.
     pub reply_due: bool,
+    /// When the user last approved a confirmation (engine clock) and how risky it was, so a
+    /// guarded action they just approved isn't asked about twice.
+    pub approved: Option<(u64, glide_core::Risk)>,
     /// The user's latest message asked for information, so the turn's answer may be shown.
     pub asked: bool,
     /// The agent's latest message this turn, captioned at the end only if it is worth it.

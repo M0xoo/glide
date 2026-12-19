@@ -51,10 +51,16 @@ pub fn annotate(inner: &Inner, args: &Value) -> ToolOutput {
 pub fn confirm(inner: &Inner, args: &Value) -> ToolOutput {
     let Some(action) = args["action"].as_str() else { return ToolOutput::error("confirm needs `action`") };
     let risk = Risk::parse(args["risk"].as_str().unwrap_or("high"));
+    ToolOutput::text(go_ahead(inner, action, args["details"].as_str(), risk).for_agent())
+}
+
+/// Ask the user before `action` and wait: "normal" risk goes ahead after the countdown unless
+/// they cancel; "high" waits for an explicit yes.
+pub fn go_ahead(inner: &Inner, action: &str, details: Option<&str>, risk: Risk) -> Verdict {
     let countdown = Duration::from_millis(inner.settings().confirm_countdown_ms);
     let auto_approve_at_ms = (risk == Risk::Normal).then(|| inner.now_ms() + countdown.as_millis() as u64);
     let kind = ReviewKind::Confirm { risk, auto_approve_at_ms };
-    wait_for_user(inner, kind, action, args["details"].as_str(), |rx| match risk {
+    wait_for_user(inner, kind, action, details, |rx| match risk {
         Risk::Normal => match rx.recv_timeout(countdown) {
             Ok(v) => v,
             Err(RecvTimeoutError::Timeout) => Verdict::Approved,
@@ -67,7 +73,7 @@ pub fn confirm(inner: &Inner, args: &Value) -> ToolOutput {
 pub fn ask_user(inner: &Inner, args: &Value) -> ToolOutput {
     let Some(question) = args["question"].as_str() else { return ToolOutput::error("ask_user needs `question`") };
     let options = args["options"].as_array().map(|o| o.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    wait_for_user(inner, ReviewKind::Ask { options }, question, None, |rx| rx.recv_timeout(QUESTION_WAIT).unwrap_or(Verdict::TimedOut))
+    ToolOutput::text(wait_for_user(inner, ReviewKind::Ask { options }, question, None, |rx| rx.recv_timeout(QUESTION_WAIT).unwrap_or(Verdict::TimedOut)).for_agent())
 }
 
 /// Open a review, block this tool call until `wait` returns, then close it.
@@ -77,7 +83,11 @@ fn wait_for_user(
     prompt: &str,
     detail: Option<&str>,
     wait: impl FnOnce(&std::sync::mpsc::Receiver<Verdict>) -> Verdict,
-) -> ToolOutput {
+) -> Verdict {
+    let confirmed = match &kind {
+        ReviewKind::Confirm { risk, .. } => Some(*risk),
+        ReviewKind::Ask { .. } => None,
+    };
     let (tx, rx) = channel();
     let id = inner.update(|s| {
         s.close_review(Verdict::Denied);
@@ -89,6 +99,7 @@ fn wait_for_user(
         id
     });
     let verdict = wait(&rx);
+    let now = inner.now_ms();
     inner.update(|s| {
         if s.review.as_ref().is_some_and(|r| r.review.id == id) {
             s.review = None;
@@ -103,8 +114,11 @@ fn wait_for_user(
             Verdict::TimedOut => "No answer",
         };
         s.feed.push(FeedKind::Route, format!("{note}: {prompt}"));
+        if let (Some(risk), Verdict::Approved) = (confirmed, &verdict) {
+            s.approved = Some((now, risk));
+        }
     });
-    ToolOutput::text(verdict.for_agent())
+    verdict
 }
 
 pub fn spawn_background(inner: &Arc<Inner>, args: &Value) -> ToolOutput {

@@ -18,6 +18,7 @@ pub mod settings;
 mod state;
 mod takeover;
 mod tools;
+mod trace;
 mod voice;
 
 pub use engine::Engine;

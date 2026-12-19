@@ -9,6 +9,7 @@
 //! wraps the speech helper in a bundle with Glide's identifier, signed with the same certificate
 //! as the user's Glide, and launches it through LaunchServices, so Glide's grant applies.
 
+pub mod agent;
 pub mod app;
 pub mod copy;
 pub mod fixtures;

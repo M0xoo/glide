@@ -189,14 +189,23 @@ swift scripts/icons.swift app/assets    # redraw the app and menu-bar icons
 and checks it hears you and nothing else: a video or music playing on the Mac, people or a TV
 talking across the room. It also checks that a request said over a playing video reaches the
 agent once, intact, and that an older Glide updates itself from its menu to the latest release
-(and a Glide it can't write to stays as it was). Claude is replaced by a stub that only records, so nothing happens on
-screen. Each case logs its measurements (word error rate, how loud each heard segment was,
+(and a Glide it can't write to stays as it was). In these, Claude is replaced by a stub that only
+records, so nothing happens on screen. Each case logs its measurements (word error rate, how loud each heard segment was,
 latency) to `target/e2e/report.jsonl`, to compare runs before and after a change.
+
+The `agent` suite runs Glide with the real agent on your subscription and checks the result on
+screen and on disk: a note typed in TextEdit, a sum worked out in Calculator and answered in the
+panel, a folder made in Finder, a request corrected mid-task, a pause when you move the mouse
+(and picking up again on "continue"), and a question before anything goes to the Trash. Requests
+are typed into the panel the way you would (⌥Space, the words, Return). Glide records what it
+did to `GLIDE_TRACE` (phases, tool calls, questions, answers); each case logs its time, tool
+calls, turns and cost.
 
 ```sh
 scripts/e2e.sh            # everything (about 3 minutes; sets the volume to 70% and restarts Glide, then puts both back)
 scripts/e2e.sh voice      # the speech helper only
 scripts/e2e.sh update     # updating from the menu (downloads the latest release; the terminal needs Accessibility)
+scripts/e2e.sh agent      # real tasks on screen with the real agent (uses your Claude; hands off the mouse while it runs)
 GLIDE_E2E_VIDEO=1 cargo test -p glide-e2e --test calibrate -- --ignored --nocapture   # your own voice, over a video
 ```
 

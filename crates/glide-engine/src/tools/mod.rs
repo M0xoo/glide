@@ -1,6 +1,7 @@
 //! Glide's MCP tools: the agent's hands, voice and notebook.
 
 mod desk;
+mod guard;
 mod parse;
 mod plan;
 mod schema;
@@ -28,6 +29,7 @@ impl ToolHandler for Tools {
 
     fn call(&self, name: &str, args: &Value) -> ToolOutput {
         let inner = &self.inner;
+        let started = std::time::Instant::now();
         let out = match name {
             "observe" => desk::observe(inner, args),
             "screenshot" => desk::screenshot(inner),
@@ -41,6 +43,9 @@ impl ToolHandler for Tools {
             "spawn_background" => talk::spawn_background(inner, args),
             other => ToolOutput::error(format!("unknown tool {other}")),
         };
+        if let Some(t) = &inner.trace {
+            t.tool(name, args, started.elapsed().as_millis() as u64, out.is_error, out.first_text());
+        }
         // Whatever the user said, and finished background work, rides along with any result.
         match inner.update(|s| s.take_notices()) {
             Some(notices) => out.prepend_text(notices),

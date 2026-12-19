@@ -14,6 +14,9 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     if text.is_empty() {
         return;
     }
+    if let Some(t) = &inner.trace {
+        t.submit(text);
+    }
     let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),

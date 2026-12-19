@@ -33,6 +33,10 @@ pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
         }
     });
     if let Some(took_over) = take_over {
+        if let Some(t) = &inner.trace {
+            let cursor = inner.read(|s| s.stage.cursor);
+            t.takeover(&format!("{signal:?}"), cursor.map(|c| (c.x, c.y)));
+        }
         engine::pause(inner, took_over);
     }
 }

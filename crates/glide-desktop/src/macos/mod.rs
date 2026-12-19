@@ -34,6 +34,25 @@ pub struct MacDesktop {
 }
 
 impl MacDesktop {
+    /// Keys Glide sends must never land in Glide's own panel (it keeps the keyboard after the
+    /// user types a request into it). If it has it, hand the keyboard to the app in front on
+    /// screen first, and say so (", after giving the keyboard to Finder").
+    fn keyboard_off_glide(&self) -> String {
+        let me = std::process::id() as i32;
+        let focused = Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid());
+        if focused != Some(me) {
+            return String::new();
+        }
+        let Some(pid) = windows::front_app_pid(me) else { return String::new() };
+        let app = Ax::application(pid);
+        if app.set_true("AXFrontmost").is_err() {
+            return String::new();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let name = app.string("AXTitle").unwrap_or_else(|| "the app in front".into());
+        format!(", after giving the keyboard to {name} (it was on Glide's panel)")
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -158,13 +177,16 @@ impl Desktop for MacDesktop {
             }
             Action::Type { text } => {
                 self.require_accessibility()?;
+                let moved = self.keyboard_off_glide();
                 input::type_text(text);
-                Ok(format!("typed {} characters", text.chars().count()))
+                Ok(format!("typed {} characters{moved}", text.chars().count()))
             }
             Action::Key { combo } => {
                 self.require_accessibility()?;
-                input::chord(keys::parse(combo).map_err(failed)?);
-                Ok("pressed".into())
+                let chord = keys::parse(combo).map_err(failed)?;
+                let moved = self.keyboard_off_glide();
+                input::chord(chord);
+                Ok(format!("pressed{moved}"))
             }
             Action::Scroll { at, dx, dy } => {
                 if let Some(t) = at {

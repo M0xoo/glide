@@ -4,6 +4,7 @@
 #   scripts/e2e.sh voice           only the speech helper cases (no app)
 #   scripts/e2e.sh app <filter>    app cases matching <filter>
 #   scripts/e2e.sh update          updating from the menu (GitHub, System Events: needs Accessibility)
+#   scripts/e2e.sh agent           real tasks on screen with the real agent (uses Claude; hands off the mouse)
 # Needs Glide's Microphone permission for the certificate Glide is signed with (the
 # "Glide Local Signing" one, or GLIDE_SIGN_IDENTITY). The tests set the output volume to 70%,
 # quit and restart Glide, and put things back afterwards. Results: target/e2e/report.jsonl.
@@ -19,7 +20,7 @@ if [ "$suite" != voice ]; then
   GLIDE_SIGN_IDENTITY="$identity" scripts/bundle.sh debug >/dev/null
 fi
 
-tests=(); case "$suite" in voice) tests=(--test voice);; app) tests=(--test app);; update) tests=(--test update);; *) tests=(--test voice --test app --test update);; esac
+tests=(); case "$suite" in voice) tests=(--test voice);; app) tests=(--test app);; update) tests=(--test update);; agent) tests=(--test agent);; *) tests=(--test voice --test app --test update --test agent);; esac
 set +e
 cargo test -q --no-fail-fast -p glide-e2e "${tests[@]}" -- --ignored --test-threads=1 $filter
 status=$?

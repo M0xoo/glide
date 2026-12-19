@@ -1,6 +1,6 @@
 //! observe, screenshot, act.
 
-use super::parse;
+use super::{guard, parse, talk};
 use crate::inner::Inner;
 use base64::Engine as _;
 use glide_core::{Annotation, FeedKind, Phase, Rect};
@@ -61,6 +61,15 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
     if inner.read(|s| s.is_paused()) {
         return ToolOutput::error("Paused by the user. Don't continue; wait for their next message.");
     }
+    if let Some((what, risk)) = guard::deletion(&actions) {
+        let now = inner.now_ms();
+        if !guard::covered(inner.read(|s| s.approved), now, risk) {
+            let verdict = talk::go_ahead(inner, what, None, risk);
+            if verdict != glide_core::Verdict::Approved {
+                return ToolOutput::error(format!("Not done: Glide asked the user “{what}?” first. {}", verdict.for_agent()));
+            }
+        }
+    }
     if actions.iter().any(Action::is_mutating) {
         // The user is talking: let them finish, so what they say lands before Glide acts.
         crate::voice::wait_until_quiet(inner);
@@ -113,7 +122,20 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
             break;
         }
         preview(inner, action, pace);
-        match inner.desktop.perform(action) {
+        // The user may take over while the preview shows.
+        if inner.read(|s| s.is_paused()) {
+            report.lines.push(format!("Stopped by the user after {i} of {} actions.", actions.len()));
+            report.failed = true;
+            break;
+        }
+        if matches!(action, Action::Type { .. } | Action::Key { .. }) {
+            keys_off_panel(inner);
+        }
+        let done = match action {
+            Action::Type { text } => type_until_paused(inner, text),
+            _ => inner.desktop.perform(action),
+        };
+        match done {
             Ok(note) => {
                 report.ran_any = true;
                 report.lines.push(format!("{}. {} — {note}", i + 1, action.describe()));
@@ -132,6 +154,84 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
         }
     }
     report
+}
+
+/// The user typed their request into Glide's panel, so it may still have the keyboard: make it
+/// let go before Glide's own keys go out, or they'd land in Glide's field (and Return would
+/// send them as if the user had said them).
+fn keys_off_panel(inner: &Inner) {
+    if !inner.read(|s| s.panel_has_keys) {
+        return;
+    }
+    if let Some(release) = inner.release_keys.get() {
+        release();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(15));
+            if !inner.read(|s| s.panel_has_keys) {
+                break;
+            }
+        }
+    }
+}
+
+/// Characters typed between checks for the user taking over.
+const TYPE_PIECE: usize = 12;
+
+/// Type `text` a piece at a time, stopping as soon as the user takes over (a long text would
+/// otherwise keep typing under their hands).
+fn type_until_paused(inner: &Inner, text: &str) -> Result<String, DesktopError> {
+    let total = text.chars().count();
+    let mut notes = String::new();
+    let mut typed = 0;
+    for piece in pieces(text, TYPE_PIECE) {
+        if typed > 0 && inner.read(|s| s.is_paused()) {
+            return Err(DesktopError::Failed(format!("the user took over after {typed} of {total} characters")));
+        }
+        typed += piece.chars().count();
+        let note = inner.desktop.perform(&Action::Type { text: piece })?;
+        // Keep what the desktop said about the keyboard (it may have moved it off Glide).
+        if let Some(i) = note.find(", after") {
+            notes = note[i..].to_string();
+        }
+    }
+    Ok(format!("typed {total} characters{notes}"))
+}
+
+/// `text` in pieces of about `size` characters, cut only where a new character starts on
+/// screen: never inside an emoji sequence (👩‍💻, 🇵🇹, 👍🏽) or between a letter and its accent.
+fn pieces(text: &str, size: usize) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let (mut prev, mut flags_in_a_row, mut len) = (None, 0, 0);
+    for c in text.chars() {
+        flags_in_a_row = if is_flag_half(c) { flags_in_a_row + 1 } else { 0 };
+        // The second half of a flag joins the first.
+        let joins = joins_previous(c) || prev == Some('\u{200D}') || (flags_in_a_row > 0 && flags_in_a_row % 2 == 0);
+        match out.last_mut() {
+            Some(last) if joins || len < size => {
+                last.push(c);
+                len += 1;
+            }
+            _ => {
+                out.push(c.to_string());
+                len = 1;
+            }
+        }
+        prev = Some(c);
+    }
+    out
+}
+
+/// Marks that belong to the character before them: joiners, accents, emoji variation and
+/// skin-tone modifiers, keycaps, tag characters.
+fn joins_previous(c: char) -> bool {
+    matches!(c as u32,
+        0x200D | 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE00..=0xFE0F
+        | 0xFE20..=0xFE2F | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F | 0xE0100..=0xE01EF)
+}
+
+/// Regional indicators: two in a row make one flag.
+fn is_flag_half(c: char) -> bool {
+    matches!(c as u32, 0x1F1E6..=0x1F1FF)
 }
 
 /// Show where the action lands before it happens (the user sees intent, not just effect).
@@ -166,5 +266,25 @@ fn note_permission(inner: &Inner, e: &DesktopError) {
             s.permissions = p;
             s.feed.push(FeedKind::Error, format!("Glide needs {what}. Open the panel's setup card to grant it."));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_pieces_keep_each_character_whole() {
+        let text = "Coder 👩‍💻 from 🇵🇹 says 👍🏽 to café";
+        let got = pieces(text, 3);
+        assert_eq!(got.concat(), text);
+        for p in &got {
+            let first = p.chars().next().unwrap();
+            assert!(!joins_previous(first), "a piece starts with a joining mark: {got:?}");
+        }
+        assert!(got.iter().any(|p| p.contains("👩\u{200D}💻")), "{got:?}");
+        assert!(got.iter().any(|p| p.contains("🇵🇹")), "{got:?}");
+        assert!(got.iter().any(|p| p.contains("👍🏽")), "{got:?}");
+        assert_eq!(pieces("abcdefghij", 4), ["abcd", "efgh", "ij"]);
     }
 }

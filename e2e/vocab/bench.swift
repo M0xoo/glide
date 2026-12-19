@@ -106,21 +106,30 @@ func samples(_ url: URL, format: AVAudioFormat) throws -> AVAudioPCMBuffer {
     try file.read(into: inBuf)
     let conv = AVAudioConverter(from: file.processingFormat, to: format)!
     let cap = AVAudioFrameCount(Double(file.length) * format.sampleRate / file.processingFormat.sampleRate) + 4096
-    // Half a second of silence after the words, as at a real mic.
-    let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: cap + AVAudioFrameCount(format.sampleRate / 2))!
+    // Silence around the words, as at a real mic: a moment before (the recognizer misses a word
+    // that starts at its first sample) and a second and a half after, as before Glide ends the
+    // turn (with less, a short word like "up" ends before the recognizer settles on anything).
+    let lead = Int(format.sampleRate * 0.4), pad = Int(format.sampleRate * 1.5)
+    let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: cap + AVAudioFrameCount(lead + pad))!
     var fed = false
     conv.convert(to: out, error: nil) { _, status in
         if fed { status.pointee = .endOfStream; return nil }
         fed = true; status.pointee = .haveData; return inBuf
     }
-    let pad = Int(format.sampleRate / 2)
+    let n = Int(out.frameLength)
     if let ch = out.int16ChannelData {
-        for i in 0..<pad { ch[0][Int(out.frameLength) + i] = 0 }
-        out.frameLength += AVAudioFrameCount(pad)
-        if let snr = noiseSNR { addNoise(ch[0], Int(out.frameLength), snr) }
+        let p = ch[0]
+        (p + lead).update(from: p, count: n)
+        for i in 0..<lead { p[i] = 0 }
+        for i in 0..<pad { p[lead + n + i] = 0 }
+        out.frameLength = AVAudioFrameCount(lead + n + pad)
+        if let snr = noiseSNR { addNoise(p, Int(out.frameLength), snr) }
     } else if let ch = out.floatChannelData {
-        for i in 0..<pad { ch[0][Int(out.frameLength) + i] = 0 }
-        out.frameLength += AVAudioFrameCount(pad)
+        let p = ch[0]
+        (p + lead).update(from: p, count: n)
+        for i in 0..<lead { p[i] = 0 }
+        for i in 0..<pad { p[lead + n + i] = 0 }
+        out.frameLength = AVAudioFrameCount(lead + n + pad)
     }
     return out
 }

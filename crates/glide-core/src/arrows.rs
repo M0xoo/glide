@@ -63,7 +63,7 @@ fn direction(word: &str) -> Option<&'static str> {
     Some(match word {
         "up" | "upward" | "upwards" => "up",
         "down" | "downward" | "downwards" | "dawn" => "down",
-        "left" => "left",
+        "left" | "lift" => "left",
         // What a recognizer writes for a lone "right".
         "right" | "write" | "rite" | "wright" => "right",
         _ => return None,
@@ -120,6 +120,7 @@ mod tests {
         assert_eq!(keys("Down, Hero."), Some(vec!["down"]));
         assert_eq!(keys("Right, arrow."), Some(vec!["right"]));
         assert_eq!(keys("Write."), Some(vec!["right"]));
+        assert_eq!(keys("Lift."), Some(vec!["left"]), "two voices of six");
         assert_eq!(keys("press the down arrow key"), Some(vec!["down"]));
         assert_eq!(keys("Down error"), Some(vec!["down"]));
         assert_eq!(keys("Right ar"), Some(vec!["right"]), "“arrow” still being recognized");

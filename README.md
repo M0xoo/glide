@@ -213,8 +213,11 @@ mic signal with the room left out, so someone talking nearby doesn't decide the 
 system voices, transcribed by Apple Speech clean and with noise, and scored as heard, after
 Glide's vocabulary correction (app names, keys, its commands and the labels on screen, matched
 by sound), and with the recognizer's other readings considered. It also counts commands the
-correction made worse, which must stay at 0. On clean speech, 86.6% of the commands are heard
-right as-is and 92.2% after correction; with noise at 10 dB SNR (random, so it moves a few points between runs), 54.6% and 66.4%.
+correction made worse or changed into another wrong name, which must stay near 0. On clean
+speech, 88.7% of the commands are heard right as-is and 93.8% after correction; with noise at
+10 dB SNR (random, so it moves a few points between runs), 58.9% and 70.2%. A lone direction
+said mid-game presses its key 21 times in 24 clean; the misses are all "up", which the
+recognizer hears as "oh" or "huh" ("press up" and "swipe up" land 6 in 6).
 
 ```sh
 scripts/e2e.sh            # everything (about 3 minutes; sets the volume to 70% and restarts Glide, then puts both back)

@@ -69,8 +69,9 @@ fn score_vocabulary_benchmark() {
     let by_id: BTreeMap<String, &Value> = corpus.iter().map(|c| (c["id"].as_str().unwrap().to_string(), c)).collect();
     let results = std::fs::read_to_string(root.join("target/vocab/results.jsonl")).expect("run scripts/vocab-bench.sh first");
     let base = base_vocab();
-    // config+noise → (n, raw right, best-only corrected right, n-best corrected right, made worse, ms)
-    let mut table: BTreeMap<String, [f64; 6]> = BTreeMap::new();
+    // config+noise → (n, raw right, best-only corrected right, n-best corrected right, made worse,
+    // ms, changed into something else that's still wrong)
+    let mut table: BTreeMap<String, [f64; 7]> = BTreeMap::new();
     let mut misses: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for line in results.lines() {
         let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
@@ -91,6 +92,12 @@ fn score_vocabulary_benchmark() {
         row[3] += c as u8 as f64;
         row[4] += (a && !c) as u8 as f64;
         row[5] += r["ms"].as_f64().unwrap_or(0.0);
+        let changed = |x: &str| x.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let wrong_fix = !c && changed(&nbest) != changed(&raw);
+        row[6] += wrong_fix as u8 as f64;
+        if wrong_fix {
+            misses.entry(format!("{key} WRONG FIX")).or_default().push(format!("{} [{}] heard {:?} → {:?}", item["say"], r["voice"].as_str().unwrap_or(""), raw, nbest));
+        }
         if a && !c {
             misses.entry(format!("{key} MADE WORSE")).or_default().push(format!("{} [{}] heard {:?} → {:?}", item["say"], r["voice"].as_str().unwrap_or(""), raw, nbest));
         }
@@ -98,19 +105,43 @@ fn score_vocabulary_benchmark() {
             misses.entry(key).or_default().push(format!("{} [{}] heard {:?} → {:?}", item["say"], r["voice"].as_str().unwrap_or(""), raw, nbest));
         }
     }
-    println!("{:<24} {:>5} {:>8} {:>10} {:>10} {:>6} {:>7}", "setup", "n", "raw", "corrected", "+n-best", "worse", "ms");
+    println!("{:<24} {:>5} {:>8} {:>10} {:>10} {:>6} {:>9} {:>7}", "setup", "n", "raw", "corrected", "+n-best", "worse", "wrong fix", "ms");
     for (k, r) in &table {
         let pct = |x: f64| format!("{:.1}%", 100.0 * x / r[0]);
-        println!("{:<24} {:>5} {:>8} {:>10} {:>10} {:>6} {:>7.0}", k, r[0], pct(r[1]), pct(r[2]), pct(r[3]), r[4], r[5] / r[0]);
+        println!("{:<24} {:>5} {:>8} {:>10} {:>10} {:>6} {:>9} {:>7.0}", k, r[0], pct(r[1]), pct(r[2]), pct(r[3]), r[4], r[6], r[5] / r[0]);
         record(
             &format!("vocab: {k}"),
             true,
-            json!({ "n": r[0], "raw": r[1] / r[0], "corrected": r[2] / r[0], "nbest": r[3] / r[0], "worse": r[4], "ms": r[5] / r[0] }),
+            json!({ "n": r[0], "raw": r[1] / r[0], "corrected": r[2] / r[0], "nbest": r[3] / r[0], "worse": r[4], "wrong_fix": r[6], "ms": r[5] / r[0] }),
         );
+    }
+    // A lone direction mid-game, routed as Glide routes it: the best reading if it's a direction,
+    // else one of the others that is.
+    let mut arrows: BTreeMap<String, (u32, u32, Vec<String>)> = BTreeMap::new();
+    for line in results.lines() {
+        let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
+        let said = r["said"].as_str().unwrap_or("");
+        if !matches!(said, "up" | "down" | "left" | "right") {
+            continue;
+        }
+        let key = format!("{} {}", r["config"].as_str().unwrap(), if r["noise"].is_null() { "clean".into() } else { format!("snr{}", r["noise"]) });
+        let hyps = readings(r["segments"].as_array().map(Vec::as_slice).unwrap_or_default());
+        let pressed = hyps.iter().find_map(|h| glide_core::spoken_arrows(h)).unwrap_or_default();
+        let row = arrows.entry(key).or_default();
+        row.0 += 1;
+        if pressed == [said] {
+            row.1 += 1;
+        } else {
+            row.2.push(format!("{said} [{}] heard {:?}", r["voice"].as_str().unwrap_or(""), hyps));
+        }
+    }
+    for (k, (n, ok, missed)) in &arrows {
+        println!("arrows mid-game, {k}: {ok}/{n} pressed the key said; missed: {missed:?}");
+        record(&format!("vocab arrows: {k}"), true, json!({ "n": n, "pressed": ok }));
     }
     for (k, m) in &misses {
         println!("\n--- {k}: {} misses", m.len());
-        for x in m.iter().take(14) {
+        for x in m.iter().take(std::env::var("VOCAB_MISSES").ok().and_then(|n| n.parse().ok()).unwrap_or(14)) {
             println!("  {x}");
         }
     }

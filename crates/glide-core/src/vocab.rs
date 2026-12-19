@@ -148,6 +148,9 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
                 key_alone: surrounded_by(&tokens, start, start + len, &[FILLERS, KEY_VERBS]),
                 after_action: after(&tokens, start, ACTION_WORDS),
                 after_app_verb: after(&tokens, start, APP_VERBS),
+                right_after_app_verb: start > 0 && SLOT_OPENERS.contains(&tokens[start - 1].word.as_str()),
+                only_links: tokens[start..start + len].iter().all(|t| LINKS.contains(&t.word.as_str())),
+                app_slot: !APP_VERBS.contains(&tokens[start].word.as_str()) && !(len > 1 && FILLERS.contains(&tokens[start].word.as_str())) && after(&tokens, start, APP_VERBS) && tokens[start + len..].iter().all(|t| FILLERS.contains(&t.word.as_str())),
             });
         }
     }
@@ -175,7 +178,7 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
                 Kind::App => w.app_alone || w.after_app_verb,
                 Kind::Label => w.alone || w.after_action,
             };
-            if !actionable {
+            if !actionable || w.only_links && !(e.kind == Kind::App && w.app_slot && w.right_after_app_verb) {
                 continue;
             }
             // Fewer words than the name ("folder" for New Folder) only if it's nearly it; a
@@ -189,6 +192,12 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
             };
             if len < e.words || !led_in {
                 needed = needed.max(0.9);
+            }
+            // "switch to …", "open …" with nothing after the name: that slot holds an app, so a
+            // rougher match will do ("switch to it on" is iTerm). Not on top of the
+            // recognizer's second guess: two guesses make "switch daytime" FaceTime.
+            if e.kind == Kind::App && w.app_slot && len >= e.words && !alternative {
+                needed -= APP_SLOT_SLACK;
             }
             // Lengths alone can rule it out (an edit per letter of difference).
             if bound(&w.key, &e.key) < needed && bound(&w.letters, &e.letters) < needed {
@@ -255,6 +264,12 @@ fn correct_one(text: &str, vocab: &Vocab, alternative: bool) -> (String, Vec<(St
     (out, fixes, score)
 }
 
+/// Words straight before an app's name ("switch to …", "open …").
+const SLOT_OPENERS: &[&str] = &["to", "open", "launch", "start", "quit"];
+
+/// How much closer to an app name anything said in an app's slot already is.
+const APP_SLOT_SLACK: f32 = 0.1;
+
 /// How close a match has to be: short names exactly by sound, longer ones roughly.
 fn threshold(e: &Entry) -> f32 {
     match e.key.len() {
@@ -310,6 +325,12 @@ struct Window {
     after_action: bool,
     /// An app verb comes just before it ("switch to Xcode").
     after_app_verb: bool,
+    /// After an app verb with only fillers after it: where an app name goes.
+    app_slot: bool,
+    /// Only little words ("it in", "to it"): never a name unless an app's slot holds nothing else.
+    only_links: bool,
+    /// Straight after "to", "open"…: "switch to it on" is an app, "switch it on" isn't.
+    right_after_app_verb: bool,
 }
 
 /// Every word before `start` and from `end` on is one of `allowed`.
@@ -426,6 +447,8 @@ fn sound_key(text: &str) -> String {
             'w' => (if vowel(next) { "W" } else { "" }, 1),
             'm' | 'n' => ("N", 1),
             'l' => ("L", 1),
+            // Unsounded after a vowel in most accents ("iTerm" is "it-um"): only before one.
+            'r' if i > 0 && vowel(at(i - 1)) && !vowel(next) => ("", 1),
             'r' => ("R", 1),
             c if c.is_ascii_digit() => ("", 1),
             _ => ("", 1),
@@ -543,6 +566,24 @@ mod tests {
         assert_eq!(got("Click Jon"), "Click Join", "after a real action word it's the button");
         assert_eq!(got("Click on the Jon button"), "Click on the Join button");
         assert_eq!(got("Open it in X code"), "Open it in Xcode", "the verb a few linking words back");
+    }
+
+    #[test]
+    fn an_app_slot_takes_a_rougher_match() {
+        let v = Vocab::for_glide(&["iTerm".into(), "Figma".into(), "Slack".into(), "Xcode".into(), "Notes".into(), "FaceTime".into()], &[]);
+        let got = |h: &str| correct(&[h.to_string()], &v).text;
+        assert_eq!(got("Switch to it on."), "Switch to iTerm.", "said without the R");
+        assert_eq!(got("Quit snack."), "Quit Slack.");
+        assert_eq!(got("Switch to time."), "Switch to time.", "the slot is after “to”, not “to time”");
+        assert_eq!(got("Switch to the time."), "Switch to the time.", "nor “the time”");
+        // Not a slot: the words go on, or the little words belong to the sentence.
+        assert_eq!(got("Switch it on."), "Switch it on.");
+        assert_eq!(got("Open it in X code"), "Open it in Xcode");
+        assert_eq!(got("Turn it on."), "Turn it on.");
+        assert_eq!(got("Switch to dark mode."), "Switch to dark mode.");
+        assert_eq!(got("Open a new window."), "Open a new window.");
+        assert_eq!(got("Quit it."), "Quit it.");
+        assert_eq!(got("Open the snack menu"), "Open the snack menu");
     }
 
     #[test]

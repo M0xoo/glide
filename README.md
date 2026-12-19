@@ -49,8 +49,9 @@ on [Rune](https://github.com/anomalyco/rune).
   and little more. The numbers are in [docs/speed.md](docs/speed.md).
 - **Corrections land where they belong.** "No, Tuesday", "also a window seat" and "forget the
   hotel" change the plan in flight instead of starting a new task.
-- **Answers in full.** When the answer isn't on screen (a price, a finding, a summary), Glide
-  shows it in the panel as Markdown: lists, bold, code and links. Long answers scroll.
+- **Answers in full.** When the answer isn't on screen (a price, a finding, a summary, what's in
+  the area you selected), the agent shows it in the panel as Markdown: lists, bold, code and
+  links. It decides what's worth telling you; Glide doesn't filter it. Long answers scroll.
 - **It asks before anything risky.** Before sending, paying or deleting, a question card opens
   with the choices spelled out. Answer with a click, by typing, or by voice.
 - **You're always in charge.** Move the mouse or type, and Glide pauses ("You have control").
@@ -171,7 +172,7 @@ glide-engine ──── the conductor: task stack, routing what you say, revie
    ├── glide-mcp        the tools Glide gives the model (observe, act, ask, confirm, …)
    ├── glide-desktop    macOS: accessibility tree, input events, screenshots, input watch
    └── glide-voice      streaming speech-to-text (a small Swift helper around SpeechAnalyzer)
-glide-core ────── the pure model of it all: tasks, intents, the quiet-stage rules,
+glide-core ────── the pure model of it all: tasks, intents, "keep going" rules,
                   end-of-turn timing. No I/O, fully unit-tested.
 ```
 

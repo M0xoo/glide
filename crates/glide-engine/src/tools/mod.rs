@@ -40,6 +40,7 @@ impl ToolHandler for Tools {
             "switch_task" => plan::switch_task(inner, args),
             "finish_task" => plan::finish_task(inner, args),
             "annotate" => talk::annotate(inner, args),
+            "tell_user" => talk::tell_user(inner, args),
             "confirm" => talk::confirm(inner, args),
             "ask_user" => talk::ask_user(inner, args),
             "ask_user_to_point" => talk::ask_user_to_point(inner, args),

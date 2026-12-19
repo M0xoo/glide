@@ -98,19 +98,13 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             }
             s.provider.ready = true;
         }),
-        // Quiet stage (see glide_core::quiet): no narration on screen. A message is shown only
-        // when it answers the user mid-task, or as the turn's result, and only if it says
-        // something the screen doesn't.
+        // The agent's text is never shown: what the user sees, it shows with `tell_user`. The last
+        // of it is kept for "keep going" (has it said it's over?).
         AgentEvent::TextDelta(t) => inner.update(|s| s.narration.push_str(&t)),
         AgentEvent::Text(t) => {
             inner.update(|s| {
                 s.narration.clear();
-                if s.reply_due && quiet::worth_showing(&t, true) {
-                    s.reply_due = false;
-                    s.show_reply(&t);
-                } else {
-                    s.last_reply = Some(t.clone());
-                }
+                s.last_reply = Some(t.clone());
                 s.feed.push(FeedKind::Agent, t);
             });
         }
@@ -146,20 +140,11 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
     inner.update(|s| {
         s.narration.clear();
-        s.reply_due = false;
+        s.last_reply = None;
         // Words the user said mid-task that arrived as the turn ended are what the agent's
         // next turn starts from: whatever it plans then has heard them.
         s.gate.reset();
         s.to_the_end = None;
-        let asked = std::mem::take(&mut s.asked);
-        // "Finished: game over, best tile 256" (after "keep going") is how it ended: an answer.
-        let reply = s.last_reply.take().map(|r| match r.trim_start().strip_prefix("Finished:") {
-            Some(rest) => (capitalized(rest.trim_start()), true),
-            None => (r, false),
-        });
-        if let Some((reply, _)) = reply.filter(|(r, finished)| ok && !interrupted && (*finished || quiet::worth_showing(r, asked))) {
-            s.show_reply(&reply);
-        }
         s.stage.driving = false;
         s.stage.target = None;
         // Answered about: the ring around what the user picked goes.
@@ -202,11 +187,6 @@ fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
         inner.queue_send(move || crate::route::current_session(&sender, session).send(prompts::KEEP_GOING));
     }
     again
-}
-
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 fn builtin_tool_note(name: &str) -> Option<&'static str> {
@@ -265,6 +245,16 @@ mod tests {
         inner.update(|s| s.gate.note("actually, only the first three months"));
         super::turn_end(&inner, true, false, String::new());
         assert_eq!(inner.update(|s| s.gate.check_action()), Ok(()), "the fix goes ahead");
+    }
+
+    #[test]
+    fn the_agents_own_text_is_never_shown() {
+        // What the user sees is up to the agent (`tell_user`): its text, however much it looks
+        // like an answer, stays out of the panel.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        super::apply(&inner, glide_provider::AgentEvent::Text("This is a release announcement from Vercel.".into()));
+        super::turn_end(&inner, true, false, String::new());
+        assert!(inner.read(|s| s.reply.is_none()));
     }
 
     #[test]

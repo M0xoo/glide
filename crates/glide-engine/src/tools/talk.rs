@@ -13,6 +13,16 @@ use std::time::Duration;
 const HIGH_RISK_WAIT: Duration = Duration::from_secs(180);
 const QUESTION_WAIT: Duration = Duration::from_secs(300);
 
+/// Show the user a message in the panel: the agent decides what's worth telling them.
+pub fn tell_user(inner: &Inner, args: &Value) -> ToolOutput {
+    let text = args["text"].as_str().unwrap_or_default().trim();
+    if text.is_empty() {
+        return ToolOutput::error("Nothing to show: pass `text`.");
+    }
+    inner.update(|s| s.show_reply(text));
+    ToolOutput::text("Shown to the user.")
+}
+
 pub fn annotate(inner: &Inner, args: &Value) -> ToolOutput {
     let seconds = args["seconds"].as_f64().unwrap_or(5.0).clamp(1.0, 30.0);
     let until_ms = inner.now_ms() + (seconds * 1000.0) as u64;
@@ -249,6 +259,15 @@ mod tests {
 
     fn text_of(out: &ToolOutput) -> String {
         out.content.iter().filter_map(|c| if let Content::Text(t) = c { Some(t.as_str()) } else { None }).collect()
+    }
+
+    #[test]
+    fn what_the_agent_tells_the_user_shows_in_the_panel() {
+        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), std::env::temp_dir()));
+        let out = tell_user(&inner, &serde_json::json!({ "text": "  It announces **fx v0.0.21**.  " }));
+        assert!(!out.is_error);
+        assert_eq!(inner.read(|s| s.reply.as_ref().map(|r| r.text.clone())).as_deref(), Some("It announces **fx v0.0.21**."));
+        assert!(tell_user(&inner, &serde_json::json!({ "text": " " })).is_error, "nothing to show");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use crate::foreground;
 use crate::inner::Inner;
 use crate::engine::pause;
 use crate::prompts;
-use glide_core::{classify, quiet, Command, FeedKind, IntentContext, Phase, ReviewKind, Verdict};
+use glide_core::{classify, Command, FeedKind, IntentContext, Phase, ReviewKind, Verdict};
 use std::sync::Arc;
 
 pub fn submit(inner: &Arc<Inner>, text: &str) {
@@ -57,7 +57,6 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     // and the text goes to the agent as new instructions.
     let answered = inner.update(|s| {
         s.feed.push(FeedKind::User, text);
-        s.asked = quiet::is_question(text);
         // The user has moved on: the last answer makes way.
         s.reply = None;
         match s.review.as_ref().map(|r| &r.review.kind) {
@@ -116,9 +115,6 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         (pick, match s.phase.clone() {
         ref p if p.is_busy() => {
             s.gate.note(text);
-            // A reply to a question ("what are you doing?") may be worth showing; to a
-            // correction, the change on screen is the reply.
-            s.reply_due = s.asked;
             s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
             Outgoing::Now(with_also(prompts::interjection(text), &also))
         }

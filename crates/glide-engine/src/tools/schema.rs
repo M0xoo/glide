@@ -66,6 +66,14 @@ pub fn all() -> Vec<ToolDef> {
             read_only: true,
         },
         ToolDef {
+            name: "tell_user",
+            description: "Show the user a message in Glide's panel (Markdown). Your own text is never shown: this is the only way your words reach them. For an answer, a finding, a problem they must know about. Not to narrate or to report what they just watched happen.",
+            input_schema: json!({"type": "object", "required": ["text"], "properties": {
+                "text": {"type": "string", "description": "As short as it can be; Markdown for lists, **bold**, `code` and links."}
+            }}),
+            read_only: true,
+        },
+        ToolDef {
             name: "confirm",
             description: "Ask the user before an irreversible or outward-facing action. Blocks until they answer.",
             input_schema: json!({"type": "object", "required": ["action"], "properties": {

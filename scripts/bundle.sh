@@ -22,6 +22,9 @@ cd "$(dirname "$0")/.."
 if [ "$profile" = release ]; then cargo build -q --release -p glide; else cargo build -q -p glide; fi
 
 app="target/Glide.app"
+# The version is the workspace's (Cargo.toml); the build number counts commits, so it only grows.
+version="$(awk -F'"' '/^version *=/ {print $2; exit}' Cargo.toml)"
+build="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 mkdir -p "$app/Contents/MacOS"
 cp "target/$profile/glide" "$app/Contents/MacOS/glide"
 # Voice input's speech helper (built by crates/glide-voice/build.rs). Optional: without it,
@@ -45,9 +48,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Glide</string>
   <key>CFBundleExecutable</key><string>glide</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$build</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>CFBundleIconFile</key><string>Glide</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAccessibilityUsageDescription</key><string>Glide reads and operates apps on your behalf.</string>

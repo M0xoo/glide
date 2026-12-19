@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "glide"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glide-core",
  "glide-desktop",
@@ -81,18 +81,18 @@ dependencies = [
 
 [[package]]
 name = "glide-core"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "glide-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glide-core",
 ]
 
 [[package]]
 name = "glide-e2e"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glide-desktop",
  "serde_json",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "glide-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "glide-core",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "glide-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "tiny_http",
@@ -122,14 +122,14 @@ dependencies = [
 
 [[package]]
 name = "glide-provider"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "glide-voice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]

@@ -38,6 +38,8 @@ pub struct State {
     /// the mic already takes the next.
     pub closing: Transcript,
     pub talk: Talk,
+    /// The current utterance began hands-free (its stray words are filtered as such).
+    pub opened_hands_free: bool,
     /// Engine clock (ms) of the last loud input, to tell when a hands-free speaker paused.
     pub last_loud_ms: u64,
     /// The user asked a question mid-task; the agent's next message may answer it.

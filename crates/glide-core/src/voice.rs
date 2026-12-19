@@ -51,12 +51,12 @@ pub fn turn_ends_after_ms(text: &str) -> u64 {
     if text.is_empty() {
         return TRAILING_MS;
     }
-    if text.ends_with([',', ';', ':', '-', '–', '—']) || text.ends_with("...") || text.ends_with('…') || TRAILING.contains(&bare.as_str()) {
-        return TRAILING_MS;
-    }
     let ctx = crate::IntentContext { review_open: true, paused: true, busy: true };
     if !matches!(crate::classify(text, ctx), crate::Command::Message(_)) {
         return COMMAND_MS;
+    }
+    if text.ends_with([',', ';', ':', '-', '–', '—']) || text.ends_with("...") || text.ends_with('…') || TRAILING.contains(&bare.as_str()) {
+        return TRAILING_MS;
     }
     if text.ends_with(['.', '!', '?']) {
         return SENTENCE_MS;
@@ -166,6 +166,8 @@ mod turn_tests {
     fn finished_sentences_and_commands_end_sooner() {
         assert_eq!(wait("stop"), 700);
         assert_eq!(wait("Yes."), 700);
+        assert_eq!(wait("Okay."), 700, "a yes-word, not a lead-in");
+        assert_eq!(wait("Yes please."), 700);
         assert_eq!(wait("Open Safari and search for the weather."), 1_100);
         assert_eq!(wait("What's on my calendar today?"), 1_100);
         assert_eq!(wait("open safari"), 1_700, "no punctuation yet: the recognizer may still be catching up");

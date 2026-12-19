@@ -83,8 +83,10 @@ final class Utterance {
                     let text = String(r.text.characters)
                     emit(["type": r.isFinal ? "final" : "partial", "u": id, "text": text])
                 }
+            } catch is CancellationError {
+                // Cancelled on purpose (`cancel`): not a failure.
             } catch {
-                fail("Transcription failed: \(error.localizedDescription)")
+                if !Task.isCancelled { fail("Transcription failed: \(error.localizedDescription)") }
             }
         }
         try await analyzer.start(inputSequence: stream)
@@ -210,7 +212,11 @@ actor Voice {
     private var micOpen = false
 
     func start() async {
-        guard live == nil else { return }
+        if let u = live {
+            // Already listening (Glide lost track, e.g. after an error): say so again.
+            emit(["type": "listening", "u": u.id])
+            return
+        }
         guard await micAllowed() else { return }
         do {
             try openMic()
@@ -269,9 +275,27 @@ actor Voice {
         await prewarm()
     }
 
+    /// The input device changed (AirPods connected, a mic plugged in): AVAudioEngine stops and
+    /// drops its tap. Reopen on the new device and carry on with the same utterance.
+    func inputChanged() {
+        guard micOpen else { return }
+        micOpen = false
+        audio.inputNode.removeTap(onBus: 0)
+        audio.stop()
+        do {
+            try installTap()
+        } catch {
+            fail("Lost the microphone: \(error.localizedDescription)")
+        }
+    }
+
     private func openMic() throws {
         guard !micOpen else { return }
         sink.reset()
+        try installTap()
+    }
+
+    private func installTap() throws {
         let feeder = Feeder(target: format)
         let sink = self.sink
         let node = audio.inputNode
@@ -381,6 +405,8 @@ Task {
             exit(0)
         }
         await voice.prewarm()
+        let changes = NotificationCenter.default.notifications(named: .AVAudioEngineConfigurationChange)
+        Task { for await _ in changes { await voice.inputChanged() } }
         emit(["type": "permission", "mic": micState()])
         emit(["type": "ready", "locale": locale.identifier])
         // Commands arrive on a background thread; each is handled in order on the actor.

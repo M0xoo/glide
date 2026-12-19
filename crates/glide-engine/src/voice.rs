@@ -170,8 +170,13 @@ pub fn open_mic_settings() {
 }
 
 fn begin(s: &mut State) {
-    s.transcript = Default::default();
+    // Talking again before the last words settled: they still go, as their own turn.
+    let unsent = s.transcript.take();
+    if !unsent.is_empty() {
+        s.closing.settle(&unsent);
+    }
     s.utt = None;
+    s.opened_hands_free = s.talk == Talk::HandsFree;
     s.voice.state = VoiceState::Listening;
     s.voice.text.clear();
     s.voice.level = 0.0;
@@ -228,14 +233,23 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
                 restart(inner);
             }
         }
-        VoiceEvent::Error { message, permission } => inner.update(|s| {
+        VoiceEvent::Error { message, permission } => {
+            // Leave nothing half-open: the helper drops its utterance and closes the mic.
+            if let Some(rec) = inner.voice.get() {
+                rec.cancel();
+            }
+            inner.update(|s| {
             s.talk = Talk::Idle;
+            s.utt = None;
+            s.transcript = Default::default();
+            s.closing = Default::default();
             s.voice.hands_free = false;
             s.voice.state = VoiceState::Off;
             s.voice.text.clear();
             s.voice.mic_blocked |= permission;
             s.feed.push(FeedKind::Error, message);
-        }),
+            });
+        }
         VoiceEvent::Exited => inner.update(|s| {
             s.talk = Talk::Idle;
             s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
@@ -294,7 +308,7 @@ fn finished(inner: &Arc<Inner>) {
         s.utt = None;
         s.transcript.take()
     });
-    let hands_free = inner.read(|s| s.talk == Talk::HandsFree);
+    let hands_free = inner.read(|s| s.opened_hands_free);
     if worth_sending(&text, hands_free) {
         route::submit(inner, &text);
     }
@@ -411,6 +425,16 @@ mod tests {
         assert_eq!(s.closing.text(), "Open Safari.");
         assert_eq!(s.voice.text, "then search");
         assert!(!turn_over(&s, 60_000), "one turn settles at a time");
+    }
+
+    #[test]
+    fn talking_again_before_the_last_words_settle_keeps_them() {
+        // Push-to-talk released (stop sent), then pressed again at once.
+        let mut s = State { utt: Some(1), ..Default::default() };
+        words(&mut s, 1, "open safari and search", false);
+        begin(&mut s);
+        assert_eq!(s.closing.text(), "open safari and search", "kept, to go as soon as it settles");
+        assert!(s.transcript.is_empty() && s.utt.is_none());
     }
 
     #[test]

@@ -39,7 +39,6 @@ pub fn view(s: &Panel) -> Vec<El> {
     let has_voice = !matches!(voice.state, VoiceState::Unavailable(_));
     match &s.snap.phase {
         Phase::Paused { .. } => vec![button("continue", "Continue", true, |s: &mut Panel| s.with_engine(|e| e.resume()))],
-        _ if voice.hands_free => vec![mic(s)],
         // Waiting on the user's answer: the card has the buttons; the line is for typing or talking.
         p if p.is_busy() && !typed && s.snap.review.is_none() => vec![button("stop", "Stop", false, |s: &mut Panel| s.with_engine(|e| e.stop()))],
         _ if typed || !has_voice => vec![send(s)],

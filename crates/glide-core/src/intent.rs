@@ -22,7 +22,7 @@ pub struct IntentContext {
 
 const STOP: &[&str] = &["stop", "stop it", "stop now", "halt", "pause", "freeze", "hold on", "cancel that", "abort"];
 const RESUME: &[&str] = &["continue", "resume", "go on", "keep going", "carry on", "go ahead", "proceed", "unpause"];
-const YES: &[&str] = &["yes", "y", "yep", "yeah", "ok", "okay", "do it", "go ahead", "approve", "send it", "confirm", "sure"];
+const YES: &[&str] = &["yes", "yes please", "y", "yep", "yeah", "ok", "okay", "do it", "go ahead", "approve", "send it", "confirm", "sure"];
 const NO: &[&str] = &["no", "n", "nope", "don't", "dont", "deny", "cancel", "stop", "don't send", "wait"];
 
 fn normalize(text: &str) -> String {

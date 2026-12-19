@@ -8,6 +8,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=helper/main.swift");
+    println!("cargo:rerun-if-changed=helper/turn.swift");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
@@ -19,7 +20,7 @@ fn main() {
         swiftc.env("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer");
     }
     let status = swiftc
-        .args(["swiftc", "-O", "-swift-version", "5", "-target", "arm64-apple-macos26.0", "helper/main.swift", "-o"])
+        .args(["swiftc", "-O", "-swift-version", "5", "-target", "arm64-apple-macos26.0", "helper/main.swift", "helper/turn.swift", "-o"])
         .arg(&built)
         .status();
     match status {

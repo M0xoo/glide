@@ -26,4 +26,7 @@ pub trait Recognizer: Send + Sync {
     fn set_context(&self, words: &[String]);
     /// Glide is closing: end the recognizer for good (the mic closes with it).
     fn shutdown(&self) {}
+    /// Does the turn so far sound finished? Answered with [`VoiceEvent::Turn`], if the
+    /// recognizer can tell.
+    fn judge_turn(&self) {}
 }

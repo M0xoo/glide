@@ -48,6 +48,9 @@ pub struct Settings {
     pub confirm_countdown_ms: u64,
     /// Listen hands-free from launch (the panel's mic button turns it off, and that sticks).
     pub voice: bool,
+    /// End a turn soon after a pause that sounds finished (Smart Turn), instead of waiting the
+    /// learned pause. Off: the model is still asked, and what it says only traced.
+    pub smart_turn: bool,
 }
 
 impl Default for Settings {
@@ -59,6 +62,7 @@ impl Default for Settings {
             pace: Pace::Balanced,
             confirm_countdown_ms: 4000,
             voice: true,
+            smart_turn: false,
         }
     }
 }

@@ -64,6 +64,9 @@ impl Recognizer for AppleSpeech {
         let _ = child.kill();
         let _ = child.wait();
     }
+    fn judge_turn(&self) {
+        self.send("turn");
+    }
     fn set_context(&self, words: &[String]) {
         let clean: Vec<String> = words.iter().map(|w| w.replace(['\t', '\n'], " ")).filter(|w| !w.trim().is_empty()).collect();
         self.send(&format!("context {}", clean.join("\t")));

@@ -42,6 +42,8 @@ pub enum VoiceEvent {
     Error { message: String, permission: bool },
     /// The recognizer process is gone.
     Exited,
+    /// The chance (0–1) the turn so far is finished, from how it sounds (after `judge_turn`).
+    Turn { p: f32 },
     /// Tests only: a recording fed into the mic started (`true`) or ended (`false`).
     Injected { playing: bool },
 }
@@ -75,6 +77,7 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
         },
         "ended" => VoiceEvent::Ended { u, finalize_ms: v["finalize_ms"].as_u64().unwrap_or(0) },
         "cancelled" => VoiceEvent::Cancelled { u },
+        "turn" => VoiceEvent::Turn { p: v["p"].as_f64()? as f32 },
         "injecting" => VoiceEvent::Injected { playing: true },
         "injected" => VoiceEvent::Injected { playing: false },
         "error" => VoiceEvent::Error { message: text("message"), permission: v["permission"].as_bool().unwrap_or(false) },
@@ -106,6 +109,8 @@ mod tests {
             Some(VoiceEvent::Final { u: 2, text: "Open it.".into(), loudness: None, alts: vec![], words: vec![("Open".into(), 0.06), (" it.".into(), 0.01)] })
         );
         assert_eq!(parse(r#"{"type":"level","rms":0.25}"#), Some(VoiceEvent::Level(0.25)));
+        assert_eq!(parse(r#"{"type":"turn","p":0.5,"ms":3}"#), Some(VoiceEvent::Turn { p: 0.5 }));
+        assert_eq!(parse(r#"{"type":"turn","error":"no model"}"#), None);
         assert_eq!(parse(r#"{"type":"ended","u":2,"finalize_ms":207}"#), Some(VoiceEvent::Ended { u: 2, finalize_ms: 207 }));
         assert_eq!(parse(r#"{"type":"cancelled","u":2}"#), Some(VoiceEvent::Cancelled { u: 2 }));
         assert_eq!(

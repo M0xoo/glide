@@ -39,6 +39,13 @@ for px in 16 32 128 256 512; do
   sips -z $((px * 2)) $((px * 2)) app/assets/glide.png --out "$iconset/icon_${px}x${px}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/Glide.icns"
+# The end-of-turn model the speech helper uses (scripts/smart-turn.sh; optional: without it,
+# Glide waits for pauses as before).
+if model="$(scripts/smart-turn.sh)"; then
+  rm -rf "$app/Contents/Resources/smart_turn.mlmodelc"
+  cp -R "$model" "$app/Contents/Resources/smart_turn.mlmodelc"
+  cp target/smart-turn/LICENSE "$app/Contents/Resources/smart_turn.LICENSE"
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

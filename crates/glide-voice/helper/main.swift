@@ -1,7 +1,8 @@
 // glide-voice: on-device streaming speech-to-text for Glide (Apple SpeechAnalyzer).
 //
 // Glide runs this inside its app bundle and talks to it over pipes:
-//   stdin  (one command a line): start | next | stop | cancel | context <word>\t<word>… | quit
+//   stdin  (one command a line): start | next | stop | cancel | context <word>\t<word>… | turn | quit
+//     `turn` asks whether the turn so far sounds finished (helper/turn.swift).
 //     `next` ends the current utterance but keeps the mic open: the audio goes straight on
 //     into a fresh (pre-warmed) analyzer, so nothing said after the cut is lost or delayed.
 //   stdout (one JSON event a line); `u` numbers the utterance an event belongs to:
@@ -268,6 +269,7 @@ final class Sink: @unchecked Sendable {
     private var backlog: [Chunk] = []
 
     func yield(_ chunk: Chunk) {
+        TurnAudio.shared.take(chunk.input.buffer)
         lock.lock(); defer { lock.unlock() }
         if let target { target.take(chunk) } else if backlog.count < 400 { backlog.append(chunk) }
     }
@@ -537,6 +539,7 @@ actor Voice {
             return
         }
         guard await micAllowed() else { return }
+        TurnAudio.shared.newTurn()
         do {
             try openMic()
             try await attachNext()
@@ -550,6 +553,7 @@ actor Voice {
     /// next analyzer while this one settles its last words.
     func next() async {
         guard let u = live else { return }
+        TurnAudio.shared.newTurn()
         sink.detach()
         live = nil
         Task.detached {
@@ -656,6 +660,7 @@ actor Voice {
 
     private func closeMic() {
         sink.reset()
+        TurnAudio.shared.micClosed()
         guard micOpen else { return }
         micOpen = false
         if VirtualMic.on { virtualMic.stop(); return }
@@ -796,6 +801,10 @@ func hearNames(locale: Locale) async {
 // MARK: - Main
 
 let args = CommandLine.arguments
+if args.contains("--turn-replay") {
+    turnReplay()
+    exit(0)
+}
 Task {
     do {
         let (locale, format) = try await prepare()
@@ -833,6 +842,7 @@ Task {
                 let words = parts.count > 1 ? parts[1].split(separator: "\t").map(String.init) : []
                 await voice.setContext(words)
                 await voice.prewarm()
+            case "turn": Task.detached { emit(TurnAudio.shared.judge()) }
             case "quit": exit(0)
             default: break
             }

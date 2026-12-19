@@ -79,6 +79,11 @@ pub struct State {
     /// Hands-free, the turn that just ended on a pause (what its words sounded like, and when
     /// it ended): if they go on at once, it was cut off.
     pub cut: Option<(glide_core::PauseKind, u64)>,
+    /// The pause (by when the sound before it ended) the end-of-turn model was asked about, and
+    /// its answer once it came.
+    pub turn_judged: Option<(u64, Option<f32>)>,
+    /// Settings: a pause that sounds finished ends the turn soon ([`crate::settings::Settings`]).
+    pub smart_turn: bool,
     /// A pause sound ended, held until words show it was the user going on (see voice.rs).
     pub pause: Option<PendingPause>,
     /// Training Glide to the user's voice: what they say goes to it, not the agent.

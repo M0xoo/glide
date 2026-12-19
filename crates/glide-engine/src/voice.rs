@@ -276,6 +276,20 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             still_talking(s, u, before, now);
         }),
         VoiceEvent::Final { u, text, alts, .. } => inner.update(|s| settled(s, u, &text, &alts)),
+        // What the end-of-turn model said about the pause it was asked about. Traced whether or
+        // not it's used (Settings::smart_turn), to measure it on the user's own speech.
+        VoiceEvent::Turn { p } => {
+            inner.update_quiet(|s| {
+                if let Some((_, answer @ None)) = &mut s.turn_judged {
+                    *answer = Some(p);
+                }
+                false
+            });
+            if let Some(t) = &inner.trace {
+                let words = inner.read(|s| s.transcript.text());
+                t.voice("turn", Some(&format!("{p:.2} {words}")), None);
+            }
+        }
         VoiceEvent::Ended { u, .. } => {
             if inner.read(|s| s.utt == Some(u)) {
                 finished(inner);
@@ -428,12 +442,49 @@ const CUT_OFF_WITHIN_MS: u64 = 1_200;
 
 /// Hands-free: has the speaker paused long enough, for what they've said, to end the turn?
 fn turn_over(s: &State, now_ms: u64) -> bool {
+    let text = s.transcript.text();
+    let mut wait = glide_core::turn_ends_after_ms_paced(&text, s.arrows_in_play(now_ms), &s.pacing);
+    if s.smart_turn && sounds_finished(s, &text, now_ms) {
+        wait = wait.min(TURN_SHORT_MS);
+    }
     s.talk == Talk::HandsFree
         && s.voice.state == VoiceState::Listening
         && s.utt.is_some()
         && !s.transcript.is_empty()
         && s.closing.is_empty()
-        && now_ms.saturating_sub(s.last_loud_ms) > glide_core::turn_ends_after_ms_paced(&s.transcript.text(), s.arrows_in_play(now_ms), &s.pacing)
+        && now_ms.saturating_sub(s.last_loud_ms) > wait
+}
+
+/// The end-of-turn model is asked this far into a pause.
+const TURN_PROBE_MS: u64 = 200;
+/// It has to be this sure the turn is finished…
+const TURN_DONE: f32 = 0.9;
+/// …to end the turn after this much quiet instead of the learned wait.
+const TURN_SHORT_MS: u64 = 400;
+
+/// Words that don't trail off ("open Chrome", "remove this note."): the only pauses the
+/// end-of-turn model may shorten. "Open Safari and…" waits as long as it always did.
+fn may_end_early(text: &str, arrows: bool) -> bool {
+    matches!(glide_core::pause_kind(text, arrows), glide_core::Pause::Learned(glide_core::PauseKind::Sentence | glide_core::PauseKind::Open))
+}
+
+/// Ask the end-of-turn model about this pause now? Once per pause, after `TURN_PROBE_MS` of
+/// quiet, when the words may end early.
+fn ask_turn_model(s: &State, now_ms: u64) -> bool {
+    s.talk == Talk::HandsFree
+        && s.voice.state == VoiceState::Listening
+        && s.utt.is_some()
+        && !s.transcript.is_empty()
+        && s.closing.is_empty()
+        && s.last_loud_ms != 0
+        && now_ms.saturating_sub(s.last_loud_ms) >= TURN_PROBE_MS
+        && s.turn_judged.map(|j| j.0) != Some(s.last_loud_ms)
+        && may_end_early(&s.transcript.text(), s.arrows_in_play(now_ms))
+}
+
+/// The model heard this pause (no sound since) as the end of a turn whose words may end early.
+fn sounds_finished(s: &State, text: &str, now_ms: u64) -> bool {
+    matches!(s.turn_judged, Some((at, Some(p))) if at == s.last_loud_ms && p >= TURN_DONE) && may_end_early(text, s.arrows_in_play(now_ms))
 }
 
 /// End the turn: its words settle aside (and go once settled) while the mic takes the next.
@@ -641,7 +692,14 @@ fn endpoint(inner: &Arc<Inner>) {
         let now = inner.now_ms();
         let mut heard = None;
         let mut unsaved = None;
+        let smart = inner.settings().smart_turn;
+        let mut ask = false;
         inner.update_quiet(|s| {
+            s.smart_turn = smart;
+            ask = ask_turn_model(s, now);
+            if ask {
+                s.turn_judged = Some((s.last_loud_ms, None));
+            }
             let over = turn_over(s, now);
             if over {
                 let text = s.transcript.text();
@@ -656,6 +714,11 @@ fn endpoint(inner: &Arc<Inner>) {
             unsaved = s.pauses.take_unsaved().map(|text| (text, s.pacing));
             over
         });
+        if ask {
+            if let Some(rec) = inner.voice.get() {
+                rec.judge_turn();
+            }
+        }
         if let Some((text, pacing)) = unsaved {
             if let Some(t) = &inner.trace {
                 t.voice("pacing", Some(&format!("{pacing:?}")), None);
@@ -914,6 +977,42 @@ mod tests {
         let mut s = State { talk: Talk::Held { since: std::time::Instant::now() }, utt: Some(1), ..Default::default() };
         words(&mut s, 1, "open notes", true);
         assert_eq!(s.transcript.text(), "open notes");
+    }
+
+    #[test]
+    fn a_pause_that_sounds_finished_ends_the_turn_soon() {
+        let mut s = hands_free();
+        s.last_loud_ms = 1_000;
+        words(&mut s, 1, "Open chrome", false);
+        // Asked once, 200 ms into the pause.
+        assert!(!ask_turn_model(&s, 1_100));
+        assert!(ask_turn_model(&s, 1_200));
+        s.turn_judged = Some((1_000, None));
+        assert!(!ask_turn_model(&s, 1_300), "once a pause");
+        s.turn_judged = Some((1_000, Some(0.97)));
+        // Off: only traced; the learned wait for words with no end mark.
+        assert!(!turn_over(&s, 1_500));
+        s.smart_turn = true;
+        assert!(!turn_over(&s, 1_350));
+        assert!(turn_over(&s, 1_450), "400 ms after a pause that sounds finished");
+        // Not sure enough: the learned wait.
+        s.turn_judged = Some((1_000, Some(0.6)));
+        assert!(!turn_over(&s, 1_500));
+        // It heard an earlier pause: the user spoke since.
+        s.turn_judged = Some((1_000, Some(0.99)));
+        s.last_loud_ms = 1_200;
+        assert!(!turn_over(&s, 1_700));
+    }
+
+    #[test]
+    fn words_that_trail_off_wait_whatever_the_sound() {
+        let mut s = hands_free();
+        s.smart_turn = true;
+        s.last_loud_ms = 1_000;
+        words(&mut s, 1, "Open Safari and", false);
+        assert!(!ask_turn_model(&s, 1_300), "not even asked");
+        s.turn_judged = Some((1_000, Some(0.99)));
+        assert!(!turn_over(&s, 2_000));
     }
 
     #[test]

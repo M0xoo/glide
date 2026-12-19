@@ -27,6 +27,8 @@ pub struct Inner {
     outbox: Mutex<Option<std::sync::mpsc::Sender<SendJob>>>,
     /// What Glide learned about how this user is heard (`learned-words.tsv`).
     pub learned: Mutex<glide_core::learn::Learned>,
+    /// How names the recognizer doesn't know come out of it (`heard-names.tsv`).
+    pub heard_names: Mutex<glide_core::soundalike::Heard>,
     /// Set by [`crate::Engine::shutdown`]: the background loops end.
     pub closed: std::sync::atomic::AtomicBool,
     clock: Instant,
@@ -70,6 +72,7 @@ impl Inner {
 
     pub fn new(desktop: Arc<dyn Desktop>, settings: Settings, support_dir: PathBuf) -> Self {
         let learned = crate::learning::load(&support_dir);
+        let heard_names = crate::soundalikes::load(&support_dir);
         let mut pauses = crate::learning::load_pauses(&support_dir);
         let state = State { pacing: pauses.pacing(), pauses, ..State::default() };
         Self {
@@ -85,6 +88,7 @@ impl Inner {
             release_keys: OnceLock::new(),
             outbox: Mutex::new(None),
             learned: Mutex::new(learned),
+            heard_names: Mutex::new(heard_names),
             closed: std::sync::atomic::AtomicBool::new(false),
             clock: Instant::now(),
         }

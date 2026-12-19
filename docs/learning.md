@@ -62,6 +62,28 @@ network wait to a request.
   dropped first) and is plain Markdown. The menu bar shows "What Glide knows about you (N)…"
   (edits count from the next session) and "Forget what Glide knows about you".
 
+- **Names it heard ahead of time.** Names whose spelling says little about their sound are what
+  recognizers miss: Saoirse is heard "Sersha", Wojciech "Voychek", Aoife "E for", Kwame Mensah
+  "Kwame Mensa", "Hetzner notes" "heads and her notes". Adding them as names Glide knows (§4.3 as
+  written) barely helped: 11 → 13 of 40 requests right, one made worse ("mock hills" → "Mark
+  hills"), because sound-alike matching on spelling can't connect "Sersha" to Saoirse. The
+  Mac's own voices say them right, though. So when Glide is idle and you're quiet, the speech
+  helper has two system voices (Samantha, Daniel) say each name in a short request, into a file
+  and never out loud, at background priority. What the recognizer hears becomes a learned pair,
+  stored in `heard-names.tsv` and applied by the same lookup as the words you corrected; your
+  own corrections win. A heard form with a word English doesn't have ("Sersha") is fixed
+  anywhere. One made of ordinary words only where a name goes, and only with at least two words
+  and six letters ("it" for iTerm would turn "close it" into "close iTerm"). Measured on 10 such
+  requests × 4 voices: 11/40 → 29/40 right, and 1 → 6 and 3 → 7 for the two voices it never
+  trained on. "Did I win", "When is my next meeting?" and "go with Eva's plan" are unchanged.
+  The names come from files used in the last 30 days (Spotlight, no permission needed; dates,
+  timestamps and codes left out) and the apps on the Mac, only those with a word not in the
+  Mac's dictionary. On this Mac that's 58 apps and no files, about two minutes of background
+  work, once. Contacts would help most but needs macOS consent, so it isn't read. Only English
+  Macs (the voices and the word list are English); plurals and words newer than the Mac's 1934
+  word list ("notes", "email") count as English. Each utterance looks at the 400 newest fixes at
+  most, 4 per name.
+
 ## What it costs
 
 | | before | after |
@@ -70,6 +92,8 @@ network wait to a request.
 | …with 500 learned words: matching | 11.4 ms (first version) | 2.59 ms |
 | …with 500 learned words: building the entries | 3.9 ms (first version) | 1.55 ms |
 | Speech end → sent, quiet mode (virtual mic, loaded Mac) | 209–293 ms | 209–293 ms |
+| Per utterance, 500 learned words + a full store of heard names (2,000; 400 fixes used) | 1.3 ms build, 2.3 ms correct | 1.9 ms build, 2.6 ms correct |
+| Vocab benchmark (372 commands), with self-heard app names: clean / noisy (SNR 10) | 93.8% / 70.2% | 93.8% / 71.0% |
 | Prompt, with the `remember` tool and its rule (cached) | 12,189 tokens | 12,569 tokens |
 | API time, calculator / textedit sim cases | 1,775 / 1,649 ms | 1,878 / 1,714 ms |
 
@@ -107,11 +131,17 @@ handful of them, not all; only the 50 most used also count as names on screen
 - Profile review fixes, each with a failing test first: a file saved in another encoding read as
   empty, then overwritten; saves dropped the user's own headings and notes; `- ` lines in code
   blocks and comments read as facts; "1Password" and UK/German phone numbers refused as secrets.
+- Quiet e2e, real helper and recognizer: Glide hears "Saoirse Walsh" and "Kwame Mensah" by
+  itself, then Karen (a voice it didn't train on) says "Message Saoirse Walsh and Kwame Mensah
+  about lunch." Without the job, it went out as "Message Soche Walsh and Kwame Mensa…" (0/2).
+  With it, "Message Saoirse Walsh and Kwame Mensah…" (2/2).
+- Found while measuring: "Open the window" was rewritten "Open the Finder" (the app slot's
+  looser match). Fixed separately (8d2729d): after "the", "a" or "my" a thing follows, not an app.
 - Review, two rounds, every finding fixed with a failing test first: changes of mind learned as
   mishearings, the log's trim panicking inside a UTF-8 character, a typed correction overwriting
   hand edits, and a word corrected once spreading to its sound-alikes ("big" → "bug").
 
 ## Next (from the research, in order)
 
-1. Per-user costs for the sounds an accent swaps (§4.2); names from Contacts and recent files (§4.3).
+1. Per-user costs for the sounds an accent swaps (§4.2); contact names, if the user grants Contacts.
 2. A custom language model, only if the log still shows accent misses (§3.4).

@@ -695,6 +695,8 @@ fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> Strin
     crate::learning::refresh(inner);
     // What this user corrected before (a few hundred entries at most: microseconds).
     vocab.add_learned(inner.learned.lock().unwrap_or_else(|p| p.into_inner()).as_pairs());
+    // Names heard ahead of time (glide_core::soundalike): after the user's own, which win.
+    vocab.add_learned(inner.heard_names.lock().unwrap_or_else(|p| p.into_inner()).pairs());
     let fixed = glide_core::vocab::correct(readings, &vocab);
     if let Some(t) = &inner.trace {
         if fixed.text != *first {
@@ -1051,6 +1053,24 @@ mod tests {
         // Saved, and read back by the next launch.
         let again = Inner::new(Arc::new(Broken), Default::default(), dir.clone());
         assert_eq!(again.learned.lock().unwrap().pairs.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_heard_ahead_of_time_fix_what_the_user_says() {
+        let dir = std::env::temp_dir().join(format!("glide-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("heard-names.tsv"), "Saoirse Walsh\tSersha Walsh\t1\nNguyen\twin\t0\nHetzner notes\theads and her notes\t0\n").unwrap();
+        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), dir.clone()));
+        let said = |t: &str| understood(&inner, &[t.to_string()], false);
+        assert_eq!(said("Text Sersha Walsh that I'm late."), "Text Saoirse Walsh that I'm late.");
+        assert_eq!(said("Did I win the auction?"), "Did I win the auction?", "an ordinary word stays");
+        assert_eq!(said("Open heads and her notes."), "Open Hetzner notes.", "where a name goes, it's the name");
+        // What the user corrected wins over what Glide heard itself.
+        std::fs::write(dir.join("learned-words.tsv"), "Sersha Walsh\tSasha Walsh\t2\t0\n").unwrap();
+        crate::learning::refresh(&inner);
+        assert_eq!(said("Text Sersha Walsh."), "Text Sasha Walsh.");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

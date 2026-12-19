@@ -58,6 +58,7 @@ impl Engine {
         }
         spawn_ticker(inner.clone());
         voice::start(&inner);
+        crate::soundalikes::start(&inner);
         std::thread::spawn(move || {
             foreground::ensure(&inner);
         });

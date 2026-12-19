@@ -58,6 +58,20 @@ fn base_vocab() -> Vocab {
     v.add(Kind::App, ["TextEdit", "Xcode", "System Settings", "Figma", "Slack", "Calculator", "Spotify", "Notion", "iTerm", "Keynote", "Safari", "Finder"]);
     v.add(Kind::Key, ["escape", "enter", "return", "tab", "space", "delete", "page up", "page down", "up arrow", "down arrow", "left arrow", "right arrow"]);
     v.add(Kind::Command, ["left", "right", "down", "keep going", "finish it", "scroll down", "scroll up", "go back", "select all", "zoom in", "zoom out", "close this tab"]);
+    // Names Glide heard ahead of time (glide_core::soundalike): `glide-voice --hear-names` output.
+    if let Ok(path) = std::env::var("GLIDE_BENCH_HEARD") {
+        let words: std::collections::HashSet<String> = std::fs::read_to_string("/usr/share/dict/words").unwrap().lines().map(str::to_lowercase).collect();
+        let mut heard = glide_core::soundalike::Heard::default();
+        for line in std::fs::read_to_string(path).unwrap().lines() {
+            let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
+            let said = e["said"].as_str().unwrap_or_default();
+            let name = said.split_once(' ').map_or("", |(_, n)| n).trim_end_matches('.');
+            let segs: Vec<Vec<String>> = serde_json::from_value(e["segs"].clone()).unwrap_or_default();
+            heard.add(name, &glide_core::soundalike::heard_forms(&segs), |w| glide_core::soundalike::is_english(w, |x| words.contains(x)));
+        }
+        println!("self-heard pairs: {:?}", heard.pairs());
+        v.add_learned(heard.pairs());
+    }
     v
 }
 

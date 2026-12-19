@@ -185,6 +185,55 @@ fn a_user_who_pauses_long_is_waited_for() {
 
 #[test]
 #[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn names_glide_heard_ahead_of_time_come_out_right() {
+    // Glide has the system voices say names the recognizer doesn't know (here given; in use,
+    // recent files and apps) and learns how they come out. Then someone in another voice says
+    // them: they go out spelled right. The control run has no names to learn.
+    let say = |name: &str, text: &str| fixtures::speech(name, "Karen", text);
+    let clips = [say("names-1", "Message Saoirse Walsh and Kwame Mensah about lunch.")];
+    let run = |label: &str, names: &str| {
+        let inbox = std::env::temp_dir().join(format!("glide-names-say-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&inbox);
+        std::fs::create_dir_all(&inbox).unwrap();
+        let env = [
+            ("GLIDE_VOICE_INJECT_DIR", inbox.display().to_string()),
+            ("GLIDE_VOICE_INJECT_SOLO", "1".into()),
+            ("GLIDE_NAMES", names.to_string()),
+            ("GLIDE_NAMES_AFTER_MS", "0".into()),
+        ];
+        let g = GlideApp::launch(label, &env);
+        let heard_file = g.dir().join("support/heard-names.tsv");
+        let mut learned = String::new();
+        if !names.is_empty() {
+            let done = wait_for(Duration::from_secs(60), || {
+                let t = std::fs::read_to_string(&heard_file).unwrap_or_default();
+                names.lines().all(|n| t.contains(&format!("{n}\t"))).then_some(t)
+            });
+            learned = done.expect("the names were never heard");
+        }
+        for (i, clip) in clips.iter().enumerate() {
+            std::fs::copy(clip, inbox.join(format!("{i}.aiff"))).unwrap();
+            let got = wait_for(Duration::from_secs(20), || (g.requests().len() > i).then_some(()));
+            assert!(got.is_some(), "turn {} never reached Claude: {:?}", i + 1, g.requests());
+        }
+        let _ = std::fs::remove_dir_all(&inbox);
+        (g.requests(), learned)
+    };
+    let (plain, _) = run("names-none", "");
+    let (fixed, learned) = run("names-heard", "Saoirse Walsh\nKwame Mensah");
+    let right = |sent: &[String]| ["Saoirse Walsh", "Kwame Mensah"].iter().filter(|n| sent.iter().any(|t| t.contains(*n))).count();
+    let ok = right(&fixed) == 2;
+    record(
+        "app: names Glide heard ahead of time come out right",
+        ok,
+        json!({ "without": plain, "with": fixed, "right_without": right(&plain), "right_with": right(&fixed), "learned": learned }),
+    );
+    println!("names: without {plain:?} ({}/2); with {fixed:?} ({}/2)\nlearned:\n{learned}", right(&plain), right(&fixed));
+    assert!(ok, "without {plain:?}, with {fixed:?}, learned {learned:?}");
+}
+
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
 fn a_correction_teaches_glide_the_word() {
     // "Open Sigma." (a mishearing, as far as Glide can tell), then "No, I said Figma.": the next
     // "Open Sigma." goes out as what the user meant, with no model call to fix it.

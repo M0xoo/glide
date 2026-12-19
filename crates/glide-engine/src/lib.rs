@@ -17,6 +17,7 @@ mod prompts;
 mod publisher;
 mod route;
 pub mod settings;
+mod soundalikes;
 mod state;
 mod takeover;
 mod tools;

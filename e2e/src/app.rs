@@ -131,10 +131,12 @@ impl GlideApp {
             ("GLIDE_CLAUDE_BIN".into(), dir.join("claude.sh").display().to_string()),
             ("GLIDE_TRACE".into(), dir.join("trace.jsonl").display().to_string()),
             ("GLIDE_VOICE_VIRTUAL_MIC".into(), "1".into()),
+            // No names heard ahead of time (this Mac's own files) unless a case gives some.
+            ("GLIDE_NAMES".into(), String::new()),
         ];
         all.extend(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
         // Cases run one at a time; what one case set mustn't leak into the next.
-        for k in ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR", "GLIDE_VOICE_INJECT_SOLO", "GLIDE_VOICE_AEC", "GLIDE_VOICE"] {
+        for k in ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR", "GLIDE_VOICE_INJECT_SOLO", "GLIDE_VOICE_AEC", "GLIDE_VOICE", "GLIDE_NAMES_AFTER_MS"] {
             std::env::remove_var(k);
         }
         for (k, v) in &all {

@@ -27,6 +27,12 @@
 // `glide-voice --file speech.aiff [--cut-at 2.5]…` streams a file through the same path in real
 // time (calling `next` at each cut) and exits: Glide's tests use it.
 //
+// `glide-voice --hear-names` reads `voice<TAB>sentence` lines on stdin. Each sentence is said
+// by that system voice into a file (never out loud) and transcribed, alternatives and all, and
+// printed as {"type":"heard","voice":…,"said":…,"segs":[["best","alt",…],…]}. Glide learns
+// from it, when nothing else is going on, how names the recognizer doesn't know come out
+// ("Saoirse" is heard "Sersha"). The mic is never opened.
+//
 // The mic is open only between `start` and `stop`/`cancel`, so macOS shows its recording
 // indicator only while the user is talking to Glide. It runs through Apple's voice processing
 // (echo cancellation), so sound the Mac itself plays is not heard as the user talking.
@@ -743,12 +749,69 @@ func prepare() async throws -> (Locale, AVAudioFormat) {
     return (locale, format)
 }
 
+// MARK: - Hearing names
+
+/// Say `sentence` with `voice` into a file and transcribe it: the recognizer's readings of
+/// each segment, its choice first.
+func hear(_ sentence: String, voice: String, locale: Locale, dir: URL) async throws -> [[String]] {
+    let file = dir.appendingPathComponent("said-\(UUID().uuidString).aiff")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let say = Process()
+    say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+    say.arguments = ["-v", voice, "-o", file.path, sentence]
+    try say.run()
+    say.waitUntilExit()
+    guard say.terminationStatus == 0 else { return [] }
+    let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.alternativeTranscriptions], attributeOptions: [])
+    let analyzer = SpeechAnalyzer(modules: [transcriber])
+    let audio = try AVAudioFile(forReading: file)
+    async let segments: [[String]] = {
+        var out: [[String]] = []
+        for try await r in transcriber.results {
+            var seg = [String(r.text.characters)]
+            for a in r.alternatives {
+                let text = String(a.characters)
+                if !seg.contains(text) { seg.append(text) }
+            }
+            out.append(seg)
+        }
+        return out
+    }()
+    if let last = try await analyzer.analyzeSequence(from: audio) {
+        try await analyzer.finalizeAndFinish(through: last)
+    } else {
+        await analyzer.cancelAndFinishNow()
+    }
+    return try await segments
+}
+
+func hearNames(locale: Locale) async {
+    // The voices that say the names are English, and so is the word list Glide tells names
+    // from words by: in another language what comes back would be ordinary words read as names.
+    guard locale.language.languageCode?.identifier == "en" else { return }
+    let dir = FileManager.default.temporaryDirectory
+    while let line = readLine() {
+        let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { continue }
+        do {
+            let segs = try await hear(parts[1], voice: parts[0], locale: locale, dir: dir)
+            emit(["type": "heard", "voice": parts[0], "said": parts[1], "segs": segs])
+        } catch {
+            emit(["type": "heard", "voice": parts[0], "said": parts[1], "segs": [[String]](), "error": error.localizedDescription])
+        }
+    }
+}
+
 // MARK: - Main
 
 let args = CommandLine.arguments
 Task {
     do {
         let (locale, format) = try await prepare()
+        if args.contains("--hear-names") {
+            await hearNames(locale: locale)
+            exit(0)
+        }
         let voice = Voice(locale: locale, format: format)
         if let i = args.firstIndex(of: "--file"), i + 1 < args.count {
             emit(["type": "ready", "locale": locale.identifier])

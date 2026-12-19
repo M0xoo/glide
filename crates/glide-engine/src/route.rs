@@ -7,6 +7,7 @@ use crate::inner::Inner;
 use crate::engine::pause;
 use crate::prompts;
 use glide_core::{classify, quiet, Command, FeedKind, IntentContext, Phase, ReviewKind, Verdict};
+use base64::Engine as _;
 use std::sync::Arc;
 
 pub fn submit(inner: &Arc<Inner>, text: &str) {
@@ -91,9 +92,13 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     let Some(session) = inner.session() else { return };
     // A new request: say what's in front, so the model can often act without looking first.
     let front = if was.is_busy() { None } else { inner.desktop.front() };
+    // "What's this?" with nothing picked: where the pointer is may be what they mean.
+    let pointer = glide_core::points_at(text).then(|| inner.desktop.pointer());
     // The phase as it is now, not as read above: a turn that ended meanwhile reset the gate, and
     // a note made after that would hold up the next turn's first action.
-    let outgoing = inner.update(|s| match s.phase.clone() {
+    let outgoing = inner.update(|s| {
+        let pick = take_pick(s, pointer);
+        (pick, match s.phase.clone() {
         ref p if p.is_busy() => {
             s.gate.note(text);
             // A reply to a question ("what are you doing?") may be worth showing; to a
@@ -114,25 +119,83 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             notes.extend(front.as_ref().map(|(app, window)| prompts::in_front(app, window.as_deref())));
             Outgoing::Request(with_also(with_notes(notes, text), &also))
         }
+    })
     });
+    let (pick, outgoing) = outgoing;
     match outgoing {
         // Behind any message still reading the screen, so they arrive in order.
         Outgoing::Now(message) => {
             let sender = inner.clone();
-            inner.queue_send(move || current_session(&sender, session).send(&message));
+            inner.queue_send(move || {
+                let picture = pick.and_then(|p| picture_within(&sender, p, PICTURE_BUDGET));
+                send_picked(&current_session(&sender, session), message, pick, picture);
+            });
         }
         // The screen goes with it, so the model can act on what's there without looking first
         // (a step, ~1.4 s; reading it takes tens of ms).
-        Outgoing::Request(message) => send_with_screen(inner, session, move |screen| match screen {
+        Outgoing::Request(message) => send_with_screen(inner, session, pick, move |screen| match screen {
             Some(screen) => prompts::request_seen(&message, &screen),
             None => message,
         }),
-        Outgoing::AfterPause(text) => send_with_screen(inner, session, move |screen| match screen {
+        Outgoing::AfterPause(text) => send_with_screen(inner, session, pick, move |screen| match screen {
             Some(screen) => prompts::after_pause_seen(&text, &screen),
             None => format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)"),
         }),
     }
 }
+
+/// What the user pointed at goes with this message: a pick not yet sent, else (when their words
+/// point, "what's this?", and nothing is picked) the spot under the pointer, unless the pointer
+/// is on Glide's own panel. The bool: it's the pointer's, only a hint.
+fn take_pick(s: &mut crate::state::State, pointer: Option<glide_core::Point>) -> Option<(glide_core::Pick, bool)> {
+    if let Some(p) = s.stage.picked.filter(|_| !s.pick_sent) {
+        s.pick_sent = true;
+        return Some((p, false));
+    }
+    // While Glide drives, the pointer is where its own last action left it, not the user's.
+    let p = pointer.filter(|_| s.stage.picked.is_none() && !s.stage.driving)?;
+    if s.panel.is_some_and(|r| r.intersects(&glide_core::Rect::around(p, 1.0))) {
+        return None;
+    }
+    let pick = glide_core::Pick::Point(p);
+    // Ringed, so the user sees what Glide took "this" to be.
+    s.stage.picked = Some(pick);
+    s.pick_sent = true;
+    Some((pick, true))
+}
+
+/// A picture of what was picked, and the part of the screen it shows.
+type Picture = (String, glide_core::Rect);
+
+/// The picture of `pick`, if it can be taken within `budget`.
+fn picture_within(inner: &Arc<Inner>, pick: (glide_core::Pick, bool), budget: std::time::Duration) -> Option<Picture> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let inner = inner.clone();
+    std::thread::spawn(move || {
+        let (p, _) = pick;
+        let screen = inner.desktop.display_at(p.ring().center());
+        let crop = p.crop(screen);
+        let shot = inner.desktop.screenshot_area(crop, PICTURE_MAX_WIDTH);
+        let _ = tx.send(shot.ok().map(|s| (base64::engine::general_purpose::STANDARD.encode(&s.jpeg), crop)));
+    });
+    rx.recv_timeout(budget).ok().flatten()
+}
+
+/// Send `message` with what the user picked: a note saying what it is, and its picture.
+fn send_picked(session: &Arc<dyn glide_provider::Session>, message: String, pick: Option<(glide_core::Pick, bool)>, picture: Option<Picture>) {
+    let Some((p, by_pointer)) = pick else { return session.send(&message) };
+    let text = format!("{message}\n\n{}", p.note(by_pointer, picture.as_ref().map(|(_, crop)| *crop)));
+    match picture {
+        Some((jpeg, _)) => session.send_with_image(&text, &jpeg),
+        None => session.send(&text),
+    }
+}
+
+/// A picture of a pick is sharp enough to read small text at this width, and costs ~1.6k tokens
+/// at most.
+const PICTURE_MAX_WIDTH: u32 = 1024;
+/// The longest a message waits for its picture (`screencapture` takes ~150 ms).
+const PICTURE_BUDGET: std::time::Duration = std::time::Duration::from_millis(900);
 
 /// What a message becomes for the agent.
 enum Outgoing {
@@ -147,11 +210,26 @@ enum Outgoing {
 /// Read the user's screen and send what `message` makes of it, in the outbox: the caller may
 /// be the UI thread (a typed message, the Continue button) or the voice thread, and reading an
 /// app's accessibility tree can take a while.
-fn send_with_screen(inner: &Arc<Inner>, session: Arc<dyn glide_provider::Session>, message: impl FnOnce(Option<String>) -> String + Send + 'static) {
+fn send_with_screen(
+    inner: &Arc<Inner>,
+    session: Arc<dyn glide_provider::Session>,
+    pick: Option<(glide_core::Pick, bool)>,
+    message: impl FnOnce(Option<String>) -> String + Send + 'static,
+) {
     let reader = inner.clone();
     inner.queue_send(move || {
-        let text = message(screen_within(&reader, SCREEN_BUDGET));
-        current_session(&reader, session).send(&text);
+        // The picture is taken while the screen is read: neither waits on the other.
+        let picture = pick.map(|p| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let inner = reader.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(picture_within(&inner, p, PICTURE_BUDGET));
+            });
+            rx
+        });
+        let text = message(screen_within(&reader, SCREEN_BUDGET, pick.map(|(p, _)| p)));
+        let picture = picture.and_then(|rx| rx.recv().ok().flatten());
+        send_picked(&current_session(&reader, session), text, pick, picture);
     });
 }
 
@@ -164,7 +242,7 @@ pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider:
 /// The user's screen, if it can be read within `budget`: an app that hangs makes every
 /// accessibility call wait out its timeout, and the request must not wait on that. A read that
 /// ends later is dropped whole, its element ids too (the agent never saw them).
-fn screen_within(inner: &Arc<Inner>, budget: std::time::Duration) -> Option<String> {
+fn screen_within(inner: &Arc<Inner>, budget: std::time::Duration, pick: Option<glide_core::Pick>) -> Option<String> {
     let started = std::time::Instant::now();
     // The reader keeps its ids only if it ends a little before the wait does, so a read that
     // made it is always the one sent.
@@ -172,7 +250,7 @@ fn screen_within(inner: &Arc<Inner>, budget: std::time::Duration) -> Option<Stri
     let (tx, rx) = std::sync::mpsc::channel();
     let inner = inner.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::tools::screen_now(&inner, keep_by));
+        let _ = tx.send(crate::tools::screen_now(&inner, keep_by, pick.as_ref()));
     });
     rx.recv_timeout(budget).ok().flatten()
 }
@@ -233,7 +311,7 @@ pub fn resume(inner: &Arc<Inner>) {
     if resumed && foreground::ensure(inner) {
         if let Some(session) = inner.session() {
             let to_the_end = inner.read(|s| s.to_the_end.is_some());
-            send_with_screen(inner, session, move |screen| {
+            send_with_screen(inner, session, None, move |screen| {
                 let resume = screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen));
                 if to_the_end { format!("{resume}\n\n{}", prompts::TO_THE_END) } else { resume }
             });
@@ -262,7 +340,8 @@ mod tests {
         fn request_permissions(&self) {}
         fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
             std::thread::sleep(self.read);
-            Ok(glide_desktop::Observation::default())
+            let button = |id, x| glide_desktop::Node { id, role: "Button".into(), label: format!("b{id}"), value: None, frame: glide_core::Rect::new(x, 100.0, 40.0, 20.0), enabled: true, focused: false };
+            Ok(glide_desktop::Observation { nodes: vec![button(1, 100.0), button(2, 600.0)], ..Default::default() })
         }
         fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
             Err(glide_desktop::DesktopError::Failed("no".into()))
@@ -277,7 +356,10 @@ mod tests {
             Default::default()
         }
         fn screen(&self) -> glide_core::Rect {
-            Default::default()
+            glide_core::Rect::new(0.0, 0.0, 1440.0, 900.0)
+        }
+        fn screenshot_area(&self, area: glide_core::Rect, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Ok(glide_desktop::Screenshot { jpeg: vec![1, 2, 3], width: area.w as u32, height: area.h as u32, points_per_pixel: 1.0 })
         }
         fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
             Ok(())
@@ -288,12 +370,99 @@ mod tests {
         Arc::new(Inner::new(Arc::new(Slow { read: Duration::from_millis(read_ms) }), Default::default(), std::env::temp_dir()))
     }
 
+    /// A session that keeps what it was sent: (text, picture).
+    #[derive(Default)]
+    struct Sent(std::sync::Mutex<Vec<(String, Option<String>)>>);
+
+    impl glide_provider::Session for Sent {
+        fn send(&self, text: &str) {
+            self.0.lock().unwrap().push((text.into(), None));
+        }
+        fn send_with_image(&self, text: &str, jpeg: &str) {
+            self.0.lock().unwrap().push((text.into(), Some(jpeg.into())));
+        }
+        fn interrupt(&self) {}
+        fn kill(&self) {}
+        fn is_alive(&self) -> bool {
+            true
+        }
+    }
+
+    fn sent_after(inner: &Arc<Inner>, session: &Arc<Sent>) -> Vec<(String, Option<String>)> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        inner.queue_send(move || tx.send(()).unwrap());
+        rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        session.0.lock().unwrap().clone()
+    }
+
+    const AREA: glide_core::Pick = glide_core::Pick::Area(glide_core::Rect::new(90.0, 90.0, 100.0, 40.0));
+    const AT: glide_core::Point = glide_core::Point { x: 700.0, y: 400.0 };
+
+    #[test]
+    fn a_pick_goes_with_the_next_message_once() {
+        let mut s = crate::state::State::default();
+        s.stage.picked = Some(AREA);
+        assert_eq!(take_pick(&mut s, None), Some((AREA, false)));
+        assert_eq!(take_pick(&mut s, None), None, "sent already");
+        assert_eq!(take_pick(&mut s, Some(AT)), None, "a pick on show isn't swapped for the pointer");
+        assert_eq!(s.stage.picked, Some(AREA), "still ringed until the turn ends");
+    }
+
+    #[test]
+    fn this_with_nothing_picked_means_under_the_pointer() {
+        let mut s = crate::state::State::default();
+        assert_eq!(take_pick(&mut s, Some(AT)), Some((glide_core::Pick::Point(AT), true)));
+        assert_eq!(s.stage.picked, Some(glide_core::Pick::Point(AT)), "ringed, so the user sees what Glide took");
+        assert!(s.pick_sent);
+    }
+
+    #[test]
+    fn while_glide_drives_the_pointer_is_glides_not_the_users() {
+        // Mid-task "do those first": the pointer is where Glide's last click left it (the user
+        // moving it would have paused the task), so it says nothing about what they mean.
+        let mut s = crate::state::State::default();
+        s.stage.driving = true;
+        s.stage.cursor = Some(AT);
+        assert_eq!(take_pick(&mut s, Some(AT)), None);
+        assert_eq!(s.stage.picked, None, "no ring on Glide's own click");
+    }
+
+    #[test]
+    fn the_pointer_on_glides_panel_points_at_nothing() {
+        let mut s = crate::state::State { panel: Some(glide_core::Rect::new(650.0, 380.0, 300.0, 60.0)), ..Default::default() };
+        assert_eq!(take_pick(&mut s, Some(AT)), None);
+        assert_eq!(s.stage.picked, None);
+    }
+
+    #[test]
+    fn a_request_carries_the_picks_elements_and_picture() {
+        let inner = inner(0);
+        let session = Arc::new(Sent::default());
+        send_with_screen(&inner, session.clone(), Some((AREA, false)), |screen| prompts::request_seen("what's this?", &screen.unwrap()));
+        let sent = sent_after(&inner, &session);
+        let (text, picture) = &sent[0];
+        assert!(text.contains("Picked elements: [1]\n"), "{text}");
+        assert!(!text.contains("[2]\n[Picked]"), "{text}");
+        assert!(text.contains("[Picked] The user selected an area of the screen, @90,90 100×40."), "{text}");
+        assert_eq!(picture.as_deref(), Some("AQID"));
+    }
+
+    #[test]
+    fn a_message_without_a_pick_goes_as_it_was() {
+        let inner = inner(0);
+        let session = Arc::new(Sent::default());
+        send_with_screen(&inner, session.clone(), None, |screen| prompts::request_seen("open mail", &screen.unwrap()));
+        let (text, picture) = &sent_after(&inner, &session)[0];
+        assert!(!text.contains("Picked"), "{text}");
+        assert_eq!(picture, &None);
+    }
+
     #[test]
     fn a_hung_app_doesnt_hold_up_the_request() {
         let started = Instant::now();
-        assert!(screen_within(&inner(3_000), Duration::from_millis(100)).is_none());
+        assert!(screen_within(&inner(3_000), Duration::from_millis(100), None).is_none());
         assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
-        assert!(screen_within(&inner(5), Duration::from_millis(500)).is_some());
+        assert!(screen_within(&inner(5), Duration::from_millis(500), None).is_some());
     }
 
     #[test]

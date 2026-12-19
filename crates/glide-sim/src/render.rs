@@ -73,6 +73,17 @@ impl Canvas {
         }
     }
 
+    /// The part `r` of the canvas (cut to it), as a canvas of its own.
+    pub fn crop(&self, r: Rect) -> Canvas {
+        let (x0, y0) = ((r.x.max(0.0) as usize).min(self.w - 1), (r.y.max(0.0) as usize).min(self.h - 1));
+        let (x1, y1) = ((((r.x + r.w) as usize).min(self.w)).max(x0 + 1), (((r.y + r.h) as usize).min(self.h)).max(y0 + 1));
+        let mut px = Vec::with_capacity((x1 - x0) * (y1 - y0));
+        for y in y0..y1 {
+            px.extend_from_slice(&self.px[y * self.w + x0..y * self.w + x1]);
+        }
+        Canvas { w: x1 - x0, h: y1 - y0, px }
+    }
+
     /// The canvas at most `max_width` wide (nearest pixel), as JPEG. Returns it with its size.
     pub fn jpeg(&self, max_width: u32) -> (Vec<u8>, u32, u32) {
         let w = (max_width as usize).clamp(1, self.w);

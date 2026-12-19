@@ -162,6 +162,10 @@ fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
         }
         s.stage.driving = false;
         s.stage.target = None;
+        // Answered about: the ring around what the user picked goes.
+        if std::mem::take(&mut s.pick_sent) {
+            s.stage.picked = None;
+        }
         if !ok && !interrupted && !text.is_empty() {
             s.feed.push(FeedKind::Error, text);
         }
@@ -261,6 +265,18 @@ mod tests {
         inner.update(|s| s.gate.note("actually, only the first three months"));
         super::turn_end(&inner, true, false, String::new());
         assert_eq!(inner.update(|s| s.gate.check_action()), Ok(()), "the fix goes ahead");
+    }
+
+    #[test]
+    fn the_ring_goes_once_the_agent_has_answered_about_it() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let pick = glide_core::Pick::Area(glide_core::Rect::new(1.0, 2.0, 30.0, 40.0));
+        inner.update(|s| s.stage.picked = Some(pick));
+        super::turn_end(&inner, true, false, String::new());
+        assert_eq!(inner.read(|s| s.stage.picked), Some(pick), "not sent yet: it waits for the user's question");
+        inner.update(|s| s.pick_sent = true);
+        super::turn_end(&inner, true, false, String::new());
+        assert_eq!(inner.read(|s| s.stage.picked), None);
     }
 
     #[test]

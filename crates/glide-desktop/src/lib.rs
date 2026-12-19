@@ -28,6 +28,15 @@ pub trait Desktop: Send + Sync {
     fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError>;
     /// The main display as a JPEG, at most `max_width` pixels wide.
     fn screenshot(&self, max_width: u32) -> Result<Screenshot, DesktopError>;
+    /// `area` (global points, on one display) as a JPEG at most `max_width` pixels wide: what
+    /// the user picked, for the agent to see.
+    fn screenshot_area(&self, _area: Rect, _max_width: u32) -> Result<Screenshot, DesktopError> {
+        Err(DesktopError::Failed("no area screenshots here".into()))
+    }
+    /// The bounds (global points) of the display showing `p`; the main display's when none does.
+    fn display_at(&self, _p: Point) -> Rect {
+        self.screen()
+    }
     /// Where an element from the latest observation is now (it may have moved).
     fn element_frame(&self, id: ElementId) -> Option<Rect>;
     /// Do one action. Returns a short note on what happened.

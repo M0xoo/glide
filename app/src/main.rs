@@ -14,6 +14,7 @@ mod drag;
 mod markdown;
 mod menubar;
 mod panel;
+mod picker;
 mod preview;
 mod scenes;
 mod stage;
@@ -89,6 +90,21 @@ fn toggle_panel(_: &mut Hub, _: &mut Tx) {
     show_panel();
 }
 
+/// Picking started or ended: the panel's button follows, and after a pick the panel is up for
+/// the question. Let go (Esc), the keyboard goes back to where it was.
+fn picking_changed(on: bool, picked: bool) {
+    let Some(p) = PANEL.get() else { return };
+    p.update(move |s, _| s.picking = on);
+    if picked {
+        ready_to_type(p);
+    }
+}
+
+/// Point Glide at something (or stop pointing).
+fn toggle_pick(_: &mut Hub, _: &mut Tx) {
+    picker::toggle();
+}
+
 /// The Dock icon was clicked.
 fn on_reopen(_: &mut Hub, _: bool, _: &mut Tx) -> bool {
     show_panel();
@@ -110,7 +126,7 @@ fn main() {
     }
     rune::run_windows_with(RunOptions { accessory: true }, move |_| {
         let mut app =
-            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).on_reopen(on_reopen);
+            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).global_shortcut("Alt+Shift+Space", toggle_pick).on_reopen(on_reopen);
         // In the Dock (and ⌘Tab) while it runs, with its own icon; launched as an accessory so
         // no window opens, then shown.
         app.handle().set_dock_icon(true);
@@ -124,6 +140,7 @@ fn main() {
         menubar::install(engine.as_ref().map(|(e, _)| e.clone()), show_panel);
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stages.clone()));
+            picker::install(engine.clone(), stages.clone(), picking_changed);
             // Hiding resigns the keyboard; showing again doesn't take it back. Shown again only
             // once the hide has happened: requests in one turn are merged, so a show right after
             // the hide cancels it and the panel keeps the keys (Glide's typing went into it).

@@ -65,6 +65,10 @@ impl Session for ClaudeSession {
         }));
     }
 
+    fn send_with_image(&self, text: &str, jpeg_base64: &str) {
+        self.write(user_with_image(text, jpeg_base64));
+    }
+
     fn interrupt(&self) {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
         self.write(json!({
@@ -89,6 +93,16 @@ impl Drop for ClaudeSession {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+fn user_with_image(text: &str, jpeg_base64: &str) -> Value {
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [
+            { "type": "text", "text": text },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": jpeg_base64 } },
+        ] },
+    })
 }
 
 /// What the stdout reader needs to report the process's end.
@@ -128,4 +142,19 @@ fn read_stdout(stdout: std::process::ChildStdout, tx: Sender<AgentEvent>, exit: 
         }
         let _ = tx.send(AgentEvent::Exited(code));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_goes_after_the_words_as_an_image_block() {
+        let v = user_with_image("what's this?", "AAAA");
+        let content = &v["message"]["content"];
+        assert_eq!(content[0]["text"], "what's this?");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["source"]["media_type"], "image/jpeg");
+        assert_eq!(content[1]["source"]["data"], "AAAA");
+    }
 }

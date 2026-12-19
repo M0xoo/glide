@@ -139,8 +139,33 @@ pub fn stage_acting(s: &mut StageView) {
         annotations: vec![Annotation { id: 2, rect: Rect::new(980.0, 220.0, 220.0, 120.0), label: "Total: $4,120".into(), until_ms: u64::MAX }],
         driving: true,
         caption: None,
+        picked: None,
     };
 }
+
+/// An area picked, waiting for the question: the panel's chip and the ring on screen.
+pub fn picked(p: &mut Panel) {
+    p.snap.phase = Phase::Idle;
+    p.snap.permissions = Permissions { accessibility: true, screen_recording: true };
+    p.snap.stage.picked = Some(PICKED);
+}
+
+pub fn stage_picked(s: &mut StageView) {
+    s.stage.picked = Some(PICKED);
+}
+
+/// Picking: the box being dragged out.
+pub fn stage_picking(s: &mut StageView) {
+    s.picking = true;
+    s.drag = Some([520.0, 300.0, 360.0, 180.0]);
+}
+
+/// Picking, before the drag: the one-line hint.
+pub fn stage_pick_hint(s: &mut StageView) {
+    s.picking = true;
+}
+
+const PICKED: glide_core::Pick = glide_core::Pick::Area(Rect::new(520.0, 300.0, 360.0, 180.0));
 
 /// Hands-free voice on while the agent works: the panel shows the work, not "Listening".
 pub fn working_voice(p: &mut Panel) {

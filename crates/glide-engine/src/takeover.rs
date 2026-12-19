@@ -37,8 +37,12 @@ pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
         match signal {
             UserSignal::EscapeTwice => Some(false),
             _ if !driving => None,
+            // Esc (or the shortcut) while picking goes to the stage: it's letting go, not taking over.
+            UserSignal::Keyboard if s.picking => None,
             UserSignal::Keyboard => (!into_panel).then_some(true),
             UserSignal::TalkKey(_) => None,
+            // Dragging out a pick is pointing at something for Glide, not taking over.
+            UserSignal::Pointer(_) if s.picking => None,
             UserSignal::Pointer(p) => {
                 let on_panel = s.panel.is_some_and(|r| r.intersects(&glide_core::Rect::around(p, 1.0)));
                 let moved = s.stage.cursor.is_none_or(|c| distance(c, p) > JITTER);
@@ -57,4 +61,54 @@ pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
 
 fn distance(a: Point, b: Point) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glide_core::Phase;
+
+    struct Desk;
+
+    impl glide_desktop::Desktop for Desk {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+            None
+        }
+        fn perform(&self, _: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn pointer(&self) -> glide_core::Point {
+            Default::default()
+        }
+        fn screen(&self) -> glide_core::Rect {
+            Default::default()
+        }
+        fn watch_user(&self, _: Box<dyn Fn(UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn esc_to_stop_picking_doesnt_pause_the_task() {
+        // Mid-task the user points at something, then lets go with Esc: the stage has the keys
+        // (not the panel), and Glide isn't the front app, so the key looked like taking over.
+        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), std::env::temp_dir()));
+        inner.update(|s| {
+            s.phase = Phase::Acting;
+            s.stage.driving = true;
+            s.picking = true;
+        });
+        on_signal(&inner, UserSignal::Keyboard);
+        assert_eq!(inner.read(|s| s.phase.clone()), Phase::Acting);
+    }
 }

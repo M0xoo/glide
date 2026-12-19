@@ -164,6 +164,7 @@ extern "C" {
     pub fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     pub fn CGMainDisplayID() -> CGDirectDisplayID;
     pub fn CGDisplayBounds(d: CGDirectDisplayID) -> CGRect;
+    pub fn CGGetDisplaysWithPoint(point: CGPoint, max: u32, displays: *mut CGDirectDisplayID, count: *mut u32) -> i32;
     pub fn CGPreflightScreenCaptureAccess() -> bool;
     pub fn CGRequestScreenCaptureAccess() -> bool;
     pub fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;

@@ -52,6 +52,11 @@ pub enum AgentEvent {
 pub trait Session: Send + Sync {
     /// Send a user message. Safe mid-turn: the provider delivers it between tool calls.
     fn send(&self, text: &str);
+    /// Send a user message with a picture after its text (a JPEG, base64). A provider that
+    /// can't take pictures sends the text alone.
+    fn send_with_image(&self, text: &str, _jpeg_base64: &str) {
+        self.send(text);
+    }
     /// End the current turn but keep the conversation; send another message to go on.
     fn interrupt(&self);
     fn kill(&self);

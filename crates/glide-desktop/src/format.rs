@@ -3,7 +3,7 @@
 
 use crate::action::ellipsize;
 use crate::{Node, Observation};
-use glide_core::Rect;
+use glide_core::{Pick, Rect};
 use std::fmt::Write;
 
 /// What the user may name on screen: element labels short enough to be said ("Reply All",
@@ -47,6 +47,23 @@ pub fn observation(o: &Observation) -> String {
     s
 }
 
+/// The elements the user picked, by id: in an area, every one whose middle is in it (the first
+/// `MAX_PICKED`); on a spot, the smallest that holds it. `None` when there are none.
+pub fn picked(o: &Observation, pick: &Pick) -> Option<String> {
+    let inside = o.nodes.iter().filter(|n| pick.holds(&n.frame));
+    let ids: Vec<String> = match pick {
+        Pick::Area(_) => inside.take(MAX_PICKED).map(|n| format!("[{}]", n.id)).collect(),
+        Pick::Point(_) => inside.min_by(|a, b| (a.frame.w * a.frame.h).total_cmp(&(b.frame.w * b.frame.h))).map(|n| format!("[{}]", n.id)).into_iter().collect(),
+    };
+    if ids.is_empty() {
+        return None;
+    }
+    let more = matches!(pick, Pick::Area(_)) && o.nodes.iter().filter(|n| pick.holds(&n.frame)).count() > MAX_PICKED;
+    Some(format!("Picked elements: {}{}", ids.join(" "), if more { " …" } else { "" }))
+}
+
+const MAX_PICKED: usize = 40;
+
 fn node(s: &mut String, n: &Node) {
     let _ = write!(s, "[{}] {}", n.id, n.role);
     if !n.label.is_empty() {
@@ -71,6 +88,17 @@ mod tests {
 
     fn n(id: u32, role: &str, label: &str, value: Option<&str>) -> Node {
         Node { id, role: role.into(), label: label.into(), value: value.map(Into::into), frame: Rect::new(10.4, 20.6, 30.0, 40.0), enabled: true, focused: id == 2 }
+    }
+
+    #[test]
+    fn a_pick_names_its_elements_by_id() {
+        let at = |id: u32, x: f64, y: f64, w: f64, h: f64| Node { frame: Rect::new(x, y, w, h), ..n(id, "Button", "b", None) };
+        let o = Observation { nodes: vec![at(1, 0.0, 0.0, 800.0, 600.0), at(2, 100.0, 100.0, 40.0, 20.0), at(3, 160.0, 100.0, 40.0, 20.0), at(4, 500.0, 500.0, 40.0, 20.0)], ..Default::default() };
+        let area = Pick::Area(Rect::new(90.0, 90.0, 120.0, 40.0));
+        assert_eq!(picked(&o, &area).as_deref(), Some("Picked elements: [2] [3]"));
+        let spot = Pick::Point(glide_core::Point { x: 170.0, y: 110.0 });
+        assert_eq!(picked(&o, &spot).as_deref(), Some("Picked elements: [3]"), "the smallest under it, not the window");
+        assert_eq!(picked(&o, &Pick::Area(Rect::new(1000.0, 1000.0, 5.0, 5.0))), None);
     }
 
     #[test]

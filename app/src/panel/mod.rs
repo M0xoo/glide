@@ -23,11 +23,13 @@ pub struct Panel {
     /// engine uses both to tell the user typing to Glide from the user taking over.
     pub frame: Option<Rect>,
     pub focused: bool,
+    /// The user is picking something on screen (`crate::picker`); mirrored for the button.
+    pub picking: bool,
 }
 
 impl Panel {
     pub fn new(engine: Option<Engine>) -> Self {
-        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false }
+        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false }
     }
 
     /// Run `f` against the engine if there is one.
@@ -83,6 +85,7 @@ impl Panel {
             Phase::Paused { .. } => "Paused",
             Phase::Starting => "Starting…",
             ph if ph.is_busy() => "Working…",
+            _ if self.snap.stage.picked.is_some() => "Ask about it…",
             _ => "Ask Glide…",
         }
         .into()
@@ -123,6 +126,7 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
         .pr(7.0)
         .py(7.0)
         .child(controls::status_dot(s))
+        .children(controls::picked_chip(s))
         .child(composer::view(s))
         .children(controls::view(s));
     // The card opens on the side with room: above the line, or below it when the panel is

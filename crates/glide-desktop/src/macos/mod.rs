@@ -220,6 +220,21 @@ impl Desktop for MacDesktop {
         capture::main_display(self.screen(), max_width)
     }
 
+    fn screenshot_area(&self, area: Rect, max_width: u32) -> Result<Screenshot, DesktopError> {
+        capture::area(area, max_width)
+    }
+
+    fn display_at(&self, p: Point) -> Rect {
+        let (mut id, mut count) = (0, 0);
+        // SAFETY: room for one display id; plain display queries.
+        let found = unsafe { ffi::CGGetDisplaysWithPoint(ffi::CGPoint { x: p.x, y: p.y }, 1, &mut id, &mut count) };
+        if found != 0 || count == 0 {
+            return self.screen();
+        }
+        let b = unsafe { ffi::CGDisplayBounds(id) };
+        Rect::new(b.origin.x, b.origin.y, b.size.width, b.size.height)
+    }
+
     fn element_frame(&self, id: ElementId) -> Option<Rect> {
         self.element(id).ok()?.frame()
     }

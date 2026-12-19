@@ -366,6 +366,13 @@ impl Desktop for SimDesktop {
         Ok(Screenshot { jpeg, width, height, points_per_pixel: SCREEN.w / f64::from(width) })
     }
 
+    fn screenshot_area(&self, area: Rect, max_width: u32) -> Result<Screenshot, DesktopError> {
+        std::thread::sleep(self.latency.screenshot);
+        let canvas = self.with(|w| w.draw()).crop(area);
+        let (jpeg, width, height) = canvas.jpeg(max_width);
+        Ok(Screenshot { jpeg, width, height, points_per_pixel: canvas.w as f64 / f64::from(width) })
+    }
+
     fn element_frame(&self, id: ElementId) -> Option<Rect> {
         self.with(|w| w.live(id).ok().map(|(_, r)| r))
     }

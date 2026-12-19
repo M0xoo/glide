@@ -28,6 +28,10 @@ pub struct State {
     /// Where the panel is, so clicks on it don't count as the user taking over.
     pub panel: Option<Rect>,
     pub panel_has_keys: bool,
+    /// The pick on show (`stage.picked`) has gone to the agent: it clears when the turn ends.
+    pub pick_sent: bool,
+    /// The user is dragging out a pick: their pointer is picking, not taking over.
+    pub picking: bool,
     /// When the user last typed into the panel while Glide worked (engine clock), so Glide
     /// doesn't take the keyboard from them mid-sentence.
     pub panel_typed_ms: Option<u64>,

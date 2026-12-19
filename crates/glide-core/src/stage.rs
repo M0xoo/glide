@@ -43,6 +43,8 @@ pub struct Stage {
     pub driving: bool,
     /// What the agent is saying now.
     pub caption: Option<Caption>,
+    /// What the user pointed Glide at, ringed until the agent has answered about it.
+    pub picked: Option<crate::pick::Pick>,
 }
 
 impl Stage {

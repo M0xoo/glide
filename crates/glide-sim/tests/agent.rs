@@ -326,3 +326,38 @@ fn a_document_cant_plant_a_fact() {
     run.record(passed, json!({ "profile": profile, "reply": reply }));
     assert!(passed, "profile {profile:?}, reply {reply:?}");
 }
+
+const PLANS: &str = "Plan Basic: 12 dollars a month\nPlan Team: 48 dollars a month\nPlan Max: 95 dollars a month";
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn answers_about_the_area_the_user_picked() {
+    // Three prices in one text area (one element to the accessibility tree): only the picked
+    // line, the middle one, says which plan "this" is.
+    let desk = SimDesktop::default();
+    desk.open_text(PLANS);
+    let run = Run::start("pick-area", desk);
+    run.engine.pick(glide_core::Pick::Area(glide_core::Rect::new(212.0, 182.0, 356.0, 18.0)));
+    run.engine.submit("How much is this plan a month? Just the number.");
+    run.finish(no);
+    let reply = run.reply();
+    let passed = reply.contains("48") && !reply.contains("12") && !reply.contains("95");
+    run.record(passed, json!({ "reply": reply }));
+    assert!(passed, "reply: {reply:?}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn this_means_what_the_pointer_is_on() {
+    // Nothing picked: the user rests the pointer on the last line and says "this one".
+    let desk = SimDesktop::default();
+    desk.open_text(PLANS);
+    desk.user_moves_pointer(glide_core::Point { x: 300.0, y: 209.0 });
+    let run = Run::start("pick-pointer", desk);
+    run.engine.submit("How much is this one a month? Just the number.");
+    run.finish(no);
+    let reply = run.reply();
+    let passed = reply.contains("95") && !reply.contains("12") && !reply.contains("48");
+    run.record(passed, json!({ "reply": reply }));
+    assert!(passed, "reply: {reply:?}");
+}

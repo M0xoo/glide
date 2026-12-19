@@ -181,6 +181,32 @@ impl Engine {
         }
     }
 
+    /// The user picked an area or a spot: it goes with their next message (and replaces any
+    /// earlier pick).
+    pub fn pick(&self, pick: glide_core::Pick) {
+        self.inner.update(|s| {
+            s.stage.picked = Some(pick);
+            s.pick_sent = false;
+            s.picking = false;
+        });
+    }
+
+    /// Drop the pick (the × on its chip).
+    pub fn clear_pick(&self) {
+        self.inner.update(|s| {
+            s.stage.picked = None;
+            s.pick_sent = false;
+        });
+    }
+
+    /// The user is (or no longer is) dragging out a pick.
+    pub fn set_picking(&self, picking: bool) {
+        self.inner.update_quiet(|s| {
+            s.picking = picking;
+            false
+        });
+    }
+
     /// Tell the engine where the panel is, so using it never counts as taking over.
     pub fn set_panel(&self, rect: Option<Rect>, has_keys: bool) {
         self.inner.update(|s| {

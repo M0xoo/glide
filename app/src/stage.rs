@@ -27,11 +27,15 @@ pub struct StageView {
     pub primary: bool,
     /// Glide's panel, in global points: text keeps out of it.
     pub avoid: Option<Rect>,
+    /// The user is picking something to ask about (`crate::picker`).
+    pub picking: bool,
+    /// The box being dragged out, in this display's points.
+    pub drag: Option<[f32; 4]>,
 }
 
 impl Default for StageView {
     fn default() -> Self {
-        Self { stage: Stage::default(), paused: false, display: Rect::new(0.0, 0.0, 1440.0, 900.0), primary: true, avoid: None }
+        Self { stage: Stage::default(), paused: false, display: Rect::new(0.0, 0.0, 1440.0, 900.0), primary: true, avoid: None, picking: false, drag: None }
     }
 }
 
@@ -68,7 +72,80 @@ pub fn view(s: &StageView, _cx: &mut Cx<StageView>) -> El {
     if let Some(c) = s.stage.caption.as_ref().filter(|c| c.anchor.is_some() || s.primary) {
         root = root.child(caption(s, c));
     }
+    if s.picking {
+        return picking(s, root);
+    }
+    if let Some(p) = &s.stage.picked {
+        root = root.child(picked(s, p));
+    }
     root
+}
+
+/// While picking: a crosshair, the box being dragged, and one line saying how (on the main
+/// display only). Nothing else changes: the screen stays as the user sees it.
+fn picking(s: &StageView, mut root: El) -> El {
+    if let Some([x, y, w, h]) = s.drag {
+        root = root.child(el().key("pick-box").absolute(x, y).size(w, h).radius(4.0).fill(theme::accent().alpha(0.08)).border(1.5, theme::accent()));
+    }
+    if s.primary && s.drag.is_none() {
+        let (w, h) = (PICK_HINT_W, 28.0);
+        let [x, y, _, _] = clear_of([(s.size().0 - w) / 2.0, 44.0, w, h], s.avoid(), s.size().1);
+        root = root.child(
+            row()
+                .key("pick-hint")
+                .absolute(x, y)
+                .size(w, h)
+                .center()
+                .radius(14.0)
+                .continuous_corners()
+                .fill(theme::BLACK.alpha(0.72))
+                .child(text(PICK_HINT).font(font::LABEL).color(theme::text()))
+                .transition(Transition::opacity()),
+        );
+    }
+    root.key("pick")
+        .hit()
+        .cursor(rune::Cursor::Crosshair)
+        .focusable(true)
+        .on_drag(on_pick_drag)
+        .on_secondary_press(|_: &mut StageView, _, _| crate::picker::finish(None))
+        .on_key(|_: &mut StageView, ev, _| {
+            let esc = ev.key == rune::Key::Escape;
+            if esc {
+                crate::picker::finish(None);
+            }
+            esc
+        })
+}
+
+const PICK_HINT: &str = "Drag over an area, or click something · esc";
+const PICK_HINT_W: f32 = 318.0;
+
+fn on_pick_drag(s: &mut StageView, d: &mut rune::Drag, _: &mut rune::Tx) {
+    let (a, b) = ((d.start_x, d.start_y), (d.x, d.y));
+    match d.phase {
+        rune::Phase::Down => s.drag = None,
+        rune::Phase::Move => s.drag = Some([a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs()]),
+        rune::Phase::Up => {
+            s.drag = None;
+            if d.cancelled || d.escaped {
+                return crate::picker::finish(None);
+            }
+            let global = |(x, y): (f32, f32)| glide_core::Point { x: s.display.x + f64::from(x), y: s.display.y + f64::from(y) };
+            crate::picker::finish(Some(glide_core::Pick::from_drag(global(a), global(b))));
+        }
+    }
+}
+
+/// What the user picked, until the agent has answered about it: a thin ring, no label.
+fn picked(s: &StageView, p: &glide_core::Pick) -> El {
+    let r = s.local(p.ring());
+    let (x, y, w, h) = (r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+    let ring = el().key("picked").absolute(x, y).size(w, h).border(1.5, theme::accent().alpha(0.9)).transition(Transition::opacity());
+    match p {
+        glide_core::Pick::Area(_) => ring.radius(4.0),
+        glide_core::Pick::Point(_) => ring.radius(w / 2.0).fill(theme::accent().alpha(0.14)),
+    }
 }
 
 /// Move `b` (x, y, w, h) off `avoid`: just above it, else just below, whichever stays on screen

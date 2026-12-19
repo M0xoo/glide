@@ -34,6 +34,15 @@ pub fn view(s: &Panel) -> Vec<El> {
     if !s.snap.permissions.all_granted() {
         return vec![button("grant", "Grant", true, |s: &mut Panel| s.with_engine(|e| e.request_permissions()))];
     }
+    let mut out = main_button(s);
+    // Pointing Glide at something: only when there's nothing else to answer first.
+    if s.snap.review.is_none() && !matches!(s.snap.phase, Phase::Paused { .. }) {
+        out.insert(0, pick(s));
+    }
+    out
+}
+
+fn main_button(s: &Panel) -> Vec<El> {
     let typed = !s.draft.text.trim().is_empty();
     let voice = &s.snap.voice;
     let has_voice = !matches!(voice.state, VoiceState::Unavailable(_));
@@ -67,6 +76,55 @@ fn mic(s: &Panel) -> El {
         .no_window_drag()
         .child(glyph)
         .on_press(|s: &mut Panel| s.with_engine(|e| e.toggle_voice()))
+}
+
+/// Pick something on screen to ask about (⌥⇧Space): a dashed corner frame, faint until used.
+fn pick(s: &Panel) -> El {
+    let on = s.picking || s.snap.stage.picked.is_some();
+    let ink = if on { theme::accent() } else { theme::text_faint() };
+    // A selection's four corners: each an L of two short bars.
+    let (side, arm, t) = (14.0, 4.5, 1.6);
+    let bar = |x: f32, y: f32, w: f32, h: f32| el().absolute(x, y).size(w, h).radius(t / 2.0).fill(ink);
+    let mut frame = el().size(side, side);
+    for (x, y) in [(0.0, 0.0), (side - arm, 0.0), (0.0, side - t), (side - arm, side - t)] {
+        frame = frame.child(bar(x, y, arm, t));
+    }
+    for (x, y) in [(0.0, 0.0), (side - t, 0.0), (0.0, side - arm), (side - t, side - arm)] {
+        frame = frame.child(bar(x, y, t, arm));
+    }
+    row()
+        .key("pick")
+        .role("button")
+        .label("Point at something to ask about (⌥⇧Space)")
+        .size(26.0, 30.0)
+        .center()
+        .radius(13.0)
+        .press_scale(0.92)
+        .no_window_drag()
+        .child(frame)
+        .on_press(|_: &mut Panel| crate::picker::toggle())
+}
+
+/// What's picked, as a chip in the line; its × lets go of it.
+pub fn picked_chip(s: &Panel) -> Option<El> {
+    let p = s.snap.stage.picked.as_ref()?;
+    Some(
+        row()
+            .key("picked-chip")
+            .role("button")
+            .label("Stop pointing at it")
+            .h(22.0)
+            .pl(8.0)
+            .pr(6.0)
+            .gap(4.0)
+            .items_center()
+            .radius(11.0)
+            .fill(theme::accent().alpha(0.16))
+            .no_window_drag()
+            .child(text(p.label()).font(font::LABEL).color(theme::accent()))
+            .child(text("×").font(font::LABEL).color(theme::text_dim()))
+            .on_press(|s: &mut Panel| s.with_engine(|e| e.clear_pick())),
+    )
 }
 
 fn send(s: &Panel) -> El {

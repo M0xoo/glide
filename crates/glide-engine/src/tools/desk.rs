@@ -42,8 +42,15 @@ pub fn observe(inner: &Inner, args: &Value) -> ToolOutput {
 
 /// The screen as `observe` would report it, to hand the model with a message instead of
 /// leaving it to ask (a round trip, ~1.3 s). Its element ids are good for the next act.
-pub fn screen_now(inner: &Inner, keep_by: std::time::Instant) -> Option<String> {
-    inner.desktop.observe_users_app(&ObserveOptions::default(), keep_by).ok().map(|o| format::observation(&o))
+/// The user's app as it is now, for a message; with the elements they picked, if they did.
+pub fn screen_now(inner: &Inner, keep_by: std::time::Instant, pick: Option<&glide_core::Pick>) -> Option<String> {
+    let o = inner.desktop.observe_users_app(&ObserveOptions::default(), keep_by).ok()?;
+    let mut text = format::observation(&o);
+    if let Some(line) = pick.and_then(|p| format::picked(&o, p)) {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Some(text)
 }
 
 fn observation(inner: &Inner, opts: &ObserveOptions) -> Result<String, DesktopError> {

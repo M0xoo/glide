@@ -49,6 +49,31 @@ impl Stages {
         }
     }
 
+    /// Picking (see `crate::picker`): every stage takes the mouse, the main one the keys too
+    /// (Esc); else they're click-through again.
+    pub fn picking(&self, on: bool) {
+        for (i, h) in self.0.iter().enumerate() {
+            h.set_input(if on { OverlayInput::All } else { OverlayInput::None });
+            h.update(move |s, _| {
+                s.picking = on;
+                s.drag = None;
+            });
+            if i == 0 {
+                if on {
+                    h.request_keys();
+                    h.after_presented(|_, _, tx| tx.focus("pick", false));
+                } else {
+                    // On macOS releasing alone leaves the (invisible) stage the key window, eating
+                    // the user's typing; only a hide resigns it. Shown again once hidden.
+                    h.release_keys();
+                    h.hide();
+                    let again = h.clone();
+                    h.after_hidden(move |_, _| again.show());
+                }
+            }
+        }
+    }
+
     /// The engine's latest stage, to every display's layer.
     pub fn show(&self, stage: &Stage, paused: bool, avoid: Option<Rect>) {
         for h in &self.0 {
@@ -70,7 +95,8 @@ fn spec(name: &'static str) -> OverlaySpec<StageView> {
             // Below the panel's level: the stage never covers Glide's own panel.
             level: OverlayLevel::AboveStatus,
             exclude_from_capture: true,
-            keys: KeyPolicy::None,
+            // Keys only while picking (Esc lets go); never otherwise.
+            keys: KeyPolicy::OnDemand,
             input: OverlayInput::None,
             prewarm: false,
             ..Default::default()

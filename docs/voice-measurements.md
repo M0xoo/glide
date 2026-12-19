@@ -18,49 +18,26 @@ sent to the agent as a request. With Apple's voice processing on the mic input:
 The recognizer can still make out a few words in the faint echo left over (peaks around 0.004);
 the near-field rule below drops them.
 
-## Hear the person, not the room
+## Hear the person, not the room (removed)
 
-A TV across the room is not the Mac's audio, so echo cancellation can't remove it. Glide sent its
-lines ("Maybe now's not the best time, Detective.") to the agent. What tells the two apart is how
-much of the audio behind the words is loud (above 0.012 RMS), measured over the words themselves
-(each word's audio time from the recognizer), not their whole range, which runs back over
-whatever came before:
+Glide used to drop words that sounded like a TV across the room: hands-free, a recognized segment
+loud under 40% of its audio with a peak under 0.05 (`NEAR`, `NEAR_PEAK`), or words under 0.25 of
+the person's recent peak at either end of a segment (`FAR_SHARE`, `near_part`); quieter sound
+didn't keep their turn open. It was measured on synthetic voices (`say`) at an even level.
 
-| Source | Share loud | Peak |
-|---|---|---|
-| The user at the Mac, normal and leaning back, also over a playing video | 0.54–0.85 (0.48 before the word-span fix) | 0.03–0.13 |
-| A TV across the room, 19+ segments | 0.00–0.32 | ≤ 0.029 |
+A real user at a MacBook (2026-12-19, built-in mic, nobody else in the room) talks far less
+evenly: the last word of a sentence came out loud 0.21 of its audio with a peak of 0.036
+(" profile."), quietly said words peaked at 0.006–0.016 ("is", "to", "want"), the same as the TV.
+In two minutes, 10 of 109 recognized segments were dropped whole and 4 more cut at an end: "Go to
+my profile" went to the agent as "Go to my", "Remove, please type…" as "please type…". Losing the
+user's own words is far worse than now and then hearing a TV, so every word recognized is theirs
+now (echo cancellation still keeps the Mac's own audio out).
 
-Rule (glide-engine `NEAR`, `NEAR_PEAK`): hands-free, words are the user's if at least 40% of their
-audio is loud, or they peak at 0.05 or more. Overheard words never show, never hold Glide's next
-action and never go to the agent. Sound with no words of the user's holds an action at most
-1.5 s. Push-to-talk is never filtered.
-
-That rule judges a whole recognized segment, and fails when the TV is close to the person in time.
-In a fixed rig (`room_mix` in the e2e fixtures: the person at a normal level, a TV 10 dB down with
-a room's echo, before, after and under the person's words):
-
-- A lone TV word after the person ("that's") was loud 42% of its short span: over the bar.
-- A TV phrase running into the person's first word ("up to the… Open Safari") shared that word's peak.
-- The TV's sound crossed 0.012 RMS every few hundred ms, so the person's turn stayed open until
-  the TV paused: the request went to the agent 5.1 s after they stopped.
-
-Word by word, the two never overlap: the person's words peak 0.044–0.072, the TV's 0.006–0.016
-(at most 0.22 of the person's). The person leaning back is 0.35 of their normal peak. So, hands-free
-(glide-engine `FAR_SHARE`, `near_part`):
-
-- each settled word carries its own peak (the helper's `words`). Words under 0.25 of the person's
-  recent peak are someone else's, at either end of a segment; a segment with none left is dropped,
-  as is a stray little word left over ("the"). Words in the middle of the person's are never dropped;
-- the person's peak is learned from their words (hands-free only), fades with a 20 s half-life so
-  they can move away, and is capped at 0.1 (the loudest normal voice measured) so one shout doesn't
-  make their normal voice far;
-- sound counts as the person still talking only at 0.25 of their peak or more.
-
-Result (`scripts/e2e.sh app`, the whole app with the agent stubbed): the request goes out alone and
-exact in all three cases, 0.85–0.89 s after the person stops with the TV before or under them, and
-1.55 s (was 5.1 s) with the TV talking on after them. Since the early send (see
-[speed.md](speed.md)), 0.05–0.10 s in all three.
+Sound counts as the user talking above 0.006 RMS (was 0.012): through voice processing, silence
+is 0.0002–0.0006 and their quiet words start around 0.006. New words recognized count as talking
+too, however softly said. e2e `a_softly_said_ending_reaches_the_agent` (the end of a request
+16 dB down) fails on the old rule (sent "Remove the content and write." alone, before they were
+done) and passes now.
 
 ## Which recognizer
 

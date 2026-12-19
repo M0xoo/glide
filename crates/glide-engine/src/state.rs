@@ -77,16 +77,6 @@ pub struct State {
     pub last_voice_request: Option<Heard>,
     /// When an arrow key last went out (engine clock), by the user's word or the agent's act.
     pub arrow_ms: Option<u64>,
-    /// How loud the person at the Mac was lately (the peak RMS of their words) and when
-    /// (engine clock): what a voice across the room is measured against.
-    pub speaker_peak: f32,
-    pub speaker_peak_ms: u64,
-    /// What of the open hands-free turn already went to the agent, sent as soon as it was a
-    /// finished sentence (see `voice::send_early`).
-    pub sent_early: Vec<Early>,
-    /// The pause (by when its sound stopped, engine clock) the recognizer was last asked to
-    /// settle the words of.
-    pub settled_pause_ms: u64,
     /// How long this user pauses mid-thought (glide_core::pacing), and the waits that makes.
     pub pauses: glide_core::Pauses,
     pub pacing: glide_core::Pacing,
@@ -107,23 +97,6 @@ pub struct PendingPause {
     pub cut_ended_ms: Option<u64>,
     /// Words in the live turn when it began.
     pub words: usize,
-}
-
-/// A finished sentence of a hands-free turn that went to the agent before the turn ended.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Early {
-    /// The utterance it was said in.
-    pub u: u64,
-    /// The turn's settled pieces it covered (`from..from + pieces`): the others are still to send.
-    pub from: usize,
-    pub pieces: usize,
-    pub text: String,
-}
-
-impl Early {
-    pub fn covered(&self) -> std::ops::Range<usize> {
-        self.from..self.from + self.pieces
-    }
 }
 
 /// How long after an arrow key arrows count as in play.

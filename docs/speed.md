@@ -47,7 +47,13 @@ Before this round, Glide's own time on the same steps came from three things:
 - **Keys right after a click** still wait 30 ms: a click on another app's window brings it
   forward only once that app takes the mouse-down.
 
-## Voice: the agent starts while the user finishes
+## Voice: the agent starts while the user finishes (removed)
+
+Both of these were taken out after real use (2026-12-19). Finalizing at every 300 ms pause made
+the recognizer commit words without hearing what came next ("Rumo" for "remove", "Chronodan" for
+"Chrome") and end them with a full stop, so a pause mid-thought read as a finished sentence: the
+turn ended after the short sentence wait, and the half thought went to the agent on its own.
+A turn now goes to the agent once, when it ends, as in 0.5.0.
 
 - **Early send** (LiveKit Agents' "preemptive generation"). Hands-free, a finished sentence
   ("Open Safari.") goes to the agent as soon as the recognizer settles it, instead of after the

@@ -16,11 +16,10 @@
 
 use crate::inner::Inner;
 use crate::route;
-use crate::state::{Early, PendingPause, State, Talk};
+use crate::state::{PendingPause, State, Talk};
 use glide_core::{FeedKind, VoiceState};
 use glide_voice::apple::AppleSpeech;
-use glide_voice::{Loudness, Mic, VoiceEvent};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use glide_voice::{Mic, VoiceEvent};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,37 +28,19 @@ use std::time::Duration;
 const TAP: Duration = Duration::from_millis(250);
 /// Sound within this long counts as the user still talking (and holds Glide's next action).
 const SPEAKING_MS: u64 = 600;
-/// Input louder than this (RMS) counts as the user talking.
-const LOUD: f32 = 0.012;
-/// Hands-free, words count as the user's only if they were said at the Mac: loud for at least
-/// this share of their audio, or with a moment at least [`NEAR_PEAK`] loud. Measured (e2e
-/// `calibrate` and the room cases): a person at a MacBook 0.48–0.59 of the time loud, peaks
-/// 0.03–0.09; a TV across the room, 19 segments, at most 0.32 and 0.029, even when the
-/// recognizer makes out its words. Push-to-talk is never filtered: holding the key says it's
-/// for Glide.
-const NEAR: f32 = 0.4;
-const NEAR_PEAK: f32 = 0.05;
-/// Hands-free, once the person at the Mac has been heard: words, and sound, under this share
-/// of their peak are someone else's. Measured: the person leaning back 0.35 of their normal
-/// peak; a TV across the room, word by word, at most 0.22 of the person's.
-const FAR_SHARE: f32 = 0.25;
-/// How fast the person's measured loudness is forgotten (half-life): they may move away.
-const SPEAKER_HALF_LIFE_MS: f32 = 20_000.0;
-/// The most the person's loudness is taken to be: the loudest normal voice measured at the Mac
-/// (peaks 0.03–0.09). A shout ("Stop!") is louder, but says nothing about how they usually
-/// sound; measured against it, their next normal words would read as far.
-const SPEAKER_PEAK_MAX: f32 = 0.1;
+/// Input louder than this (RMS) counts as the user talking. Measured on a MacBook's built-in mic
+/// through voice processing: silence 0.0002–0.0006, a person's quietly said words from 0.006
+/// ("to", "is" at the end of a phrase), normal ones 0.02–0.07.
+const LOUD: f32 = 0.006;
 /// Hands-free, sound without words of the user's holds Glide's next action this long at most:
 /// enough to cover the moment before the first words are recognized, not a TV talking on.
 const SOUND_ONLY_MS: u64 = 1_500;
 /// The longest Glide holds an action for someone talking.
 const MAX_HOLD: Duration = Duration::from_secs(8);
-/// …or this long, while the turn whose first sentence went early is still being said.
-const MAX_HOLD_AFTER_EARLY: Duration = Duration::from_secs(30);
 
 /// Short words people say to Glide that a recognizer tends to turn into something else
 /// ("down arrow" → "Down, Hero"): given as hints so it hears them.
-const SAID_TO_GLIDE: &[&str] = &["up", "down", "left", "right", "up arrow", "down arrow", "left arrow", "right arrow", "keep going", "finish it", "stop", "continue"];
+const SAID_TO_GLIDE: &[&str] = &["up", "down", "left", "right", "up arrow", "down arrow", "left arrow", "right arrow", "keep going", "finish it", "stop", "continue", "remove", "delete"];
 
 /// Start the recognizer (in the background; it reports when ready).
 pub fn start(inner: &Arc<Inner>) {
@@ -195,9 +176,7 @@ pub fn user_talking(s: &State, now_ms: u64) -> bool {
 /// Hold a screen action while the user talks, so their words land first (up to a few seconds).
 pub fn wait_until_quiet(inner: &Inner) {
     let started = std::time::Instant::now();
-    // Part of what they're saying already went to the agent: the rest must land before it acts.
-    let most = |s: &State| if s.sent_early.iter().any(|e| Some(e.u) == s.utt) { MAX_HOLD_AFTER_EARLY } else { MAX_HOLD };
-    while inner.read(|s| user_talking(s, inner.now_ms()) && started.elapsed() < most(s)) {
+    while inner.read(|s| user_talking(s, inner.now_ms())) && started.elapsed() < MAX_HOLD {
         std::thread::sleep(Duration::from_millis(40));
     }
 }
@@ -210,11 +189,6 @@ fn begin(s: &mut State) {
     // Talking again before the last words settled: they still go, as their own turn.
     let unsent = std::mem::take(&mut s.transcript);
     if !unsent.is_empty() {
-        // What went early of them counts from where they start in the closing turn.
-        let before = s.closing.pieces();
-        if let Some(e) = s.sent_early.iter_mut().find(|e| Some(e.u) == s.utt) {
-            e.from += before;
-        }
         s.closing.append(unsent);
     }
     s.utt = None;
@@ -246,7 +220,11 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         VoiceEvent::Ready { .. } => {
             // App names are what people say that a recognizer gets wrong ("text edit").
             if let Some(rec) = inner.voice.get() {
-                let mut words = glide_desktop::apps::app_names();
+                let apps = glide_desktop::apps::app_names();
+                // "Chrome" too, not only "Google Chrome": the name people say.
+                let short: Vec<String> = apps.iter().filter_map(|a| glide_core::vocab::short_name(a)).map(str::to_string).collect();
+                let mut words = apps;
+                words.extend(short);
                 words.extend(SAID_TO_GLIDE.iter().map(|w| w.to_string()));
                 rec.set_context(&words);
             }
@@ -267,43 +245,12 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         }
         VoiceEvent::Listening { u } => inner.update(|s| s.utt = Some(u)),
         // Words of the live utterance show as they come; a closed turn's last words join it.
-        VoiceEvent::Partial { u, text, loudness } => inner.update(|s| {
-            if overheard(s, loudness) {
-                drop_guess(s, u);
-            } else {
-                if let Some(l) = loudness {
-                    heard_partial(s, l, now);
-                }
-                words(s, u, &text, false);
-            }
+        VoiceEvent::Partial { u, text, .. } => inner.update(|s| {
+            let before = word_count(&s.transcript.text());
+            words(s, u, &text, false);
+            still_talking(s, u, before, now);
         }),
-        VoiceEvent::Final { u, text, loudness, alts, words: pieces } => {
-            let dropped = inner.update(|s| {
-                if overheard(s, loudness) {
-                    drop_guess(s, u);
-                    return None;
-                }
-                match near_part(s, &text, &pieces, now) {
-                    None => {
-                        drop_guess(s, u);
-                        Some(text.clone())
-                    }
-                    Some(kept) if kept.trim() == text.trim() => {
-                        settled(s, u, &text, &alts);
-                        None
-                    }
-                    // Its other readings are of the whole, room and all: not of what's kept.
-                    Some(kept) => {
-                        settled(s, u, &kept, &[]);
-                        Some(format!("{text} → {kept}"))
-                    }
-                }
-            });
-            if let (Some(t), Some(what)) = (&inner.trace, dropped) {
-                t.voice("far", Some(&what), None);
-            }
-            send_early(inner, u);
-        }
+        VoiceEvent::Final { u, text, alts, .. } => inner.update(|s| settled(s, u, &text, &alts)),
         VoiceEvent::Ended { u, .. } => {
             if inner.read(|s| s.utt == Some(u)) {
                 finished(inner);
@@ -314,9 +261,6 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         VoiceEvent::Cancelled { .. } => {
             let again = inner.update(|s| {
                 s.transcript = Default::default();
-                // Only the cancelled utterance's: a turn still settling keeps what went of it.
-                let live = s.utt;
-                s.sent_early.retain(|e| Some(e.u) != live);
                 s.utt = None;
                 s.voice.text.clear();
                 s.voice.level = 0.0;
@@ -336,7 +280,6 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             s.utt = None;
             s.transcript = Default::default();
             s.closing = Default::default();
-            s.sent_early.clear();
             s.voice.hands_free = false;
             s.voice.state = VoiceState::Off;
             s.voice.text.clear();
@@ -346,7 +289,6 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         }
         VoiceEvent::Exited => inner.update(|s| {
             s.talk = Talk::Idle;
-            s.sent_early.clear();
             s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
         }),
         VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
@@ -361,6 +303,14 @@ fn settled(s: &mut State, u: u64, text: &str, alts: &[String]) {
     if live {
         s.voice.text = s.transcript.text();
         words_after_pause(s);
+    }
+}
+
+/// New words in the live turn say the user is still talking, however softly they said them:
+/// the pause that ends the turn counts from them too, not only from loud sound.
+fn still_talking(s: &mut State, u: u64, words_before: usize, now: u64) {
+    if s.utt == Some(u) && word_count(&s.transcript.text()) > words_before {
+        s.last_loud_ms = s.last_loud_ms.max(now);
     }
 }
 
@@ -380,19 +330,10 @@ fn words(s: &mut State, u: u64, text: &str, settled: bool) {
     }
 }
 
-/// Words the always-on mic picked up from across the room (a TV, people talking), not from
-/// someone at the Mac.
-/// Words without a loudness (a recognizer that doesn't report it) count as the user's.
-fn overheard(s: &State, loudness: Option<Loudness>) -> bool {
-    s.opened_hands_free && loudness.is_some_and(|l| l.loud < NEAR && l.peak < NEAR_PEAK)
-}
-
 /// The input level now: sound loud enough, and near enough, counts as the user talking.
 fn level(s: &mut State, rms: f32, now: u64) {
     s.voice.level = (rms * 8.0).min(1.0);
-    // Hands-free, a TV talking on after the person doesn't keep their turn open.
-    let far = s.opened_hands_free && rms < FAR_SHARE * speaker_peak(s, now);
-    if rms > LOUD && !far {
+    if rms > LOUD {
         let quiet = now.saturating_sub(s.last_loud_ms);
         if quiet >= glide_core::pacing::PAUSE_MIN_MS {
             learn_pause(s, quiet, now);
@@ -460,74 +401,6 @@ fn word_count(text: &str) -> usize {
 /// Speaking again this soon after a turn ended on a pause: it was cut off, not done.
 const CUT_OFF_WITHIN_MS: u64 = 1_200;
 
-/// A partial heard as the user's: clearly at the Mac, its level is known before the words settle.
-/// Hands-free only: holding the key, people lean into the mic, louder than they talk to it.
-fn heard_partial(s: &mut State, l: Loudness, now: u64) {
-    if s.opened_hands_free && l.peak >= NEAR_PEAK {
-        note_speaker(s, l.peak, now);
-    }
-}
-
-/// The person's recent peak, faded by how long ago it was (0 before they're heard).
-fn speaker_peak(s: &State, now_ms: u64) -> f32 {
-    let age = now_ms.saturating_sub(s.speaker_peak_ms) as f32;
-    s.speaker_peak * 0.5f32.powf(age / SPEAKER_HALF_LIFE_MS)
-}
-
-fn note_speaker(s: &mut State, peak: f32, now_ms: u64) {
-    s.speaker_peak = speaker_peak(s, now_ms).max(peak.min(SPEAKER_PEAK_MAX));
-    s.speaker_peak_ms = now_ms;
-}
-
-/// Little words a voice across the room leaves behind when its words run into the person's.
-const STRAYS: &[&str] = &["the", "a", "an", "to", "and", "of", "uh", "um", "oh", "so", "but"];
-
-/// What of a settled result the person at the Mac said, hands-free: its words measured against
-/// the person's loudness (or the loudest of its own words), with the quiet ones at either end
-/// dropped: a voice across the room runs into the person's words before or after them, never
-/// in the middle. `None`: none of it was theirs.
-fn near_part(s: &mut State, text: &str, pieces: &[(String, f32)], now_ms: u64) -> Option<String> {
-    if !s.opened_hands_free || pieces.is_empty() {
-        return Some(text.to_string());
-    }
-    let loudest = pieces.iter().map(|p| p.1).fold(0.0, f32::max);
-    // Nothing measured (the helper couldn't time its words): the text stands.
-    if loudest <= 0.0 {
-        return Some(text.to_string());
-    }
-    let bar = FAR_SHARE * speaker_peak(s, now_ms).max(loudest);
-    let mut first = pieces.iter().position(|p| p.1 >= bar)?;
-    let mut last = pieces.iter().rposition(|p| p.1 >= bar)?;
-    // A piece the helper couldn't measure (peak 0: a comma, audio it no longer holds) goes with
-    // the words it's next to: ", and" is theirs, not a quiet voice from across the room.
-    while first > 0 && pieces[first - 1].1 <= 0.0 {
-        first -= 1;
-    }
-    while last + 1 < pieces.len() && pieces[last + 1].1 <= 0.0 {
-        last += 1;
-    }
-    let kept: String = pieces[first..=last].iter().map(|(w, _)| w.as_str()).collect();
-    let trimmed = first > 0 || last + 1 < pieces.len();
-    let only_strays = kept.split_whitespace().all(|w| STRAYS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str()));
-    if trimmed && only_strays {
-        return None;
-    }
-    let peak = pieces[first..=last].iter().map(|p| p.1).fold(0.0, f32::max);
-    note_speaker(s, peak, now_ms);
-    // Spacing the dropped words carried goes with them.
-    Some(if first > 0 { kept.trim_start().to_string() } else { kept })
-}
-
-/// Overheard words are not the user's: forget the recognizer's guess of them.
-fn drop_guess(s: &mut State, u: u64) {
-    let live = s.utt == Some(u);
-    let t = if live { &mut s.transcript } else { &mut s.closing };
-    t.guess("");
-    if live {
-        s.voice.text = s.transcript.text();
-    }
-}
-
 /// Hands-free: has the speaker paused long enough, for what they've said, to end the turn?
 fn turn_over(s: &State, now_ms: u64) -> bool {
     s.talk == Talk::HandsFree
@@ -549,16 +422,10 @@ fn close_turn(s: &mut State) {
 
 /// A hands-free turn has settled its last words (the mic is already on the next one): send it.
 fn turn_settled(inner: &Arc<Inner>) {
-    let (readings, arrows, early) = inner.update(|s| {
-        // The closing turn's words are all of an utterance that isn't the live one.
-        let live = s.utt;
-        let early = take_early(s, |u| Some(u) != live);
-        let covered: Vec<_> = early.iter().map(Early::covered).collect();
-        (s.closing.except(&covered).readings(), s.arrows_in_play(inner.now_ms()), early.last().cloned())
-    });
+    let (readings, arrows) = inner.read(|s| (s.closing.readings(), s.arrows_in_play(inner.now_ms())));
     let text = understood(inner, &readings, arrows);
-    if let Some(rest) = still_to_send(early.as_ref(), &text, arrows).filter(|t| worth_sending(t, true, arrows)) {
-        submit_after_early(inner, &rest);
+    if worth_sending(&text, true, arrows) {
+        route::submit(inner, &text);
     }
     // Cleared only now, so an action held for the speaker resumes once the words are noted.
     inner.update(|s| s.closing = Default::default());
@@ -568,16 +435,14 @@ fn turn_settled(inner: &Arc<Inner>) {
 fn finished(inner: &Arc<Inner>) {
     // Words go to the router while the voice still reads as Finishing, so an action held for
     // the speaker only resumes once the words are noted (and the revision gate catches it).
-    let (readings, early) = inner.update(|s| {
-        let live = s.utt.take();
-        let early = take_early(s, |u| Some(u) == live);
-        let covered: Vec<_> = early.iter().map(Early::covered).collect();
-        (std::mem::take(&mut s.transcript).except(&covered).readings(), early.last().cloned())
+    let readings = inner.update(|s| {
+        s.utt = None;
+        std::mem::take(&mut s.transcript).readings()
     });
     let (hands_free, arrows) = inner.read(|s| (s.opened_hands_free, s.arrows_in_play(inner.now_ms())));
     let text = understood(inner, &readings, arrows);
-    if let Some(rest) = still_to_send(early.as_ref(), &text, arrows).filter(|t| worth_sending(t, hands_free, arrows)) {
-        submit_after_early(inner, &rest);
+    if worth_sending(&text, hands_free, arrows) {
+        route::submit(inner, &text);
     }
     let again = inner.update(|s| {
         s.voice.text.clear();
@@ -587,91 +452,6 @@ fn finished(inner: &Arc<Inner>) {
     if again {
         restart(inner);
     }
-}
-
-/// Hands-free, a finished sentence ("Open Safari.") goes to the agent as soon as the recognizer
-/// settles it, not after the pause that ends the turn (~1.1 s): the agent thinks while Glide
-/// listens on, as voice agents do (LiveKit's preemptive generation). It can't act before the
-/// turn ends (screen actions wait while the user's turn is open), and anything said after goes
-/// to it as its own message, so an action planned without those words is held and re-planned.
-fn send_early(inner: &Arc<Inner>, u: u64) {
-    let now = inner.now_ms();
-    let ready = inner.read(|s| {
-        let ok = s.talk == Talk::HandsFree
-            && s.opened_hands_free
-            && s.utt == Some(u)
-            && !s.sent_early.iter().any(|e| e.u == u)
-            && !s.phase.is_busy()
-            && s.transcript.is_settled();
-        ok.then(|| (s.transcript.readings(), s.transcript.pieces(), s.arrows_in_play(now)))
-    });
-    let Some((readings, pieces, arrows)) = ready else { return };
-    let text = understood(inner, &readings, arrows);
-    if !complete(&text, arrows) || !worth_sending(&text, true, arrows) {
-        return;
-    }
-    inner.update_quiet(|s| {
-        s.sent_early.push(Early { u, from: 0, pieces, text: text.clone() });
-        false
-    });
-    if let Some(t) = &inner.trace {
-        t.voice("early", Some(&text), None);
-    }
-    // Off the voice thread: handing it over may wait on the session or a screen read, and the
-    // user is still talking (their sound levels must keep coming in to tell when they stop).
-    EARLY_IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-    let inner = inner.clone();
-    std::thread::spawn(move || {
-        route::submit(&inner, &text);
-        EARLY_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
-    });
-}
-
-/// Early sentences still being handed to the agent.
-static EARLY_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
-
-/// The rest of a turn goes after what went of it early, never before.
-fn submit_after_early(inner: &Arc<Inner>, text: &str) {
-    // As long as it takes: were the rest to go first, or both to start a session, one would be lost.
-    while EARLY_IN_FLIGHT.load(Ordering::SeqCst) > 0 {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    route::submit(inner, text);
-}
-
-/// The early sentences of the utterances `which` picks, no longer pending.
-fn take_early(s: &mut State, which: impl Fn(u64) -> bool) -> Vec<Early> {
-    let (taken, kept) = std::mem::take(&mut s.sent_early).into_iter().partition(|e| which(e.u));
-    s.sent_early = kept;
-    taken
-}
-
-/// A thought said to its end: a sentence, a command, an arrow key (not "open Safari and…").
-fn complete(text: &str, arrows_in_play: bool) -> bool {
-    let t = text.trim();
-    (t.ends_with(['.', '!', '?']) || glide_core::arrows_meant(t, arrows_in_play)) && glide_core::turn_ends_after_ms_with(t, arrows_in_play) <= EARLY_UP_TO_MS
-}
-
-/// Turns that end after a pause this short or shorter are complete as said.
-const EARLY_UP_TO_MS: u64 = 1_100;
-
-/// What to send of the words said after what went `early` (`rest`, understood on its own).
-/// Mid-game, "Down." went early and "Twice." followed: the one more press it adds.
-fn still_to_send(early: Option<&Early>, rest: &str, arrows_in_play: bool) -> Option<String> {
-    let rest = rest.trim();
-    if rest.is_empty() {
-        return None;
-    }
-    let Some(early) = early else { return Some(rest.to_string()) };
-    if arrows_in_play && glide_core::spoken_arrows(rest).is_none() {
-        let (before, all) = (glide_core::spoken_arrows(&early.text), glide_core::spoken_arrows(&format!("{} {rest}", early.text)));
-        if let (Some(before), Some(all)) = (before, all) {
-            if all.len() > before.len() && all.starts_with(&before) {
-                return Some(all[before.len()..].join(" "));
-            }
-        }
-    }
-    Some(rest.to_string())
 }
 
 /// What was said, as it goes on: the recognizer's reading (or one of its others) that best
@@ -797,9 +577,13 @@ fn worth_sending(text: &str, hands_free: bool, arrows_in_play: bool) -> bool {
     if text.split_whitespace().count() >= 2 {
         return true;
     }
-    // A lone word is kept only if it means something said alone: a command, an arrow key.
-    means_something(text)
+    // A lone word is an answer or a name ("Close", "Chrome"), unless it's a filler.
+    let word = text.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    !LONE_FILLERS.contains(&word.as_str())
 }
+
+/// Sounds people make between thoughts, not words for Glide.
+const LONE_FILLERS: &[&str] = &["um", "uh", "hmm", "hm", "mm", "mhm", "ah", "oh", "er", "erm", "huh", "uhm"];
 
 /// Back to idle, or to listening when hands-free. Returns whether to reopen the mic.
 fn after_utterance(s: &mut State) -> bool {
@@ -818,19 +602,6 @@ fn restart(inner: &Inner) {
     }
 }
 
-/// Silence this long after speech: ask for the words so far, settled.
-const SETTLE_AFTER_MS: u64 = 300;
-
-/// Hands-free, the speaker has just paused (once per pause): time to have the recognizer settle
-/// their words, so a finished sentence can go to the agent at once (see `send_early`).
-fn pause_to_settle(s: &State, now_ms: u64) -> bool {
-    s.talk == Talk::HandsFree
-        && s.voice.state == VoiceState::Listening
-        && s.utt.is_some()
-        && s.last_loud_ms > s.settled_pause_ms
-        && now_ms.saturating_sub(s.last_loud_ms) >= SETTLE_AFTER_MS
-}
-
 /// Hands-free: end the turn once the speaker has paused for as long as their words call for
 /// ([`glide_core::turn_ends_after_ms`]). The mic stays open for what they say next.
 fn endpoint(inner: &Arc<Inner>) {
@@ -838,13 +609,8 @@ fn endpoint(inner: &Arc<Inner>) {
         std::thread::sleep(Duration::from_millis(40));
         let now = inner.now_ms();
         let mut heard = None;
-        let mut settle = false;
         let mut unsaved = None;
         inner.update_quiet(|s| {
-            settle = pause_to_settle(s, now);
-            if settle {
-                s.settled_pause_ms = s.last_loud_ms;
-            }
             let over = turn_over(s, now);
             if over {
                 let text = s.transcript.text();
@@ -864,11 +630,6 @@ fn endpoint(inner: &Arc<Inner>) {
                 t.voice("pacing", Some(&format!("{pacing:?}")), None);
             }
             crate::learning::save_pauses(inner.support_dir.clone(), text);
-        }
-        if settle {
-            if let Some(rec) = inner.voice.get() {
-                rec.settle();
-            }
         }
         let cut = heard;
         if let Some((text, quiet_ms)) = cut {
@@ -893,45 +654,75 @@ mod tests {
         s
     }
 
-    /// What the event pump does with recognized words.
-    fn heard(s: &mut State, text: &str, settled: bool, loud: f32, peak: f32) {
-        if overheard(s, Some(Loudness { loud, peak })) {
-            drop_guess(s, 1);
-        } else {
-            words(s, 1, text, settled);
-        }
-    }
 
     fn readings(r: &[&str]) -> Vec<String> {
         r.iter().map(|s| s.to_string()).collect()
     }
 
+    /// One settled piece as the helper reported it: text, loud share, peak, each word's peak.
+    type Piece = (&'static str, f32, f32, &'static [(&'static str, f32)]);
+
+    /// The user's own words, recorded at their Mac (2026-12-19, built-in mic, nobody else in the
+    /// room), fed through the event pump as the helper reported them: every word must reach the
+    /// agent. The quiet ends of sentences (" profile.": loud 0.21 of its audio, peak 0.036) and
+    /// quietly said words ("to ": peak 0.008) were dropped as a voice from across the room.
     #[test]
-    fn a_pause_asks_once_for_the_words_so_far() {
-        let mut s = hands_free();
-        s.last_loud_ms = 1_000;
-        assert!(!pause_to_settle(&s, 1_200), "still within the word");
-        assert!(pause_to_settle(&s, 1_300));
-        s.settled_pause_ms = s.last_loud_ms;
-        assert!(!pause_to_settle(&s, 1_400), "once per pause");
-        s.last_loud_ms = 2_000;
-        assert!(pause_to_settle(&s, 2_350), "the next pause asks again");
+    fn every_word_the_user_says_at_the_mac_is_kept() {
+        let said: &[(&str, &[Piece])] = &[
+            ("Go to my profile.", &[
+                ("Go to", 1.0, 0.0651, &[("Go", 0.0651), (" to", 0.0370)]),
+                (" my", 1.0, 0.0370, &[(" my", 0.0370)]),
+                (" profile.", 0.213, 0.0362, &[(" profile.", 0.0362)]),
+            ]),
+            ("Remove, please type what I'm saying, type clothes.", &[
+                ("Remove, please", 0.353, 0.0749, &[("Remove,", 0.0207), (" please", 0.0749)]),
+                (" type what I'm", 1.0, 0.0926, &[(" type", 0.0926), (" what", 0.0405), (" I'm", 0.0479)]),
+                (" saying, type", 0.579, 0.0524, &[(" saying,", 0.0479), (" type", 0.0524)]),
+                (" clothes.", 1.0, 0.0678, &[(" clothes.", 0.0678)]),
+            ]),
+            ("Type what I'm gonna say right now. Okay? Say okay.", &[
+                ("Type what", 0.701, 0.0537, &[("Type", 0.0537), (" what", 0.0511)]),
+                (" I'm gonna say right", 0.663, 0.0263, &[(" I'm", 0.0208), (" gonna", 0.0263), (" say", 0.0263), (" right", 0.0164)]),
+                (" now.", 0.026, 0.0136, &[(" now.", 0.0136)]),
+                (" Okay?", 0.840, 0.0305, &[(" Okay?", 0.0305)]),
+                (" Say okay.", 0.673, 0.0389, &[(" Say ", 0.0389), ("okay.", 0.0304)]),
+            ]),
+            ("This is the word I want to say.", &[
+                ("This is the ", 0.813, 0.0413, &[("This ", 0.0344), ("is ", 0.0344), ("the ", 0.0413)]),
+                ("word ", 0.114, 0.0413, &[("word ", 0.0413)]),
+                ("I ", 0.801, 0.0271, &[("I ", 0.0271)]),
+                ("want ", 0.082, 0.0160, &[("want ", 0.0160)]),
+                ("to say.", 0.598, 0.0240, &[("to ", 0.0081), ("say.", 0.0240)]),
+            ]),
+        ];
+        let dir = std::env::temp_dir().join(format!("glide-near-{}", std::process::id()));
+        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), dir.clone()));
+        for (u, (whole, pieces)) in (1..).zip(said.iter()) {
+            inner.update_quiet(|s| {
+                *s = hands_free();
+                s.opened_hands_free = true;
+                s.utt = Some(u);
+                false
+            });
+            for (text, loud, peak, words) in pieces.iter() {
+                let words = words.iter().map(|(w, p)| (w.to_string(), *p)).collect();
+                let loudness = Some(glide_voice::Loudness { loud: *loud, peak: *peak });
+                on_event(&inner, VoiceEvent::Final { u, text: text.to_string(), loudness, alts: vec![], words });
+            }
+            assert_eq!(inner.read(|s| s.transcript.text()), *whole);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A word said on its own goes to the agent: "Close" was the answer to what to type.
     #[test]
-    fn a_finished_sentence_goes_early_and_only_whats_new_follows() {
-        assert!(complete("Open Safari.", false));
-        assert!(complete("What's on my calendar today?", false));
-        assert!(!complete("Open Safari and", false), "unfinished: wait for the rest");
-        assert!(!complete("Open Safari, and…", false));
-        assert!(!complete("open safari", false), "no full stop: not sure it's over");
-        assert!(complete("Down.", true));
-        let early = |text: &str| Early { u: 1, from: 0, pieces: 1, text: text.into() };
-        assert_eq!(still_to_send(None, "Open Safari.", false), Some("Open Safari.".into()));
-        assert_eq!(still_to_send(Some(&early("Open Safari.")), "", false), None, "nothing after it");
-        assert_eq!(still_to_send(Some(&early("Open Safari.")), "And search for the weather.", false), Some("And search for the weather.".into()));
-        assert_eq!(still_to_send(Some(&early("Down.")), "Twice.", true), Some("down".into()), "one more press");
-        assert_eq!(still_to_send(Some(&early("Down.")), "Left.", true), Some("Left.".into()));
+    fn a_lone_word_is_sent() {
+        for w in ["Close.", "Remove", "Chrome."] {
+            assert!(worth_sending(w, true, false), "{w}");
+        }
+        for w in ["Um.", "Hmm", "uh"] {
+            assert!(!worth_sending(w, true, false), "{w}: a filler");
+        }
     }
 
     #[test]
@@ -1075,127 +866,6 @@ mod tests {
     }
 
     #[test]
-    fn a_voice_across_the_room_is_not_the_user() {
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        // Measured TV segments: up to 0.32 loud, peaks up to 0.029.
-        heard(&mut s, "Maybe now's not the", false, 0.2, 0.02);
-        heard(&mut s, "Maybe now's not the best time, Detective.", true, 0.32, 0.029);
-        assert!(s.transcript.is_empty(), "the TV's words are dropped: {:?}", s.transcript.text());
-        assert!(!user_talking(&s, 10_000), "and don't hold Glide's next action");
-    }
-
-    fn piece(text: &str, peaks: &[f32]) -> Vec<(String, f32)> {
-        let words: Vec<&str> = text.split_inclusive(' ').collect();
-        assert_eq!(words.len(), peaks.len());
-        words.into_iter().zip(peaks).map(|(w, p)| (w.to_string(), *p)).collect()
-    }
-
-    #[test]
-    fn a_tv_running_into_the_users_words_is_cut_off() {
-        // Measured (e2e room rig): the person's words peak 0.044–0.072, the TV's 0.006–0.016.
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        let user = piece("Open Safari and search ", &[0.066, 0.065, 0.068, 0.057]);
-        assert_eq!(near_part(&mut s, "Open Safari and search ", &user, 1_000).as_deref(), Some("Open Safari and search "));
-        // After them: one TV word, loud enough on its own share (0.42) but far below them.
-        assert_eq!(near_part(&mut s, "that's ", &piece("that's ", &[0.0121]), 2_000), None);
-        // Under the start of their words: the TV's words at the front go.
-        let mixed = piece("up to the Open Safari.", &[0.0095, 0.0095, 0.0095, 0.0437, 0.0657]);
-        assert_eq!(near_part(&mut s, "up to the Open Safari.", &mixed, 3_000).as_deref(), Some("Open Safari."));
-        // A little word left over from the TV is dropped with it.
-        assert_eq!(near_part(&mut s, "up to the...", &piece("up to the...", &[0.0095, 0.0095, 0.0661]), 3_000), None);
-    }
-
-    #[test]
-    fn an_unmeasured_comma_stays_with_the_users_words() {
-        // Measured (e2e, a pause mid-request): ", and" came as [",", 0] and [" and", 0.06]; the
-        // comma was trimmed as quiet, the "and" left was taken for a stray, and the segment lost.
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        note_speaker(&mut s, 0.066, 1_000);
-        let pieces = vec![(",".to_string(), 0.0), (" and".to_string(), 0.0599)];
-        assert_eq!(near_part(&mut s, ", and", &pieces, 2_000).as_deref(), Some(", and"));
-    }
-
-    #[test]
-    fn the_user_leaning_back_is_still_heard() {
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        near_part(&mut s, "Open TextEdit.", &piece("Open TextEdit.", &[0.085, 0.08]), 1_000);
-        // Measured: leaning back, 0.030 against 0.085 normally.
-        let back = piece("and write a note", &[0.03, 0.028, 0.03, 0.029]);
-        assert_eq!(near_part(&mut s, "and write a note", &back, 4_000).as_deref(), Some("and write a note"));
-        // A soft word in the middle of theirs stays: only the ends are trimmed.
-        let soft = piece("search for the weather", &[0.06, 0.01, 0.06, 0.06]);
-        assert_eq!(near_part(&mut s, "search for the weather", &soft, 5_000).as_deref(), Some("search for the weather"));
-    }
-
-    #[test]
-    fn the_persons_level_fades_so_they_can_move_away() {
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        note_speaker(&mut s, 0.08, 0);
-        assert!((speaker_peak(&s, 20_000) - 0.04).abs() < 1e-4, "half after 20 s");
-        // A minute later, quieter from across the desk: theirs again.
-        let far = piece("open mail", &[0.012, 0.013]);
-        assert_eq!(near_part(&mut s, "open mail", &far, 60_000).as_deref(), Some("open mail"));
-        // Without word timings, the text stands.
-        assert_eq!(near_part(&mut s, "Open Mail.", &[], 60_000).as_deref(), Some("Open Mail."));
-    }
-
-    #[test]
-    fn a_shout_does_not_make_the_users_normal_voice_far() {
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        near_part(&mut s, "Open Mail. ", &piece("Open Mail. ", &[0.066, 0.06]), 1_000);
-        // "Stop!": the loudest the person ever is (and its partial on the way).
-        note_speaker(&mut s, 0.2, 2_000);
-        assert_eq!(near_part(&mut s, "Stop!", &piece("Stop!", &[0.2]), 2_000).as_deref(), Some("Stop!"));
-        // A few seconds on, in their normal voice, trailing off at the end.
-        let normal = piece("open mail and reply to Sam", &[0.05, 0.045, 0.04, 0.038, 0.036, 0.034]);
-        assert_eq!(near_part(&mut s, "open mail and reply to Sam", &normal, 5_000).as_deref(), Some("open mail and reply to Sam"));
-        // And their voice, sample by sample, still keeps the turn open.
-        level(&mut s, 0.03, 5_100);
-        assert_eq!(s.last_loud_ms, 5_100, "their normal voice counts as talking");
-    }
-
-    #[test]
-    fn push_to_talk_is_not_measured_against_hands_free() {
-        // Holding the key, close to the mic: loud partials.
-        let mut s = State { talk: Talk::Held { since: std::time::Instant::now() }, ..Default::default() };
-        s.opened_hands_free = false;
-        heard_partial(&mut s, Loudness { loud: 0.9, peak: 0.3 }, 1_000);
-        assert_eq!(speaker_peak(&s, 1_000), 0.0, "push-to-talk doesn't set the hands-free reference");
-        level(&mut s, 0.03, 1_100);
-        assert_eq!(s.last_loud_ms, 1_100);
-    }
-
-    #[test]
-    fn words_without_their_own_loudness_stand() {
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        note_speaker(&mut s, 0.06, 0);
-        // The helper couldn't time a word: it reports no level for it.
-        assert_eq!(near_part(&mut s, "Open Mail.", &[("Open Mail.".into(), 0.0)], 1_000).as_deref(), Some("Open Mail."));
-    }
-
-    #[test]
-    fn the_user_at_the_mac_is_heard_even_with_a_tv_on() {
-        let mut s = hands_free();
-        s.opened_hands_free = true;
-        // Measured: the user's normal voice 0.59 / 0.085, leaning back 0.48 / 0.030.
-        heard(&mut s, "Open TextEdit", false, 0.59, 0.085);
-        heard(&mut s, "Open TextEdit.", true, 0.59, 0.085);
-        heard(&mut s, "Case closed", false, 0.1, 0.01); // the TV, after
-        assert_eq!(s.transcript.text(), "Open TextEdit.");
-        heard(&mut s, "and write a note", false, 0.48, 0.03);
-        assert_eq!(s.transcript.text(), "Open TextEdit. and write a note");
-        heard(&mut s, "Hello?", true, 0.2, 0.09); // short but loud: still them
-        assert_eq!(s.transcript.text(), "Open TextEdit. Hello?");
-    }
-
-    #[test]
     fn sound_alone_holds_actions_only_briefly() {
         let mut s = hands_free();
         s.transcript = Default::default();
@@ -1211,7 +881,7 @@ mod tests {
     #[test]
     fn push_to_talk_keeps_quiet_words() {
         let mut s = State { talk: Talk::Held { since: std::time::Instant::now() }, utt: Some(1), ..Default::default() };
-        heard(&mut s, "open notes", true, 0.1, 0.01);
+        words(&mut s, 1, "open notes", true);
         assert_eq!(s.transcript.text(), "open notes");
     }
 

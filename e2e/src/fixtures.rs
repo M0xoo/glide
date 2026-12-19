@@ -69,14 +69,6 @@ pub fn music_with_speech() -> PathBuf {
     path
 }
 
-/// What a TV across the room says, in two voices, for the room cases.
-pub const TV_SPEECH: [&str; 2] = [
-    "Coming up after the break, the latest from the markets and a look at tomorrow's forecast.",
-    "And that's why the council decided to postpone the vote until next month.",
-];
-/// The person's request in the room cases.
-pub const ROOM_REQUEST: &str = "Open Safari and search for the weather in Lisbon.";
-
 /// How long a recording is, in ms.
 pub fn duration_ms(path: &std::path::Path) -> u64 {
     let out = Command::new("ffprobe")
@@ -88,52 +80,34 @@ pub fn duration_ms(path: &std::path::Path) -> u64 {
     (secs * 1000.0) as u64
 }
 
-/// The person at the Mac and a TV across the room, as the mic hears them: the person at a
-/// normal speaking level, the TV 10 dB down with the echo of a room (as measured, its peaks up
-/// to a third of the person's). `tv_at_ms`/`user_at_ms`: when each starts. Ends with 1.5 s of
-/// quiet.
-pub fn room_mix(name: &str, tv: usize, tv_at_ms: u64, user_at_ms: u64) -> PathBuf {
-    let path = dir().join(format!("room-{name}.wav"));
-    if !path.exists() {
-        let user = speech("room-user", "Samantha", ROOM_REQUEST);
-        let tv_clip = speech(&format!("room-tv{tv}"), ["Daniel", "Karen"][tv], TV_SPEECH[tv]);
-        let graph = format!(
-            "[0]aecho=0.8:0.7:40|70:0.4|0.25,volume=-20dB,adelay={tv_at_ms}[t];[1]volume=-10dB,adelay={user_at_ms}[u];\
-             [t][u]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=1.5"
-        );
-        let status = Command::new("ffmpeg")
-            .args(["-loglevel", "error", "-y", "-i"])
-            .arg(&tv_clip)
-            .arg("-i")
-            .arg(&user)
-            .args(["-filter_complex", &graph, "-ac", "1", "-ar", "48000"])
-            .arg(&path)
-            .status()
-            .expect("ffmpeg (brew install ffmpeg)");
-        assert!(status.success(), "ffmpeg failed");
-    }
-    path
-}
-
-/// The room request said in two parts with a pause between ("Open Safari", 0.8 s, "and search
+/// A request said in two parts with a pause between ("Open Safari", 0.8 s, "and search
 /// for the weather in Lisbon."), as people do mid-thought. Returns the clip and when the second
 /// part ends, in ms into it.
 pub fn paused_request(pause_ms: u64) -> (PathBuf, u64) {
-    two_parts("paused-request", ("pause-a", "Open Safari"), ("pause-b", "and search for the weather in Lisbon."), pause_ms)
+    two_parts("paused-request", ("pause-a", "Open Safari"), ("pause-b", "and search for the weather in Lisbon."), pause_ms, 0)
 }
 
 /// A thought trailing off and taken up again: "Open Safari and look up the", `pause_ms` of
 /// quiet, "weather in Lisbon." Returns the clip and when the second part ends, in ms into it.
 pub fn trailing_request(pause_ms: u64) -> (PathBuf, u64) {
-    two_parts("trailing-request", ("trail-a", "Open Safari and look up the"), ("trail-b", "weather in Lisbon."), pause_ms)
+    two_parts("trailing-request", ("trail-a", "Open Safari and look up the"), ("trail-b", "weather in Lisbon."), pause_ms, 0)
 }
 
-fn two_parts(name: &str, a: (&str, &str), b: (&str, &str), pause_ms: u64) -> (PathBuf, u64) {
+/// A request whose end is said softly, as people's voices drop at the end of a sentence:
+/// "Remove the content and write", 300 ms, "this is a new note." 16 dB down (measured at a
+/// MacBook: the user's last words peaked at a fifth to a third of their first). Returns the
+/// clip and when it ends, in ms into it.
+pub fn soft_ending_request() -> (PathBuf, u64) {
+    two_parts("soft-ending", ("soft-a", "Remove the content and write"), ("soft-b", "this is a new note."), 300, 16)
+}
+
+/// `softer_db`: how much more quietly the second part is said.
+fn two_parts(name: &str, a: (&str, &str), b: (&str, &str), pause_ms: u64, softer_db: u32) -> (PathBuf, u64) {
     let first = speech(a.0, "Samantha", a.1);
     let second = speech(b.0, "Samantha", b.1);
-    let path = dir().join(format!("{name}-{pause_ms}-{:08x}.wav", said_hash(a.1, b.1)));
+    let path = dir().join(format!("{name}-{pause_ms}-{softer_db}-{:08x}.wav", said_hash(a.1, b.1)));
     if !path.exists() {
-        let graph = format!("[0]volume=-10dB[a];[1]volume=-10dB,adelay={}[b];[a][b]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=1.5", duration_ms(&first) + pause_ms);
+        let graph = format!("[0]volume=-10dB[a];[1]volume=-{}dB,adelay={}[b];[a][b]amix=inputs=2:normalize=0:duration=longest,apad=pad_dur=1.5", 10 + softer_db, duration_ms(&first) + pause_ms);
         let status = Command::new("ffmpeg")
             .args(["-loglevel", "error", "-y", "-i"])
             .arg(&first)

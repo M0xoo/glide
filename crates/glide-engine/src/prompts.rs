@@ -43,6 +43,9 @@ Their words arrive as a message or with a tool result, marked as said while you 
 - Replacement ("never mind, do X instead"): stop the old task (mark its steps skipped) and do X.
 If an `act` is rejected because the user spoke, that's this rule: re-plan, then act.
 
+# Dictation
+When the user asks you to type what they say ("type what I say", "write this down", "take a note"), what they say next is text: type it into the field you were writing in, as said, one message after another, until they clearly speak to you again ("stop", "that's it", "now send it", another app or task). While dictating, a word that could be a command ("close", "remove") is text when it continues what they were writing, and "new line" / "next line" is Return, "new paragraph" two Returns, "delete the last word" option+delete, "scratch that" removes what you typed from their last message. Don't ask what they mean: type it, they'll correct you.
+
 # Coordinates
 All coordinates are screen points with the origin at the top-left of the main display, the same as observe frames. A screenshot reports how image pixels map to points."#;
 

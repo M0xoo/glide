@@ -33,10 +33,9 @@ on [Rune](https://github.com/anomalyco/rune).
   to talk. Speech is recognized on your Mac. Glide waits for you to finish your thought before
   acting: a pause after "open Safari and…" doesn't send half an instruction. While you talk,
   Glide holds its next action, so it never clicks something you're telling it not to.
-- **It hears you, not your Mac or your room.** What the Mac plays (a video, music, a call) is
-  cancelled out of the mic, and hands-free, words count only when they were said at the Mac: a
-  TV or people talking across the room never become a request. The numbers behind it are in
-  [docs/voice-measurements.md](docs/voice-measurements.md).
+- **It hears you, not your Mac.** What the Mac plays (a video, music, a call) is cancelled out
+  of the mic, and every word you say counts, the softly said ones too. The numbers behind it are
+  in [docs/voice-measurements.md](docs/voice-measurements.md).
 - **It learns how you're heard.** Say "no, I said Figma" after it heard "sigma", and from then
   on "sigma" is Figma, without asking the model. The words it learned are in the menu bar
   (edit or forget them), and stay on your Mac. It learns how long you pause mid-thought too, so
@@ -45,7 +44,7 @@ on [Rune](https://github.com/anomalyco/rune).
 - **It remembers what you tell it.** Say "when I say the stash I mean my Reports folder" once, and
   "put it in the stash" works in every session after. What it keeps is a short list in the menu
   bar, for you to read, edit or forget.
-- **Quick on its feet.** It starts on your first sentence while you finish the next, and waits for
+- **Quick on its feet.** It waits for
   the screen to settle instead of for a fixed time, so a step costs about the model's answer
   and little more. The numbers are in [docs/speed.md](docs/speed.md).
 - **Corrections land where they belong.** "No, Tuesday", "also a window seat" and "forget the
@@ -200,9 +199,9 @@ swift scripts/icons.swift app/assets    # redraw the app and menu-bar icons
 ### End-to-end tests
 
 `scripts/e2e.sh` runs Glide on your Mac with the real mic, the real speakers and the real app,
-and checks it hears you and nothing else: a video or music playing on the Mac, people or a TV
-talking across the room (a fixed mix of a person and a TV before, after and under their words must
-go to the agent as the person's words alone, within 2.5 s). It also checks that a request said over a playing video reaches the
+and checks it hears you whole and nothing else: a video or music playing on the Mac stays out, a
+request said in two parts with a pause, or with its end said softly, goes to the agent as one
+request with every word. It also checks that a request said over a playing video reaches the
 agent once, intact, and that an older Glide updates itself from its menu to the latest release
 (and a Glide it can't write to stays as it was). In these, Claude is replaced by a stub that only
 records, so nothing happens on screen. Each case logs its measurements (word error rate, how loud each heard segment was,

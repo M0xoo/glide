@@ -1,8 +1,7 @@
 // glide-voice: on-device streaming speech-to-text for Glide (Apple SpeechAnalyzer).
 //
 // Glide runs this inside its app bundle and talks to it over pipes:
-//   stdin  (one command a line): start | next | settle | stop | cancel | context <word>\t<word>… | quit
-//     `settle` delivers the current utterance's words so far as finals, and listens on.
+//   stdin  (one command a line): start | next | stop | cancel | context <word>\t<word>… | quit
 //     `next` ends the current utterance but keeps the mic open: the audio goes straight on
 //     into a fresh (pre-warmed) analyzer, so nothing said after the cut is lost or delayed.
 //   stdout (one JSON event a line); `u` numbers the utterance an event belongs to:
@@ -564,14 +563,6 @@ actor Voice {
         }
     }
 
-    /// The speaker paused: settle what they said so far (finals, punctuation and all) without
-    /// ending the utterance. SpeechTranscriber otherwise reports in bursts about a second apart,
-    /// so the last words of a request (and its full stop) came a second after it was said.
-    func settle() async {
-        guard let u = live else { return }
-        Task.detached { try? await u.analyzer.finalize(through: nil) }
-    }
-
     func stop() async {
         guard let u = live else { return }
         live = nil
@@ -836,7 +827,6 @@ Task {
             switch parts.first ?? "" {
             case "start": await voice.start()
             case "next": await voice.next()
-            case "settle": await voice.settle()
             case "stop": await voice.stop()
             case "cancel": await voice.cancel()
             case "context":

@@ -112,12 +112,23 @@ impl Vocab {
     pub fn for_glide(apps: &[String], on_screen: &[String]) -> Vocab {
         let mut v = Vocab::new();
         v.add(Kind::App, apps);
+        // "Google Chrome" is said "Chrome", "Microsoft Word" "Word".
+        v.add(Kind::App, apps.iter().filter_map(|a| short_name(a)));
         v.add(Kind::Label, on_screen);
         v.add(Kind::Key, KEYS);
         v.add(Kind::Command, COMMANDS);
         v
     }
 }
+
+/// An app's name without its maker ("Google Chrome" → "Chrome"), if it has one.
+pub fn short_name(app: &str) -> Option<&str> {
+    let (maker, rest) = app.split_once(' ')?;
+    (APP_MAKERS.contains(&maker) && !rest.trim().is_empty()).then(|| rest.trim())
+}
+
+/// Makers whose name people leave off their apps.
+const APP_MAKERS: &[&str] = &["Google", "Microsoft", "Adobe", "Apple", "Mozilla", "JetBrains", "Brave", "Opera"];
 
 /// How many learned words also count as names on screen (most used first).
 pub const LEARNED_NAMES: usize = 50;
@@ -328,6 +339,18 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
     if e.kind == Kind::App && w.app_slot && len >= e.words && !alternative {
         needed -= APP_SLOT_SLACK;
     }
+    // Spelled as the app's name (all but its last letter) and going on: another product named
+    // after it ("Chromium", "Slackbot"), not the app misheard.
+    if e.kind == Kind::App && w.letters.len() > e.letters.len() && w.letters.starts_with(&e.letters[..e.letters.len() - 1]) {
+        return None;
+    }
+    // The recognizer ran a syllable or two past the name in the app's slot ("open Chronodan"
+    // for Chrome): it starts with the whole name's sound and only a short tail follows.
+    let tail = w.key.len().saturating_sub(e.key.len());
+    if e.kind == Kind::App && w.app_slot && w.right_after_app_verb && !alternative && e.key.len() >= 4 && (1..=MAX_TAIL).contains(&tail) && w.key.starts_with(&e.key) {
+        // Close to sure: it beats a rough match of the name's first word alone ("Chrona").
+        return Some(TAIL_MATCH);
+    }
     // Lengths alone can rule it out (an edit per letter of difference).
     if bound(&w.key, &e.key) < needed && bound(&w.letters, &e.letters) < needed {
         return None;
@@ -352,6 +375,12 @@ const ORDINALS: &[&str] = &["first", "second", "third", "fourth", "fifth", "sixt
 
 /// Words before a thing's name, not an app's.
 const ARTICLES: &[&str] = &["the", "a", "an", "my", "this", "that", "your", "our", "his", "her", "their"];
+
+/// Sound-key letters the recognizer may add past an app's name in its slot.
+const MAX_TAIL: usize = 3;
+
+/// How alike such a name and its tail count as.
+const TAIL_MATCH: f32 = 0.95;
 
 /// How much closer to an app name anything said in an app's slot already is.
 const APP_SLOT_SLACK: f32 = 0.1;
@@ -692,6 +721,34 @@ mod tests {
         assert_eq!(got("Open a new window."), "Open a new window.");
         assert_eq!(got("Quit it."), "Quit it.");
         assert_eq!(got("Open the snack menu"), "Open the snack menu");
+    }
+
+    #[test]
+    fn an_app_is_known_by_its_short_name_too() {
+        // Installed as "Google Chrome", said as "Chrome".
+        let v = Vocab::for_glide(&["Google Chrome".into(), "Microsoft Word".into(), "Notes".into()], &[]);
+        let got = |h: &str| correct(&[h.to_string()], &v).text;
+        assert_eq!(got("Open Krome."), "Open Chrome.");
+        assert_eq!(got("Open chrome."), "Open chrome.");
+        assert_eq!(got("Switch to word."), "Switch to word.");
+        assert_eq!(got("Open Google Chrome."), "Open Google Chrome.");
+    }
+
+    #[test]
+    fn an_app_heard_with_a_short_tail_is_still_the_app() {
+        // The recognizer ran on past the name: "Chronodan", "Chrona Dan" for "Chrome".
+        let v = Vocab::for_glide(&["Google Chrome".into(), "Slack".into(), "Notes".into()], &[]);
+        let got = |h: &str| correct(&[h.to_string()], &v).text;
+        assert_eq!(got("Open Chronodan."), "Open Chrome.");
+        assert_eq!(got("Open Chrona Dan."), "Open Chrome.");
+        // Not when more is said, nor outside the app's slot.
+        assert_eq!(got("Open Slack channel."), "Open Slack channel.");
+        assert_eq!(got("The chronology is wrong."), "The chronology is wrong.");
+        assert_eq!(got("Open the notes app."), "Open the notes app.");
+        // Another product named after the app is spelled with its name: not a mishearing of it.
+        for other in ["Open Chromium.", "Open Chromebook.", "Open Slackbot.", "Switch to Slackbot.", "Open Notesnook."] {
+            assert_eq!(got(other), other);
+        }
     }
 
     #[test]

@@ -2,6 +2,12 @@
   <img src="docs/hero.png" alt="Glide: its panel answering in Markdown, asking a question, and hearing a correction mid-task" width="100%">
 </p>
 
+<p align="center">
+  <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-Glide.dmg-8f9bff?style=for-the-badge&logo=apple&logoColor=white" alt="Download Glide for Mac (.dmg)" height="44"></a>
+  <br>
+  <sub>macOS 26+ · Apple silicon · signed and notarized · <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.zip">.zip</a> · <a href="https://m0xoo.github.io/glide/">website</a></sub>
+</p>
+
 # Glide
 
 **A Mac assistant you watch and talk to while it works.** Tell Glide what you want, by typing or
@@ -54,11 +60,19 @@ on [Rune](https://github.com/anomalyco/rune).
   subscription.** Run `claude` once in a terminal and sign in. Glide looks for it in
   `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`, then on your
   `PATH`. Set `GLIDE_CLAUDE_BIN=/path/to/claude` to point it elsewhere.
-- **A recent stable [Rust](https://rustup.rs)** toolchain to build.
-- **Xcode** (not only the Command Line Tools) to build the Swift speech helper. Without it,
+- To build from source: a recent stable **[Rust](https://rustup.rs)** toolchain.
+- To build from source: **Xcode** (not only the Command Line Tools) for the Swift speech helper. Without it,
   Glide still builds and works; voice input just reports itself unavailable.
 
-## Setup
+## Download
+
+**[Download Glide.dmg](https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg)**, open
+it and drag Glide to Applications. It's signed with a Developer ID and notarized by Apple, so it
+opens without warnings. You still need [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+installed and signed in, and the permissions below. Every version is on the
+[releases page](https://github.com/M0xoo/glide/releases).
+
+## Build from source
 
 ```sh
 git clone https://github.com/M0xoo/glide.git
@@ -68,6 +82,8 @@ scripts/bundle.sh release --install
 
 That builds `Glide.app`, signs it, copies it to `/Applications` and opens it. Glide shows up in
 the Dock and in the menu bar.
+
+### Permissions
 
 **Grant permissions on first run.** The panel says *Needs permissions*: press **Grant** and turn
 Glide on in System Settings › Privacy & Security:
@@ -80,6 +96,12 @@ Glide on in System Settings › Privacy & Security:
 
 The first time you talk, macOS may download the speech model for your language. Glide uses
 your system language, or English.
+
+**Releasing a signed build.** With a *Developer ID Application* certificate, `bundle.sh` signs
+with the hardened runtime. Add `--notarize` (with `GLIDE_NOTARY_PROFILE`, or `GLIDE_NOTARY_KEY`,
+`GLIDE_NOTARY_KEY_ID` and `GLIDE_NOTARY_ISSUER` for an App Store Connect API key) to notarize
+and staple it. Then `scripts/dmg.sh` makes the notarized `Glide.dmg` and `Glide.zip` for a
+GitHub release.
 
 **Keep your grants across rebuilds.** macOS ties permissions to the app's code signature. An
 ad-hoc signature changes on every build, so each build would need permissions again.

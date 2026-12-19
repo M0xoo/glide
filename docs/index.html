@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glide · a Mac assistant you watch and talk to while it works</title>
+<meta name="description" content="Glide does things on your Mac while you watch, and you can talk to it mid-task. Runs on your Claude subscription. Native, open source.">
+<meta property="og:title" content="Glide">
+<meta property="og:description" content="A Mac assistant you watch and talk to while it works, on your Claude subscription.">
+<meta property="og:image" content="https://m0xoo.github.io/glide/hero.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png">
+<style>
+  :root {
+    --bg: #0f0f12; --panel: #17171c; --line: rgba(255,255,255,.08);
+    --text: rgba(255,255,255,.92); --dim: rgba(255,255,255,.58); --accent: #8f9bff; --accent-ink: #12122a;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 650; }
+  .brand img { width: 30px; height: 30px; }
+  .hero { text-align: center; padding: 56px 0 28px; }
+  .hero img.icon { width: 112px; height: 112px; }
+  h1 { font-size: clamp(36px, 6vw, 58px); line-height: 1.08; letter-spacing: -.02em; margin: 18px 0 14px; font-weight: 700; }
+  .lede { color: var(--dim); font-size: 20px; max-width: 620px; margin: 0 auto; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin: 30px 0 10px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 999px;
+    font-weight: 600; font-size: 16px; border: 1px solid var(--line); color: var(--text); background: var(--panel);
+  }
+  .btn:hover { text-decoration: none; border-color: rgba(255,255,255,.18); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn svg { width: 18px; height: 18px; }
+  .fine { color: var(--dim); font-size: 14px; }
+  .shot { margin: 40px auto 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); }
+  .shot img { display: block; width: 100%; height: auto; }
+  section { padding: 64px 0 8px; }
+  h2 { font-size: 28px; letter-spacing: -.01em; margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--dim); font-size: 15.5px; }
+  ol.steps { padding-left: 22px; margin: 0; }
+  ol.steps li { margin: 0 0 12px; }
+  code { font: 14px/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: rgba(255,255,255,.07); padding: 2px 6px; border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15.5px; }
+  td { padding: 10px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 190px; color: var(--text); font-weight: 600; }
+  td:last-child { color: var(--dim); }
+  footer { padding: 56px 0 40px; color: var(--dim); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="./"><img src="icon.png" alt="">Glide</a>
+    <a href="https://github.com/M0xoo/glide">GitHub</a>
+  </header>
+
+  <div class="hero">
+    <img class="icon" src="icon.png" alt="Glide icon">
+    <h1>Tell your Mac what to do.<br>Watch it happen.</h1>
+    <p class="lede">Glide opens apps, clicks, types and reads on your screen while you watch. Talk to it mid-task, take the mouse back any time. It runs on the Claude subscription you already have.</p>
+    <div class="cta">
+      <a class="btn primary" id="download" href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg">
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 2a1 1 0 0 1 1 1v8.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42L9 11.6V3a1 1 0 0 1 1-1ZM4 15a1 1 0 0 1 1 1v1h10v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1Z"/></svg>
+        Download for Mac
+      </a>
+      <a class="btn" href="https://github.com/M0xoo/glide">View the source</a>
+    </div>
+    <p class="fine">Free and open source · macOS 26 or later · Apple silicon · signed and notarized by Apple<br>
+      Also as a <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.zip">.zip</a> · <a href="https://github.com/M0xoo/glide/releases">all releases</a></p>
+  </div>
+
+  <div class="shot"><img src="hero.png" alt="Glide's panel answering in Markdown, asking a question, and hearing a correction mid-task"></div>
+
+  <section>
+    <h2>Built to be watched</h2>
+    <div class="grid">
+      <div class="card"><h3>One slim line</h3><p>A status dot, a field and one button. The work happens on your screen, not in a chat window.</p></div>
+      <div class="card"><h3>Talk mid-task</h3><p>"No, the other one." Glide waits until you finish your thought, and holds its next click while you talk.</p></div>
+      <div class="card"><h3>Shows where it's going</h3><p>A ring marks what it's about to click. No running commentary: a visible click speaks for itself.</p></div>
+      <div class="card"><h3>You stay in charge</h3><p>Move the mouse and it pauses. Esc twice stops it. It asks before sending, paying or deleting.</p></div>
+      <div class="card"><h3>Answers in full</h3><p>When the answer isn't on screen (a price, a finding) it shows in the panel, as readable Markdown.</p></div>
+      <div class="card"><h3>Private voice</h3><p>Speech is recognized on your Mac by Apple's on-device model. No audio leaves it.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Get started</h2>
+    <ol class="steps">
+      <li><b>Install Claude Code</b> and sign in with your Claude subscription: run <code>claude</code> once in Terminal. (<a href="https://docs.anthropic.com/en/docs/claude-code">How</a>)</li>
+      <li><b>Download Glide</b>, open the disk image and drag Glide to Applications.</li>
+      <li><b>Open Glide</b> and press <b>Grant</b>: turn it on under System Settings › Privacy &amp; Security for <b>Accessibility</b>, <b>Screen Recording</b> and <b>Microphone</b>.</li>
+      <li><b>Ask.</b> Press <b>⌥Space</b> and type, or just talk.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Controls</h2>
+    <table>
+      <tr><td>⌥Space</td><td>Show the panel, ready to type. Clicking the Dock icon does the same.</td></tr>
+      <tr><td>Just talk</td><td>The mic is on by default. Turn it off from the panel or the menu bar.</td></tr>
+      <tr><td>Hold right ⌥</td><td>Push to talk, when the mic is off.</td></tr>
+      <tr><td>Move the mouse</td><td>Take over; Glide pauses until you press Continue.</td></tr>
+      <tr><td>Esc Esc</td><td>Stop the task.</td></tr>
+    </table>
+  </section>
+
+  <footer>
+    <span>Glide is MIT licensed. Not affiliated with Anthropic or Apple.</span>
+    <a href="https://github.com/M0xoo/glide">github.com/M0xoo/glide</a>
+  </footer>
+</div>
+</body>
+</html>

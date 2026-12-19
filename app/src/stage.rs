@@ -71,7 +71,7 @@ pub fn view(s: &StageView, _cx: &mut Cx<StageView>) -> El {
     }
     if let (Some(c), true) = (s.stage.cursor, s.stage.driving) {
         let p = s.local(Rect::new(c.x, c.y, 0.0, 0.0));
-        root = root.child(cursor(p.x as f32, p.y as f32));
+        root = root.children(cursor(p.x as f32, p.y as f32));
     }
     if let Some(c) = s.stage.caption.as_ref().filter(|c| c.anchor.is_some() || s.primary) {
         root = root.child(caption(s, c));
@@ -255,16 +255,69 @@ fn glow(paused: bool) -> El {
     if paused { g } else { g.looping(rune::LoopSpec::opacity(2.6, 0.0, 0.55, 1.0)) }
 }
 
-fn cursor(x: f32, y: f32) -> El {
-    el().key("cursor")
-        .absolute(x - 12.0, y - 12.0)
-        .size(24.0, 24.0)
-        .radius(12.0)
-        .fill(theme::accent().alpha(0.22))
-        .border(2.0, theme::accent())
-        .shadow(0.0, 14.0, theme::accent().alpha(0.65))
-        .motion(theme::SNAPPY)
-        .transition(Transition::opacity().combined(Transition::scale(0.6)))
+/// Glide's pointer while it drives: its own arrow, in the accent colour, so it never passes for
+/// the user's. A little bigger than the system arrow: when the real pointer sits on it (Glide
+/// just clicked there), it shows as a coloured rim around it. Behind it, a short trail of
+/// fading dots, each on a slower spring than the last, streams out as it glides and tucks in
+/// under the arrow when it stops.
+fn cursor(x: f32, y: f32) -> Vec<El> {
+    let mut out: Vec<El> = TRAIL
+        .iter()
+        .enumerate()
+        .map(|(i, &(d, alpha, lag))| {
+            // Centred on the arrow's body, so at rest they hide under it.
+            let (cx, cy) = (x + BODY.0, y + BODY.1);
+            el().key(format!("cursor-trail-{i}"))
+                .absolute(cx - d / 2.0, cy - d / 2.0)
+                .size(d, d)
+                .radius(d / 2.0)
+                .fill(theme::accent_deep().alpha(alpha))
+                .motion(rune::Spring::new(lag, 0.0))
+                .transition(Transition::opacity())
+        })
+        .collect();
+    out.push(
+        el().key("cursor")
+            .absolute(x - ARROW_TIP.0, y - ARROW_TIP.1)
+            .size(ARROW_W, ARROW_H)
+            .shape(arrow())
+            .motion(rune::Spring::new(HEAD_LAG, 0.0))
+            .transition(Transition::opacity().combined(Transition::scale(0.7))),
+    );
+    out
+}
+
+/// The arrow's box, and where its tip is in it (the point it acts on).
+const ARROW_W: f32 = 26.0;
+const ARROW_H: f32 = 30.0;
+const ARROW_TIP: (f32, f32) = (3.0, 3.0);
+/// The middle of the arrow's body, from the tip.
+const BODY: (f32, f32) = (6.0, 9.0);
+/// The head's spring (s): quick, so it's where Glide acts, without jumping.
+const HEAD_LAG: f32 = 0.28;
+/// The trail, nearest first: diameter (pt), opacity, spring (s). Short and faint: a hint of
+/// motion, not a tail.
+const TRAIL: [(f32, f32, f32); 7] =
+    [(8.0, 0.30, 0.31), (7.2, 0.25, 0.34), (6.4, 0.20, 0.37), (5.6, 0.16, 0.40), (4.8, 0.12, 0.43), (4.0, 0.09, 0.46), (3.2, 0.06, 0.49)];
+
+/// A pointer arrow (tip at `ARROW_TIP`): deep-accent filled, with a white edge that keeps it clear
+/// on dark and light alike, and a faint dark outline under that for white pages.
+fn arrow() -> rune::Shape {
+    let (x, y) = ARROW_TIP;
+    let p = |dx: f32, dy: f32| [x + dx, y + dy];
+    let path = rune::Path::new()
+        .move_to(p(0.0, 0.0))
+        .line_to(p(0.0, 19.0))
+        .line_to(p(4.6, 14.8))
+        .line_to(p(8.0, 22.4))
+        .line_to(p(11.2, 21.0))
+        .line_to(p(7.9, 13.6))
+        .line_to(p(14.0, 13.6))
+        .close();
+    rune::Shape::new()
+        .stroke_path(&path, 4.0, rune::LineCap::Round, theme::BLACK.alpha(0.28))
+        .stroke_path(&path, 2.4, rune::LineCap::Round, rune::Color::WHITE)
+        .fill_path(&path, theme::accent_deep())
 }
 
 /// A ring around `a`, and its label above it (below when there's no room, or when above would

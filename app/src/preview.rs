@@ -14,7 +14,7 @@ pub fn requested() -> Option<String> {
 
 pub fn run(which: &str) {
     if which == "stage" {
-        rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting), ("picked", scenes::stage_picked), ("picking", scenes::stage_picking), ("pick_hint", scenes::stage_pick_hint), ("pick_asked", scenes::stage_pick_asked)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
+        rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting), ("picked", scenes::stage_picked), ("picking", scenes::stage_picking), ("pick_hint", scenes::stage_pick_hint), ("pick_asked", scenes::stage_pick_asked), ("cursor", scenes::stage_cursor)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
     } else {
         rune::run(AppSpec {
             scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("answer", scenes::answer), ("long_answer", scenes::long_answer), ("update", scenes::update), ("paused", scenes::paused), ("setup", scenes::setup), ("answer_top", scenes::answer_top), ("ask_top", scenes::ask_top), ("picked", scenes::picked)],
@@ -24,6 +24,10 @@ pub fn run(which: &str) {
 }
 
 fn wallpaper() -> El {
+    // GLIDE_PREVIEW_LIGHT: a white page, as most apps are.
+    if std::env::var_os("GLIDE_PREVIEW_LIGHT").is_some() {
+        return col().w_full().h_full().fill(rune::Color::WHITE);
+    }
     col().w_full().h_full().linear_gradient(2.2, [(0.0, oklch(0.32, 0.09, 250.0)), (0.55, oklch(0.24, 0.07, 300.0)), (1.0, oklch(0.18, 0.05, 20.0))])
 }
 
@@ -35,5 +39,10 @@ fn panel_view(s: &Panel, cx: &mut Cx<Panel>) -> El {
 }
 
 fn stage_view(s: &StageView, cx: &mut Cx<StageView>) -> El {
-    wallpaper().child(stage::view(s, cx))
+    // A press moves Glide's pointer there, so a `--script` can show it travel (and its trail).
+    wallpaper().key("desk").on_drag(|s: &mut StageView, d: &mut rune::Drag, _| {
+        if d.phase == rune::Phase::Down {
+            s.stage.cursor = Some(glide_core::Point { x: f64::from(d.x), y: f64::from(d.y) });
+        }
+    }).child(stage::view(s, cx))
 }

@@ -143,6 +143,12 @@ pub fn stage_acting(s: &mut StageView) {
     };
 }
 
+/// Glide driving, its pointer alone (no target), for the cursor and its trail.
+pub fn stage_cursor(s: &mut StageView) {
+    s.stage.driving = true;
+    s.stage.cursor = Some(Point { x: 420.0, y: 300.0 });
+}
+
 /// An area picked, waiting for the question: the panel's chip and the ring on screen.
 pub fn picked(p: &mut Panel) {
     p.snap.phase = Phase::Idle;

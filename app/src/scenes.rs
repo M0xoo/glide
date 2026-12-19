@@ -70,6 +70,21 @@ pub fn review(p: &mut Panel) {
     });
 }
 
+pub fn answer(p: &mut Panel) {
+    idle(p);
+    p.snap.reply = Some(glide_core::Reply {
+        id: 7,
+        text: "Three hotels have rooms for **12–14 April** under €150 a night:\n\n1. **Memmo Alfama**: €142, rooftop pool, 4.7★\n2. **Hotel das Flores**: €118, breakfast included\n3. **LX Boutique**: €96, near Cais do Sodré\n\nPrices are from `booking.com`, checked just now. [See them all](https://www.booking.com).\n\n> Memmo has only 2 rooms left at this price.".into(),
+    });
+}
+
+/// An answer longer than the card: it scrolls; the panel stays its size.
+pub fn long_answer(p: &mut Panel) {
+    idle(p);
+    let steps: String = (1..=14).map(|i| format!("{i}. Step {i}: open the **settings** and check `option-{i}`\n")).collect();
+    p.snap.reply = Some(glide_core::Reply { id: 8, text: format!("## How to set it up\n\n{steps}\nThat's all.") });
+}
+
 pub fn ask(p: &mut Panel) {
     working(p);
     p.snap.phase = Phase::Waiting;

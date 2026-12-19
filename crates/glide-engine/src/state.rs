@@ -1,6 +1,6 @@
 //! The engine's mutable state, behind one lock. Never held across blocking work.
 
-use glide_core::{BgTask, Feed, InterjectionGate, Phase, Permissions, ProviderView, Review, Snapshot, Stage, TaskStack, Transcript, Verdict, VoiceView};
+use glide_core::{BgTask, Feed, InterjectionGate, Phase, Permissions, ProviderView, Reply, Review, Snapshot, Stage, TaskStack, Transcript, Verdict, VoiceView};
 use std::time::Instant;
 use glide_core::Rect;
 use std::sync::mpsc::Sender;
@@ -48,6 +48,8 @@ pub struct State {
     pub asked: bool,
     /// The agent's latest message this turn, captioned at the end only if it is worth it.
     pub last_reply: Option<String>,
+    /// The answer on show in the panel.
+    pub reply: Option<Reply>,
 }
 
 /// How the mic is open.
@@ -81,7 +83,14 @@ impl State {
             stage: self.stage.clone(),
             voice: self.voice.clone(),
             panel: self.panel,
+            reply: self.reply.clone(),
         }
+    }
+
+    /// Show an answer in the panel (replacing the last one).
+    pub fn show_reply(&mut self, text: &str) {
+        let id = self.next_id();
+        self.reply = Some(Reply { id, text: text.trim().to_string() });
     }
 
     pub fn is_paused(&self) -> bool {

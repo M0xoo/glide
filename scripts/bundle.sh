@@ -14,6 +14,15 @@ cp "target/$profile/glide" "$app/Contents/MacOS/glide"
 # Voice input's speech helper (built by crates/glide-voice/build.rs). Optional: without it,
 # voice input reports itself unavailable.
 if [ -x "target/$profile/glide-voice" ]; then cp "target/$profile/glide-voice" "$app/Contents/MacOS/glide-voice"; fi
+# The app icon, from app/assets/glide.png (drawn by scripts/icons.swift).
+mkdir -p "$app/Contents/Resources"
+iconset="$(mktemp -d)/Glide.iconset"
+mkdir -p "$iconset"
+for px in 16 32 128 256 512; do
+  sips -z $px $px app/assets/glide.png --out "$iconset/icon_${px}x${px}.png" >/dev/null
+  sips -z $((px * 2)) $((px * 2)) app/assets/glide.png --out "$iconset/icon_${px}x${px}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Glide.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,7 +35,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>CFBundleIconFile</key><string>Glide</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAccessibilityUsageDescription</key><string>Glide reads and operates apps on your behalf.</string>
   <key>NSMicrophoneUsageDescription</key><string>Talk to Glide: hold right Option, or turn on the mic in its panel. Speech is recognized on this Mac.</string>

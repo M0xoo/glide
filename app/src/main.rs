@@ -10,6 +10,8 @@
 
 mod displays;
 mod dock;
+mod markdown;
+mod menubar;
 mod panel;
 mod preview;
 mod scenes;
@@ -65,12 +67,22 @@ fn screen_size() -> (f32, f32) {
     (r.w as f32, r.h as f32)
 }
 
-/// ⌥Space: show the panel and put the cursor in its field, or hide it.
-fn toggle_panel(_: &mut Hub, _: &mut Tx) {
+/// Bring the panel up with the cursor in its field (⌥Space, the Dock icon, the menu bar).
+fn show_panel() {
     if let Some(p) = PANEL.get() {
         p.show();
         p.request_keys();
     }
+}
+
+fn toggle_panel(_: &mut Hub, _: &mut Tx) {
+    show_panel();
+}
+
+/// The Dock icon was clicked.
+fn on_reopen(_: &mut Hub, _: bool, _: &mut Tx) -> bool {
+    show_panel();
+    true
 }
 
 /// The windowless app's own (empty) state.
@@ -87,12 +99,18 @@ fn main() {
         return;
     }
     rune::run_windows_with(RunOptions { accessory: true }, move |_| {
-        let mut app = App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel);
+        let mut app =
+            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).on_reopen(on_reopen);
+        // In the Dock (and ⌘Tab) while it runs, with its own icon; launched as an accessory so
+        // no window opens, then shown.
+        app.handle().set_dock_icon(true);
+        let _ = rune::set_app_icon(menubar::APP_ICON);
         let engine = start_engine();
         let panel = app.overlay(panel_spec(), Panel::new(engine.as_ref().map(|(e, _)| e.clone())));
         let stages = Stages::create(&mut app);
         let refit = stages.clone();
         app = app.on_displays(move |_, displays| refit.fit(displays));
+        menubar::install(engine.as_ref().map(|(e, _)| e.clone()), show_panel);
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stages.clone()));
             engine.start();

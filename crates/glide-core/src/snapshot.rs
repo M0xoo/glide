@@ -64,4 +64,15 @@ pub struct Snapshot {
     pub voice: crate::VoiceView,
     /// Where Glide's panel is on screen: nothing on the stage may cover it.
     pub panel: Option<crate::Rect>,
+    /// Glide's latest answer worth reading (Markdown), shown in full until dismissed or the
+    /// user moves on.
+    pub reply: Option<Reply>,
+}
+
+/// An answer from Glide: something the screen doesn't show (a finding, a number, a summary).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reply {
+    pub id: u64,
+    /// Markdown.
+    pub text: String,
 }

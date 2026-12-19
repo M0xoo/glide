@@ -102,12 +102,11 @@ fn apply(inner: &Inner, ev: AgentEvent) {
         // something the screen doesn't.
         AgentEvent::TextDelta(t) => inner.update(|s| s.narration.push_str(&t)),
         AgentEvent::Text(t) => {
-            let now = inner.now_ms();
             inner.update(|s| {
                 s.narration.clear();
                 if s.reply_due && quiet::worth_showing(&t, true) {
                     s.reply_due = false;
-                    s.stage.say(&t, true, now);
+                    s.show_reply(&t);
                 } else {
                     s.last_reply = Some(t.clone());
                 }
@@ -124,8 +123,7 @@ fn apply(inner: &Inner, ev: AgentEvent) {
             s.reply_due = false;
             let asked = std::mem::take(&mut s.asked);
             if let Some(reply) = s.last_reply.take().filter(|r| ok && !interrupted && quiet::worth_showing(r, asked)) {
-                let now = inner.now_ms();
-                s.stage.say(&reply, true, now);
+                s.show_reply(&reply);
             }
             s.stage.driving = false;
             s.stage.target = None;

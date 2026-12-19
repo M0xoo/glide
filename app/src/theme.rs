@@ -55,6 +55,11 @@ pub mod font {
     pub const CAPTION: TextStyle = TextStyle::new(14.0, 520.0);
     pub const QUESTION: TextStyle = TextStyle::new(14.0, 540.0);
     pub const DETAIL: TextStyle = TextStyle::new(12.5, 450.0);
+    /// Answers (Markdown).
+    pub const BODY: TextStyle = TextStyle::new(13.5, 400.0);
+    pub const HEADING: TextStyle = TextStyle::new(15.0, 650.0);
+    pub const SUBHEADING: TextStyle = TextStyle::new(13.5, 650.0);
+    pub const CODE: TextStyle = TextStyle::new(12.0, 450.0).mono();
 }
 
 pub const SNAPPY: Spring = motion::SNAPPY;

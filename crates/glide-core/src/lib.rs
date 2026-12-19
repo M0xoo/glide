@@ -19,7 +19,7 @@ pub use gate::InterjectionGate;
 pub use geometry::{Point, Rect};
 pub use intent::{classify, Command, IntentContext};
 pub use review::{Review, ReviewKind, Risk, Verdict};
-pub use snapshot::{Permissions, Phase, ProviderView, Snapshot};
+pub use snapshot::{Permissions, Phase, ProviderView, Reply, Snapshot};
 pub use stage::{Annotation, Caption, Stage};
 pub use task::{Step, StepStatus, Task, TaskStack};
 pub use voice::{turn_ends_after_ms, Transcript, VoiceState, VoiceView};

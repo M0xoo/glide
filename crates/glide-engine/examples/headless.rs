@@ -60,6 +60,10 @@ fn main() {
             break;
         }
     }
+    match engine.snapshot().reply {
+        Some(r) => println!("--- answer shown in the panel (Markdown) ---\n{}\n---", r.text),
+        None => println!("--- no answer shown (the screen said it) ---"),
+    }
     engine.shutdown();
 }
 

@@ -17,8 +17,8 @@ pub fn run(which: &str) {
         rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
     } else {
         rune::run(AppSpec {
-            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("paused", scenes::paused), ("setup", scenes::setup)],
-            ..AppSpec::new("panel", (360.0, 320.0), || Panel::new(None), panel_view)
+            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("answer", scenes::answer), ("long_answer", scenes::long_answer), ("paused", scenes::paused), ("setup", scenes::setup)],
+            ..AppSpec::new("panel", (360.0, 520.0), || Panel::new(None), panel_view)
         });
     }
 }

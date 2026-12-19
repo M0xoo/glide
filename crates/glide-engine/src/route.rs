@@ -30,6 +30,8 @@ fn message(inner: &Arc<Inner>, text: &str) {
     let answered = inner.update(|s| {
         s.feed.push(FeedKind::User, text);
         s.asked = quiet::is_question(text);
+        // The user has moved on: the last answer makes way.
+        s.reply = None;
         match s.review.as_ref().map(|r| &r.review.kind) {
             Some(ReviewKind::Ask { .. }) => {
                 s.close_review(Verdict::Answer(text.into()));

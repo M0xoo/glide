@@ -90,6 +90,11 @@ impl Engine {
     }
 
     /// Forget the current and parked tasks (after a stop, "never mind").
+    /// Close the answer shown in the panel.
+    pub fn dismiss_reply(&self) {
+        self.inner.update(|s| s.reply = None);
+    }
+
     pub fn clear_tasks(&self) {
         self.inner.update(|s| {
             s.stack.clear();

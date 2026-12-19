@@ -5,6 +5,7 @@
 mod composer;
 mod controls;
 mod question;
+mod reply;
 pub mod widgets;
 
 use crate::theme::{self, size};
@@ -97,6 +98,15 @@ fn tail(text: &str, n: usize) -> String {
     format!("…{}", cut.trim_start())
 }
 
+/// What opens above the line: a question waiting for the user first, else Glide's answer.
+fn card(s: &Panel) -> Option<El> {
+    match (&s.snap.review, &s.snap.reply) {
+        (Some(r), _) => Some(question::view(r)),
+        (None, Some(r)) => Some(reply::view(r)),
+        (None, None) => None,
+    }
+}
+
 pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
     let line = row()
         .key("line")
@@ -112,7 +122,7 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
     col()
         .key("panel")
         .w_full()
-        .children(s.snap.review.as_ref().map(question::view))
+        .children(card(s))
         .child(line)
         .radius(size::PANEL_RADIUS)
         .continuous_corners()

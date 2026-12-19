@@ -126,17 +126,17 @@ const RETURN: Chord = Chord { key: 36, mods: Modifiers { cmd: false, shift: fals
 
 /// Type text as Unicode key events, independent of keyboard layout. Newlines press Return.
 ///
-/// One character per event: a text field takes a whole string from one event, but apps that
-/// read keys (Calculator, games, terminals' key handlers) keep only its first character, and
-/// "4827*39=" came out as "4". A character is everything drawn as one (👩‍💻, 🇵🇹, é), so its
-/// parts never land as separate keys.
-pub fn type_text(text: &str) {
+/// A text field takes a whole string from one event, so `into_field` sends up to 16 UTF-16
+/// units per event (a slow field keeps up). Apps that read keys (Calculator, games) keep only
+/// an event's first character ("4827*39=" came out as "4"), so otherwise each character goes
+/// alone. A character is everything drawn as one (👩‍💻, 🇵🇹, é): its parts never split.
+pub fn type_text(text: &str, into_field: bool) {
     for (i, line) in text.split('\n').enumerate() {
         if i > 0 {
             chord(RETURN);
         }
-        for (n, c) in glide_core::text::pieces(line, 1).iter().enumerate() {
-            let units: Vec<u16> = c.encode_utf16().collect();
+        let events = if into_field { utf16_chunks(line, 16) } else { utf16_chunks(line, 1) };
+        for (n, units) in events.iter().enumerate() {
             for down in [true, false] {
                 // SAFETY: fresh keyboard event; the UTF-16 slice outlives the call.
                 unsafe {
@@ -147,12 +147,46 @@ pub fn type_text(text: &str) {
                     post(e, Some(0));
                 }
             }
-            // A breath every few keys so a slow app's queue keeps up (the old 16-unit events
-            // paused the same 4 ms after each).
-            if n % 8 == 7 {
+            // A breath so a slow app's queue keeps up: after each chunk, or every few keys.
+            if into_field || n % 8 == 7 {
                 sleep(Duration::from_millis(4));
             }
         }
     }
 }
 
+/// `text` as UTF-16 events of whole characters, at most `max` units each (a character longer
+/// than that goes alone): half an emoji in one event and half in the next comes out as "�".
+fn utf16_chunks(text: &str, max: usize) -> Vec<Vec<u16>> {
+    let mut chunks: Vec<Vec<u16>> = vec![];
+    for c in glide_core::text::pieces(text, 1) {
+        let units: Vec<u16> = c.encode_utf16().collect();
+        match chunks.last_mut() {
+            Some(last) if last.len() + units.len() <= max => last.extend(units),
+            _ => chunks.push(units),
+        }
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_never_splits_a_character_between_events() {
+        // 15 letters, then an emoji (2 units) that would straddle a 16-unit cut.
+        let text = "abcdefghijklmno😀z";
+        let chunks = utf16_chunks(text, 16);
+        assert_eq!(chunks.len(), 2);
+        assert!(chunks.iter().all(|c| c.len() <= 16));
+        let back: String = chunks.iter().map(|c| String::from_utf16(c).expect("whole characters")).collect();
+        assert_eq!(back, text);
+    }
+
+    #[test]
+    fn keys_go_one_character_each() {
+        let back: Vec<String> = utf16_chunks("4*👩\u{200D}💻e\u{301}", 1).iter().map(|c| String::from_utf16(c).unwrap()).collect();
+        assert_eq!(back, ["4", "*", "👩\u{200D}💻", "e\u{301}"]);
+    }
+}

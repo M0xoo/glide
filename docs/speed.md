@@ -38,10 +38,14 @@ Before this round, Glide's own time on the same steps came from three things:
   keys spent half a second in the beat alone. The click no longer waits 30 ms after its last
   mouse-up either (only between the clicks of a double click). Real-Mac cost per click was about
   120 ms; this takes roughly 65 ms of it. Still to measure on the Mac.
-- **One character per key event.** Typed text went out 16 characters per event: a text field
-  takes all of them, but Calculator kept only the first, so "4827*39=" came out as "4" and the
-  model spent a second step clicking nine buttons (6.5 s for the task, 2 steps). Each character
-  now has its own event; a whole emoji or accented letter stays in one.
+- **One character per key event, outside text fields.** Typed text went out 16 characters per
+  event: a text field takes all of them, but Calculator kept only the first, so "4827*39=" came
+  out as "4" and the model spent a second step clicking nine buttons (6.5 s for the task, 2
+  steps). When the focused element has no text selection (`AXSelectedTextRange`), each
+  character now has its own event; a text field still gets 16-unit events, so a slow one keeps
+  up with long text. A whole emoji or accented letter is never split.
+- **Keys right after a click** still wait 30 ms: a click on another app's window brings it
+  forward only once that app takes the mouse-down.
 
 ## Voice: the agent starts while the user finishes
 

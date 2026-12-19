@@ -22,13 +22,16 @@ pub struct Inner {
     pub trace: Option<crate::trace::Trace>,
     /// The UI's way to make the panel let go of the keyboard (see [`crate::Engine::on_release_keys`]).
     pub release_keys: OnceLock<Box<dyn Fn() + Send + Sync>>,
-    /// Messages to the agent still being put together on a thread of their own (reading the
-    /// screen to go with them): later ones wait, so they arrive in the order they were said.
-    pub sends_pending: std::sync::atomic::AtomicUsize,
+    /// Messages to the agent, sent one after another on a thread of their own (one may read
+    /// the screen first): they arrive in the order they were said, and no caller waits.
+    outbox: Mutex<Option<std::sync::mpsc::Sender<SendJob>>>,
     /// Set by [`crate::Engine::shutdown`]: the background loops end.
     pub closed: std::sync::atomic::AtomicBool,
     clock: Instant,
 }
+
+/// A message for the agent, waiting its turn in the outbox.
+type SendJob = Box<dyn FnOnce() + Send>;
 
 /// The live foreground session and its generation (events from older ones are ignored).
 pub struct Foreground {
@@ -40,6 +43,27 @@ impl Inner {
     /// Whether the engine was shut down.
     pub fn is_closed(&self) -> bool {
         self.closed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Run `job` after every job queued before it, off the caller's thread.
+    pub fn queue_send(&self, job: impl FnOnce() + Send + 'static) {
+        let mut outbox = self.outbox.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = outbox.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<SendJob>();
+            std::thread::spawn(move || {
+                for job in rx {
+                    // One message going wrong must not stop the ones after it.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                }
+            });
+            tx
+        });
+        let _ = tx.send(Box::new(job));
+    }
+
+    /// No more messages: the outbox thread ends once the queued ones are out.
+    pub fn close_outbox(&self) {
+        self.outbox.lock().unwrap_or_else(|p| p.into_inner()).take();
     }
 
     pub fn new(desktop: Arc<dyn Desktop>, settings: Settings, support_dir: PathBuf) -> Self {
@@ -54,7 +78,7 @@ impl Inner {
             voice: OnceLock::new(),
             trace: crate::trace::Trace::from_env(),
             release_keys: OnceLock::new(),
-            sends_pending: std::sync::atomic::AtomicUsize::new(0),
+            outbox: Mutex::new(None),
             closed: std::sync::atomic::AtomicBool::new(false),
             clock: Instant::now(),
         }

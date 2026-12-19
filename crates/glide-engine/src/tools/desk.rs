@@ -189,6 +189,11 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
         if matches!(action, Action::Type { .. } | Action::Key { .. } | Action::OpenApp { .. }) {
             keys_off_panel(inner);
         }
+        // A click on another app's window brings it forward only once that app has taken the
+        // mouse-down: keys sent right behind it would land in the app that was in front.
+        if matches!(action, Action::Type { .. } | Action::Key { .. }) && i > 0 && matches!(actions[i - 1], Action::Click { .. }) {
+            std::thread::sleep(KEYS_AFTER_CLICK);
+        }
         let done = match action {
             Action::Type { text } => type_until_paused(inner, text),
             _ => inner.desktop.perform(action),
@@ -288,6 +293,9 @@ fn wait_for_panel_typing(inner: &Inner) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// The wait between a click and keys right behind it.
+const KEYS_AFTER_CLICK: Duration = Duration::from_millis(30);
 
 /// Characters typed between checks for the user taking over.
 const TYPE_PIECE: usize = 12;

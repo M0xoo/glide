@@ -127,6 +127,12 @@ impl MacDesktop {
     }
 }
 
+/// Whether the keyboard is in a field that edits text (it has a selection to type over), not
+/// an app that reads keys one at a time.
+fn text_field_focused() -> bool {
+    Ax::system_wide().element("AXFocusedUIElement").is_some_and(|f| f.attr("AXSelectedTextRange").is_some())
+}
+
 /// The app with the keyboard, as Accessibility sees it.
 fn focused_pid() -> Option<i32> {
     Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid())
@@ -228,7 +234,7 @@ impl Desktop for MacDesktop {
             Action::Type { text } => {
                 self.require_accessibility()?;
                 self.refuse_keys_into_glide()?;
-                input::type_text(text);
+                input::type_text(text, text_field_focused());
                 Ok(format!("typed {} characters", text.chars().count()))
             }
             Action::Key { combo } => {

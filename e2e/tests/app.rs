@@ -64,7 +64,8 @@ fn the_persons_request_over_a_video_reaches_claude_once() {
     let text = texts.join(" ");
     let w = wer(USER_REQUEST, &text);
     let leaked = leaked_words(MEDIA_SPEECH, &text);
-    let ok = texts.len() == 1 && w <= 0.25 && leaked.is_empty();
+    // App names the recognizer splits are joined back before sending: exact, or nearly.
+    let ok = texts.len() == 1 && w <= 0.1 && leaked.is_empty();
     record(
         "app: the person's request over a video reaches Claude once",
         ok,
@@ -72,5 +73,5 @@ fn the_persons_request_over_a_video_reaches_claude_once() {
     );
     assert_eq!(texts.len(), 1, "expected one request: {texts:?}");
     assert!(leaked.is_empty(), "the video got into the request: {text:?}");
-    assert!(w <= 0.25, "misheard the request (wer {w}): {text:?}");
+    assert!(w <= 0.1, "misheard the request (wer {w}): {text:?}");
 }

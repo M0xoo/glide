@@ -53,9 +53,14 @@ SpeechTranscriber gets the request to the agent about 350 ms sooner, and its pun
 finished sentence end the turn sooner. Live words show later because it reports partial results
 about once a second.
 
+## App names
+
+Both recognizers write "TextEdit" as "text, edit", even with the installed apps' names given as
+hints. Glide joins split app names back before sending (`glide_core::join_names`): the request
+case went from a word error rate of 0.22 to 0.0, at the same speed (1101–1127 ms from speech end
+to the agent).
+
 ## Open
 
-- "TextEdit" comes out as "text, edit" (both recognizers), even with installed app names given
-  as hints.
 - Partial results arrive about once a second, so the first live word shows ~0.9 s after speech starts.
 - One real recording may have lost its first word ("Open"): watch for clipped starts.

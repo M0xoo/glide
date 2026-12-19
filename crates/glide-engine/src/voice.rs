@@ -341,7 +341,7 @@ fn close_turn(s: &mut State) {
 
 /// A hands-free turn has settled its last words (the mic is already on the next one): send it.
 fn turn_settled(inner: &Arc<Inner>) {
-    let text = inner.read(|s| s.closing.text());
+    let text = spoken(inner.read(|s| s.closing.text()));
     if worth_sending(&text, true) {
         route::submit(inner, &text);
     }
@@ -353,10 +353,10 @@ fn turn_settled(inner: &Arc<Inner>) {
 fn finished(inner: &Arc<Inner>) {
     // Words go to the router while the voice still reads as Finishing, so an action held for
     // the speaker only resumes once the words are noted (and the revision gate catches it).
-    let text = inner.update(|s| {
+    let text = spoken(inner.update(|s| {
         s.utt = None;
         s.transcript.take()
-    });
+    }));
     let hands_free = inner.read(|s| s.opened_hands_free);
     if worth_sending(&text, hands_free) {
         route::submit(inner, &text);
@@ -369,6 +369,15 @@ fn finished(inner: &Arc<Inner>) {
     if again {
         restart(inner);
     }
+}
+
+/// What was said, as it goes to the agent: app names the recognizer split ("text, edit") joined
+/// back ("TextEdit").
+fn spoken(text: String) -> String {
+    if text.trim().is_empty() {
+        return text;
+    }
+    glide_core::join_names(&text, &glide_desktop::apps::app_names())
 }
 
 /// An always-on mic overhears things: hands-free, a lone word is dropped unless it's one of the

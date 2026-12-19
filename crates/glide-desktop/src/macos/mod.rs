@@ -34,23 +34,13 @@ pub struct MacDesktop {
 }
 
 impl MacDesktop {
-    /// Keys Glide sends must never land in Glide's own panel (it keeps the keyboard after the
-    /// user types a request into it). If it has it, hand the keyboard to the app in front on
-    /// screen first, and say so (", after giving the keyboard to Finder").
-    fn keyboard_off_glide(&self) -> String {
-        let me = std::process::id() as i32;
-        let focused = Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid());
-        if focused != Some(me) {
-            return String::new();
+    /// The last line of defence: never send keys while Glide's own panel has the keyboard (the
+    /// engine makes it let go first; activating another app doesn't take the keyboard from it).
+    fn refuse_keys_into_glide(&self) -> Result<(), DesktopError> {
+        if self.keyboard_on_glide() {
+            return Err(DesktopError::Failed("the keyboard is on Glide's own panel, so the keys would go into Glide. Click into the window you want to type in, then try again".into()));
         }
-        let Some(pid) = windows::front_app_pid(me) else { return String::new() };
-        let app = Ax::application(pid);
-        if app.set_true("AXFrontmost").is_err() {
-            return String::new();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let name = app.string("AXTitle").unwrap_or_else(|| "the app in front".into());
-        format!(", after giving the keyboard to {name} (it was on Glide's panel)")
+        Ok(())
     }
 
     pub fn new() -> Self {
@@ -177,16 +167,16 @@ impl Desktop for MacDesktop {
             }
             Action::Type { text } => {
                 self.require_accessibility()?;
-                let moved = self.keyboard_off_glide();
+                self.refuse_keys_into_glide()?;
                 input::type_text(text);
-                Ok(format!("typed {} characters{moved}", text.chars().count()))
+                Ok(format!("typed {} characters", text.chars().count()))
             }
             Action::Key { combo } => {
                 self.require_accessibility()?;
                 let chord = keys::parse(combo).map_err(failed)?;
-                let moved = self.keyboard_off_glide();
+                self.refuse_keys_into_glide()?;
                 input::chord(chord);
-                Ok(format!("pressed{moved}"))
+                Ok("pressed".into())
             }
             Action::Scroll { at, dx, dy } => {
                 if let Some(t) = at {
@@ -234,5 +224,10 @@ impl Desktop for MacDesktop {
 
     fn watch_user(&self, on_signal: Box<dyn Fn(UserSignal) + Send + Sync>) -> Result<(), DesktopError> {
         watch::start(on_signal)
+    }
+
+    fn keyboard_on_glide(&self) -> bool {
+        let me = std::process::id() as i32;
+        Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid()) == Some(me)
     }
 }

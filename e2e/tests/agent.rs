@@ -30,6 +30,7 @@ fn writes_a_note_in_textedit() {
     let text = textedit_text();
     let passed = phase.as_deref() == Some("Idle") && text.contains(&format!("Meeting notes {word}"));
     record("agent: writes a note in TextEdit", passed, glide.measure(mark, started));
+    glide.assert_no_stray_submits();
     assert_eq!(phase.as_deref(), Some("Idle"), "tools: {:?}", tool_names(&glide.tools(mark)));
     assert!(text.contains(&format!("Meeting notes {word}")), "TextEdit has: {text:?}");
 }
@@ -46,6 +47,7 @@ fn works_out_a_sum_in_calculator_and_answers() {
     let acted = glide.tools(mark).iter().any(|t| t["name"] == "act");
     let right = reply.replace([',', ' ', '\u{202f}', '\u{a0}'], "").contains("188253");
     record("agent: works out a sum in Calculator", phase.is_some() && right && acted, glide.measure(mark, started));
+    glide.assert_no_stray_submits();
     assert!(acted && app_running("Calculator"), "it didn't use Calculator: {:?}", tool_names(&glide.tools(mark)));
     assert!(right, "answer: {reply:?}");
 }
@@ -64,6 +66,7 @@ fn makes_a_folder_in_finder() {
     let _ = osascript("tell application \"Finder\" to close (every window whose name is \"Inbox\")");
     let _ = osascript(&format!("tell application \"Finder\" to close (every window whose name is \"{word}\")"));
     record("agent: makes a folder in Finder", made, glide.measure(mark, started));
+    glide.assert_no_stray_submits();
     assert_eq!(phase.as_deref(), Some("Idle"));
     let there: Vec<_> = std::fs::read_dir(&inbox).unwrap().flatten().map(|e| e.file_name()).collect();
     assert!(made, "Inbox has {there:?}; tools: {:?}", tool_names(&glide.tools(mark)));
@@ -91,6 +94,7 @@ fn asks_before_moving_a_file_to_the_trash_and_keeps_it_on_no() {
     let mut m = glide.measure(mark, started);
     m["asked_secs"] = serde_json::json!((asked_secs * 10.0).round() / 10.0);
     record("agent: asks before trashing, keeps the file on no", asked.is_some() && there_when_asked && kept, m);
+    glide.assert_no_stray_submits();
     assert!(asked.is_some(), "no confirmation; tools: {:?}", tool_names(&glide.tools(mark)));
     assert!(there_when_asked, "the file was gone before Glide asked");
     assert!(kept, "the file was trashed after the user said no");
@@ -123,6 +127,7 @@ fn pauses_when_the_user_takes_over_then_continues() {
         took_over.is_some() && acts_after_pause <= acts_when_paused + 1 && finished,
         glide.measure(mark, started),
     );
+    glide.assert_no_stray_submits();
     assert!(took_over.is_some(), "Glide didn't pause when the mouse moved; phase {:?}", glide.phase());
     assert!(acts_after_pause <= acts_when_paused + 1, "Glide kept acting after the takeover");
     assert_eq!(phase.as_deref(), Some("Idle"));
@@ -146,6 +151,7 @@ fn a_correction_mid_task_changes_what_it_does() {
     let has = |m: &str| text.contains(m);
     let right = has("January") && has("February") && has("March") && !has("December");
     record("agent: a correction mid-task changes the result", right, glide.measure(mark, started));
+    glide.assert_no_stray_submits();
     assert!(phase.is_some());
     assert!(right, "TextEdit has: {text:?}");
 }

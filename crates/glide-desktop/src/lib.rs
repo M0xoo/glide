@@ -36,4 +36,9 @@ pub trait Desktop: Send + Sync {
     fn screen(&self) -> Rect;
     /// Report the user's own mouse and keyboard input (never Glide's).
     fn watch_user(&self, on_signal: Box<dyn Fn(UserSignal) + Send + Sync>) -> Result<(), DesktopError>;
+    /// Does Glide itself have the keyboard (its panel took it for the user's typing)? Keys Glide
+    /// sends would then land in its own field.
+    fn keyboard_on_glide(&self) -> bool {
+        false
+    }
 }

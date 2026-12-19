@@ -18,12 +18,25 @@ pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
         UserSignal::Keyboard | UserSignal::EscapeTwice => voice::typed(inner),
         UserSignal::Pointer(_) => {}
     }
+    // Typing into Glide's own panel while it works (a correction) is talking to Glide, not taking
+    // over. The panel's focus flag can say no while the panel has the keyboard, so ask the system
+    // too (only while Glide drives, so ordinary typing costs nothing).
+    let into_panel = matches!(signal, UserSignal::Keyboard)
+        && inner.read(|s| s.stage.driving && s.phase.is_busy())
+        && (inner.read(|s| s.panel_has_keys) || inner.desktop.keyboard_on_glide());
+    if into_panel {
+        let now = inner.now_ms();
+        inner.update_quiet(|s| {
+            s.panel_typed_ms = Some(now);
+            false
+        });
+    }
     let take_over = inner.read(|s| {
         let driving = s.stage.driving && s.phase.is_busy();
         match signal {
             UserSignal::EscapeTwice => Some(false),
             _ if !driving => None,
-            UserSignal::Keyboard => (!s.panel_has_keys).then_some(true),
+            UserSignal::Keyboard => (!into_panel).then_some(true),
             UserSignal::TalkKey(_) => None,
             UserSignal::Pointer(p) => {
                 let on_panel = s.panel.is_some_and(|r| r.intersects(&glide_core::Rect::around(p, 1.0)));

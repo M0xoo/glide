@@ -28,6 +28,9 @@ pub struct State {
     /// Where the panel is, so clicks on it don't count as the user taking over.
     pub panel: Option<Rect>,
     pub panel_has_keys: bool,
+    /// When the user last typed into the panel while Glide worked (engine clock), so Glide
+    /// doesn't take the keyboard from them mid-sentence.
+    pub panel_typed_ms: Option<u64>,
     pub next_id: u64,
     /// Voice input as shown, the words so far, and how the mic was opened.
     pub voice: VoiceView,

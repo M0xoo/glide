@@ -22,6 +22,8 @@ pub struct AgentRun {
     trace: PathBuf,
     claude_log: PathBuf,
     user_had_glide: bool,
+    /// What the test typed into the panel; any other submission is Glide typing into itself.
+    typed: std::sync::Mutex<Vec<String>>,
 }
 
 /// The real `claude`: `GLIDE_E2E_CLAUDE`, else where Claude Code installs it.
@@ -65,7 +67,7 @@ impl AgentRun {
             .status()
             .unwrap();
         assert!(status.success(), "couldn't open {}", app.display());
-        let r = AgentRun { dir, trace, claude_log, user_had_glide };
+        let r = AgentRun { dir, trace, claude_log, user_had_glide, typed: Default::default() };
         let ready = wait_for(Duration::from_secs(60), || (r.phase().as_deref() == Some("Idle")).then_some(()));
         assert!(ready.is_some(), "Glide never got ready: {:?}", r.events());
         r
@@ -90,6 +92,7 @@ impl AgentRun {
     /// to read what follows from.
     pub fn type_request(&self, text: &str) -> usize {
         let mark = self.events().len();
+        self.typed.lock().unwrap().push(text.to_string());
         let script = format!(
             "tell application \"System Events\"\n key code 49 using option down\n delay 0.6\n keystroke \"{}\"\n delay 0.2\n key code 36\nend tell",
             text.replace('\\', "\\\\").replace('"', "\\\"")
@@ -115,6 +118,18 @@ impl AgentRun {
     /// Wait for a trace event after `mark` that `pred` accepts.
     pub fn wait_event(&self, mark: usize, timeout: Duration, pred: impl Fn(&Value) -> bool) -> Option<Value> {
         wait_for(timeout, || self.events().get(mark..).unwrap_or_default().iter().find(|e| pred(e)).cloned())
+    }
+
+    /// Submissions nobody typed: Glide's own keys that landed in its own panel.
+    pub fn stray_submits(&self) -> Vec<String> {
+        let typed = self.typed.lock().unwrap().clone();
+        self.events()
+            .iter()
+            .filter(|e| e["kind"] == "submit")
+            .filter_map(|e| e["text"].as_str())
+            .filter(|t| !typed.iter().any(|y| y.trim() == t.trim()))
+            .map(str::to_string)
+            .collect()
     }
 
     /// Tool calls after `mark`.
@@ -146,7 +161,16 @@ impl AgentRun {
             "tools": tools.len(), "observe": count("observe"), "act": count("act"), "screenshot": count("screenshot"),
             "tool_errors": tools.iter().filter(|t| t["error"] == true).count(),
             "turns": turns, "cost_usd": (cost * 1000.0).round() / 1000.0,
+            "stray_submits": self.stray_submits().len(),
         })
+    }
+}
+
+impl AgentRun {
+    /// Fail the case if Glide typed into its own panel at any point.
+    pub fn assert_no_stray_submits(&self) {
+        let stray = self.stray_submits();
+        assert!(stray.is_empty(), "Glide's own keys were sent as the user's words: {stray:?}");
     }
 }
 

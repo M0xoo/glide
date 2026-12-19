@@ -160,17 +160,34 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
 /// let go before Glide's own keys go out, or they'd land in Glide's field (and Return would
 /// send them as if the user had said them).
 fn keys_off_panel(inner: &Inner) {
-    if !inner.read(|s| s.panel_has_keys) {
+    let on_glide = || inner.read(|s| s.panel_has_keys) || inner.desktop.keyboard_on_glide();
+    if !on_glide() {
         return;
     }
+    wait_for_panel_typing(inner);
     if let Some(release) = inner.release_keys.get() {
         release();
-        for _ in 0..20 {
+        for _ in 0..30 {
             std::thread::sleep(Duration::from_millis(15));
-            if !inner.read(|s| s.panel_has_keys) {
+            if !on_glide() {
                 break;
             }
         }
+    }
+}
+
+/// How long the panel must have been quiet before Glide takes its keyboard away.
+const PANEL_TYPING_QUIET_MS: u64 = 1_500;
+/// The longest Glide waits for someone typing into the panel.
+const PANEL_TYPING_MAX_WAIT: Duration = Duration::from_secs(8);
+
+/// The user is typing into the panel (a correction while Glide works): let them finish first,
+/// or the rest of their words would land in the app Glide is driving.
+fn wait_for_panel_typing(inner: &Inner) {
+    let started = std::time::Instant::now();
+    let typing = || inner.read(|s| s.panel_typed_ms.is_some_and(|t| inner.now_ms().saturating_sub(t) < PANEL_TYPING_QUIET_MS));
+    while typing() && started.elapsed() < PANEL_TYPING_MAX_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -181,20 +198,15 @@ const TYPE_PIECE: usize = 12;
 /// otherwise keep typing under their hands).
 fn type_until_paused(inner: &Inner, text: &str) -> Result<String, DesktopError> {
     let total = text.chars().count();
-    let mut notes = String::new();
     let mut typed = 0;
     for piece in pieces(text, TYPE_PIECE) {
         if typed > 0 && inner.read(|s| s.is_paused()) {
             return Err(DesktopError::Failed(format!("the user took over after {typed} of {total} characters")));
         }
         typed += piece.chars().count();
-        let note = inner.desktop.perform(&Action::Type { text: piece })?;
-        // Keep what the desktop said about the keyboard (it may have moved it off Glide).
-        if let Some(i) = note.find(", after") {
-            notes = note[i..].to_string();
-        }
+        inner.desktop.perform(&Action::Type { text: piece })?;
     }
-    Ok(format!("typed {total} characters{notes}"))
+    Ok(format!("typed {total} characters"))
 }
 
 /// `text` in pieces of about `size` characters, cut only where a new character starts on

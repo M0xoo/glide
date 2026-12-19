@@ -98,6 +98,7 @@ extern "C" {
 
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
+    pub fn CFHash(cf: CFTypeRef) -> usize;
     pub fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
     pub fn CFStringGetTypeID() -> CFTypeID;
     pub fn CFArrayGetTypeID() -> CFTypeID;
@@ -142,6 +143,7 @@ extern "C" {
     pub fn AXUIElementCreateApplication(pid: pid_t) -> AXUIElementRef;
     pub fn AXUIElementGetPid(e: AXUIElementRef, pid: *mut pid_t) -> AXError;
     pub fn AXUIElementCopyAttributeValue(e: AXUIElementRef, attr: CFStringRef, out: *mut CFTypeRef) -> AXError;
+    pub fn AXUIElementGetAttributeValueCount(e: AXUIElementRef, attr: CFStringRef, count: *mut CFIndex) -> AXError;
     pub fn AXUIElementCopyMultipleAttributeValues(
         e: AXUIElementRef,
         attrs: CFArrayRef,

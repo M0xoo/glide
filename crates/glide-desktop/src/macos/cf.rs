@@ -36,6 +36,12 @@ impl Cf {
         (self.type_id() == unsafe { CFStringGetTypeID() }).then(|| unsafe { cfstring_to_string(self.0) })
     }
 
+    /// A hash of the value: equal values (two copies of one URL) hash the same.
+    pub fn hash_code(&self) -> usize {
+        // SAFETY: self.0 is a live CF object.
+        unsafe { CFHash(self.0) }
+    }
+
     pub fn to_bool(&self) -> Option<bool> {
         // SAFETY: type checked before use as a CFBoolean.
         (self.type_id() == unsafe { CFBooleanGetTypeID() }).then(|| unsafe { CFBooleanGetValue(self.0) } != 0)

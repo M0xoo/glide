@@ -47,6 +47,14 @@ impl Ax {
         v
     }
 
+    /// How many values an array attribute holds, without copying them.
+    pub fn count(&self, name: &str) -> Option<isize> {
+        let key = cf::string(name);
+        let mut n: CFIndex = 0;
+        // SAFETY: valid element and key, out-pointer to a local.
+        (unsafe { AXUIElementGetAttributeValueCount(self.0.as_ptr(), key.as_ptr(), &mut n) } == kAXErrorSuccess).then_some(n as isize)
+    }
+
     pub fn string(&self, name: &str) -> Option<String> {
         self.attr(name)?.to_string().filter(|s| !s.is_empty())
     }

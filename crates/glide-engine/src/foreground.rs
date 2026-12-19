@@ -89,7 +89,7 @@ fn pump(inner: &Arc<Inner>, events: &Receiver<AgentEvent>, generation: u64) {
     }
 }
 
-fn apply(inner: &Inner, ev: AgentEvent) {
+fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
     match ev {
         AgentEvent::Ready { model, .. } => inner.update(|s| {
             if !model.is_empty() {
@@ -174,7 +174,7 @@ fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
 /// agent stopped early (a progress report, "shall I go on?"): send it back to work instead of
 /// ending the turn. Not when it says it's over, asks for something real (a review is open),
 /// or the user stopped it.
-fn keep_going(inner: &Inner, ok: bool, result: &str) -> bool {
+fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
     // Without a session nothing can be sent: decide nothing, so the turn ends normally (and
     // its reply is still shown).
     let Some(session) = inner.session() else { return false };
@@ -193,7 +193,8 @@ fn keep_going(inner: &Inner, ok: bool, result: &str) -> bool {
     });
     if again {
         // In the outbox, behind anything the user said that's still going out.
-        inner.queue_send(move || session.send(prompts::KEEP_GOING));
+        let sender = inner.clone();
+        inner.queue_send(move || crate::route::current_session(&sender, session).send(prompts::KEEP_GOING));
     }
     again
 }

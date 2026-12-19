@@ -69,7 +69,8 @@ fn finish(inner: &Arc<Inner>, id: u64, title: &str, ok: bool, result: String) {
         match inner.session() {
             Some(fg) => {
                 let message = prompts::background_done(title, &result);
-                inner.queue_send(move || fg.send(&message));
+                let sender = inner.clone();
+                inner.queue_send(move || crate::route::current_session(&sender, fg).send(&message));
             }
             None => inner.update(|s| s.phase = Phase::Idle),
         }

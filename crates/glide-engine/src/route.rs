@@ -139,7 +139,7 @@ fn send_with_screen(inner: &Arc<Inner>, session: Arc<dyn glide_provider::Session
 
 /// The session to send to now: the one a message was queued for may have been replaced while
 /// it waited (a model change restarts it), and a message sent to the old one is lost.
-fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
+pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
     inner.session().unwrap_or(queued_for)
 }
 

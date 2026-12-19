@@ -3,6 +3,7 @@
 
 use crate::inner::{Foreground, Inner};
 use crate::prompts;
+use glide_core::quiet;
 use glide_core::{FeedKind, Phase, ProviderView};
 use glide_provider::{AgentEvent, SessionSpec, ToolProfile};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -96,19 +97,20 @@ fn apply(inner: &Inner, ev: AgentEvent) {
             }
             s.provider.ready = true;
         }),
-        AgentEvent::TextDelta(t) => {
-            let now = inner.now_ms();
-            inner.update(|s| {
-                s.narration.push_str(&t);
-                let live = s.narration.clone();
-                s.stage.say(&live, false, now);
-            });
-        }
+        // Quiet stage (see glide_core::quiet): no narration on screen. A message is shown only
+        // when it answers the user mid-task, or as the turn's result, and only if it says
+        // something the screen doesn't.
+        AgentEvent::TextDelta(t) => inner.update(|s| s.narration.push_str(&t)),
         AgentEvent::Text(t) => {
             let now = inner.now_ms();
             inner.update(|s| {
                 s.narration.clear();
-                s.stage.say(&t, true, now);
+                if s.reply_due && quiet::worth_showing(&t, true) {
+                    s.reply_due = false;
+                    s.stage.say(&t, true, now);
+                } else {
+                    s.last_reply = Some(t.clone());
+                }
                 s.feed.push(FeedKind::Agent, t);
             });
         }
@@ -119,8 +121,11 @@ fn apply(inner: &Inner, ev: AgentEvent) {
         }
         AgentEvent::TurnEnd { ok, interrupted, text, .. } => inner.update(|s| {
             s.narration.clear();
-            if let Some(c) = s.stage.caption.as_mut() {
-                c.live = false;
+            s.reply_due = false;
+            let asked = std::mem::take(&mut s.asked);
+            if let Some(reply) = s.last_reply.take().filter(|r| ok && !interrupted && quiet::worth_showing(r, asked)) {
+                let now = inner.now_ms();
+                s.stage.say(&reply, true, now);
             }
             s.stage.driving = false;
             s.stage.target = None;

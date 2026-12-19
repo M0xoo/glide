@@ -1,8 +1,10 @@
 //! The user's own input while Glide drives: moving the mouse or typing takes control back
-//! (pause); Escape twice stops. Decided here by rules, never by the model.
+//! (pause); Escape twice stops. Decided here by rules, never by the model. The push-to-talk key
+//! goes to voice input instead.
 
 use crate::engine;
 use crate::inner::Inner;
+use crate::voice;
 use glide_core::Point;
 use glide_desktop::UserSignal;
 use std::sync::Arc;
@@ -11,12 +13,18 @@ use std::sync::Arc;
 const JITTER: f64 = 8.0;
 
 pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
+    match signal {
+        UserSignal::TalkKey(down) => return voice::talk_key(inner, down),
+        UserSignal::Keyboard | UserSignal::EscapeTwice => voice::typed(inner),
+        UserSignal::Pointer(_) => {}
+    }
     let take_over = inner.read(|s| {
         let driving = s.stage.driving && s.phase.is_busy();
         match signal {
             UserSignal::EscapeTwice => Some(false),
             _ if !driving => None,
             UserSignal::Keyboard => (!s.panel_has_keys).then_some(true),
+            UserSignal::TalkKey(_) => None,
             UserSignal::Pointer(p) => {
                 let on_panel = s.panel.is_some_and(|r| r.intersects(&glide_core::Rect::around(p, 1.0)));
                 let moved = s.stage.cursor.is_none_or(|c| distance(c, p) > JITTER);

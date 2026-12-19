@@ -1,0 +1,178 @@
+//! Voice input as the UI sees it, and the transcript being put together while the user talks.
+
+/// Where voice input is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum VoiceState {
+    /// Not listening (the mic is closed).
+    #[default]
+    Off,
+    /// The mic is open and words are coming in.
+    Listening,
+    /// The user stopped talking; the last words are being settled before they're sent.
+    Finishing,
+    /// Voice can't work here (no helper, unsupported Mac, model missing). Shown once, then quiet.
+    Unavailable(String),
+}
+
+/// What the panel needs to show voice input.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoiceView {
+    pub state: VoiceState,
+    /// The user's words so far. Shown in the panel's own input, never echoed on screen.
+    pub text: String,
+    /// Input level, 0 to 1, to animate the status dot.
+    pub level: f32,
+    /// The mic is toggled on (each pause sends what was said) rather than held.
+    pub hands_free: bool,
+    /// macOS refused the microphone.
+    pub mic_blocked: bool,
+    /// Sound is coming in right now: shown at once, before any words are recognized.
+    pub speaking: bool,
+}
+
+impl VoiceView {
+    pub fn is_listening(&self) -> bool {
+        matches!(self.state, VoiceState::Listening | VoiceState::Finishing)
+    }
+}
+
+/// Hands-free: how long a pause (ms) ends the user's turn, given what they've said so far.
+/// People pause mid-thought ("open Safari and… search for flights"); a fixed short pause cuts
+/// them off and Glide acts on half an instruction. So the wait depends on how finished the
+/// words sound:
+/// - a quick command ("stop", "yes", "continue"): short; it's complete as said;
+/// - a finished sentence (ends in . ! ?): fairly short;
+/// - trailing off ("and", "to", "the", "um", a comma): long; more is coming;
+/// - anything else (no punctuation yet, the recognizer still catching up): in between.
+pub fn turn_ends_after_ms(text: &str) -> u64 {
+    let text = text.trim();
+    let last = text.split_whitespace().last().unwrap_or_default();
+    let bare = last.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    if text.is_empty() {
+        return TRAILING_MS;
+    }
+    if text.ends_with([',', ';', ':', '-', '–', '—']) || text.ends_with("...") || text.ends_with('…') || TRAILING.contains(&bare.as_str()) {
+        return TRAILING_MS;
+    }
+    let ctx = crate::IntentContext { review_open: true, paused: true, busy: true };
+    if !matches!(crate::classify(text, ctx), crate::Command::Message(_)) {
+        return COMMAND_MS;
+    }
+    if text.ends_with(['.', '!', '?']) {
+        return SENTENCE_MS;
+    }
+    OPEN_MS
+}
+
+const COMMAND_MS: u64 = 700;
+const SENTENCE_MS: u64 = 1_100;
+const OPEN_MS: u64 = 1_700;
+const TRAILING_MS: u64 = 2_800;
+
+/// Words a thought doesn't end on: joins, prepositions, articles, fillers, lead-ins.
+const TRAILING: &[&str] = &[
+    "and", "but", "or", "so", "then", "also", "plus", "because", "cause", "if", "when", "while", "that", "which", "who", "where", "to", "the",
+    "a", "an", "of", "for", "with", "in", "on", "at", "from", "into", "about", "by", "my", "your", "our", "their", "his", "her", "its", "this",
+    "these", "those", "some", "um", "uh", "uhm", "er", "erm", "hmm", "like", "actually", "basically", "maybe", "please", "okay", "ok",
+    "well", "hey", "glide", "i", "i'm", "we", "you", "it's", "is", "are", "was", "be", "can", "could", "should", "would", "will", "want",
+    "need", "let's", "just", "than", "as", "not",
+];
+
+/// Settled words plus the volatile tail the recognizer may still revise.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Transcript {
+    settled: String,
+    volatile: String,
+}
+
+impl Transcript {
+    /// The recognizer's current guess for the words after the settled ones (replaces the last).
+    pub fn guess(&mut self, text: &str) {
+        self.volatile = text.trim().to_string();
+    }
+
+    /// Words the recognizer won't change any more.
+    pub fn settle(&mut self, text: &str) {
+        let text = text.trim();
+        if !text.is_empty() {
+            if !self.settled.is_empty() {
+                self.settled.push(' ');
+            }
+            self.settled.push_str(text);
+        }
+        self.volatile.clear();
+    }
+
+    pub fn text(&self) -> String {
+        match (self.settled.is_empty(), self.volatile.is_empty()) {
+            (_, true) => self.settled.clone(),
+            (true, false) => self.volatile.clone(),
+            (false, false) => format!("{} {}", self.settled, self.volatile),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.settled.is_empty() && self.volatile.is_empty()
+    }
+
+    /// Everything said, leaving the transcript empty for the next utterance.
+    pub fn take(&mut self) -> String {
+        let t = self.text();
+        *self = Self::default();
+        t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guesses_replace_each_other_and_settled_words_stay() {
+        let mut t = Transcript::default();
+        t.guess("open");
+        t.guess("open safari");
+        assert_eq!(t.text(), "open safari");
+        t.settle("Open Safari.");
+        t.guess("and search");
+        assert_eq!(t.text(), "Open Safari. and search");
+        t.settle("And search for Porto.");
+        assert_eq!(t.take(), "Open Safari. And search for Porto.");
+        assert!(t.is_empty());
+    }
+
+    #[test]
+    fn blank_results_add_nothing() {
+        let mut t = Transcript::default();
+        t.settle("  ");
+        t.guess("");
+        assert!(t.is_empty());
+        assert_eq!(t.take(), "");
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::turn_ends_after_ms as wait;
+
+    #[test]
+    fn trailing_off_waits_longest() {
+        for t in ["Open Safari and", "search for flights to", "um", "Book the,", "send it to my", "okay so", "Hey Glide", "I want to…"] {
+            assert_eq!(wait(t), 2_800, "{t}");
+        }
+    }
+
+    #[test]
+    fn finished_sentences_and_commands_end_sooner() {
+        assert_eq!(wait("stop"), 700);
+        assert_eq!(wait("Yes."), 700);
+        assert_eq!(wait("Open Safari and search for the weather."), 1_100);
+        assert_eq!(wait("What's on my calendar today?"), 1_100);
+        assert_eq!(wait("open safari"), 1_700, "no punctuation yet: the recognizer may still be catching up");
+    }
+
+    #[test]
+    fn longer_waits_for_less_finished_words() {
+        assert!(wait("stop") < wait("Open Safari.") && wait("Open Safari.") < wait("open safari") && wait("open safari") < wait("open safari and"));
+    }
+}

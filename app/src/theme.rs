@@ -53,6 +53,8 @@ pub mod font {
     pub const LABEL: TextStyle = TextStyle::new(12.5, 560.0);
     pub const INPUT: TextStyle = TextStyle::new(14.0, 450.0);
     pub const CAPTION: TextStyle = TextStyle::new(14.0, 520.0);
+    pub const QUESTION: TextStyle = TextStyle::new(14.0, 540.0);
+    pub const DETAIL: TextStyle = TextStyle::new(12.5, 450.0);
 }
 
 pub const SNAPPY: Spring = motion::SNAPPY;

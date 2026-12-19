@@ -6,6 +6,7 @@ members = [
     "crates/glide-mcp",
     "crates/glide-desktop",
     "crates/glide-engine",
+    "crates/glide-voice",
     "app",
 ]
 
@@ -20,6 +21,7 @@ glide-provider = { path = "crates/glide-provider" }
 glide-mcp = { path = "crates/glide-mcp" }
 glide-desktop = { path = "crates/glide-desktop" }
 glide-engine = { path = "crates/glide-engine" }
+glide-voice = { path = "crates/glide-voice" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"

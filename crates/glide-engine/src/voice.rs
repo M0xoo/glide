@@ -1,0 +1,433 @@
+//! Voice input. Hold Right ⌥ to talk (push-to-talk), or turn the mic on from the panel
+//! (hands-free, the default: the mic stays open and each finished thought is sent).
+//!
+//! Hands-free, when a turn is over is decided by [`glide_core::turn_ends_after_ms`]: a short
+//! pause after a finished sentence or a quick command, a long one after words that trail off
+//! ("and", "to the", "um"), so a pause mid-thought doesn't send half an instruction. The mic
+//! never closes between turns: the next words go straight to a fresh, warm recognizer while
+//! the last turn's words settle, so nothing is clipped at the start of what's said next. Speech takes the same route as typing, so it
+//! can stop, correct, add to or replace what Glide is doing mid-task.
+//!
+//! While the user is talking, Glide holds its next screen action until they finish (barge-in):
+//! it never clicks on something they are in the middle of telling it not to.
+//!
+//! Quiet by design: the words show only in the panel's own input as they come; nothing is
+//! echoed on the stage, and there's no "listening…/sent" chatter. The panel's dot is the meter.
+
+use crate::inner::Inner;
+use crate::route;
+use crate::state::{State, Talk};
+use glide_core::{FeedKind, VoiceState};
+use glide_voice::apple::AppleSpeech;
+use glide_voice::{Mic, VoiceEvent};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A hold shorter than this with no words is a tap, not speech: dropped.
+const TAP: Duration = Duration::from_millis(250);
+/// Sound within this long counts as the user still talking (and holds Glide's next action).
+const SPEAKING_MS: u64 = 600;
+/// Input louder than this (RMS) counts as the user talking.
+const LOUD: f32 = 0.012;
+/// The longest Glide holds an action for someone talking.
+const MAX_HOLD: Duration = Duration::from_secs(8);
+
+/// Start the recognizer (in the background; it reports when ready).
+pub fn start(inner: &Arc<Inner>) {
+    match AppleSpeech::spawn() {
+        Ok((rec, events)) => {
+            let _ = inner.voice.set(Arc::new(rec));
+            let pump = inner.clone();
+            std::thread::Builder::new().name("glide-voice-events".into()).spawn(move || run(&pump, &events)).expect("spawn voice pump");
+            let ticker = inner.clone();
+            std::thread::Builder::new().name("glide-voice-endpoint".into()).spawn(move || endpoint(&ticker)).expect("spawn voice endpoint");
+        }
+        Err(e) => inner.update(|s| s.voice.state = VoiceState::Unavailable(e)),
+    }
+}
+
+/// The push-to-talk key went down or up.
+pub fn talk_key(inner: &Arc<Inner>, down: bool) {
+    let Some(rec) = inner.voice.get() else { return };
+    if down {
+        let open = inner.update(|s| {
+            if s.talk != Talk::Idle || matches!(s.voice.state, VoiceState::Unavailable(_)) {
+                return false;
+            }
+            s.talk = Talk::Held { since: std::time::Instant::now() };
+            begin(s);
+            true
+        });
+        if open {
+            rec.start();
+        }
+        return;
+    }
+    let tap = inner.update(|s| {
+        let Talk::Held { since } = s.talk else { return None };
+        s.talk = Talk::Idle;
+        let tap = since.elapsed() < TAP && s.transcript.is_empty();
+        s.voice.state = if tap { VoiceState::Off } else { VoiceState::Finishing };
+        Some(tap)
+    });
+    match tap {
+        Some(true) => rec.cancel(),
+        Some(false) => rec.stop(),
+        None => {}
+    }
+}
+
+/// A key was typed. With the talk key held that's a ⌥-shortcut, not speech: drop it.
+pub fn typed(inner: &Arc<Inner>) {
+    let Some(rec) = inner.voice.get() else { return };
+    let chord = inner.update(|s| {
+        if !matches!(s.talk, Talk::Held { .. }) {
+            return false;
+        }
+        s.talk = Talk::Idle;
+        s.voice.state = VoiceState::Off;
+        true
+    });
+    if chord {
+        rec.cancel();
+    }
+}
+
+/// The panel's mic button: hands-free on, or off (sending what was said so far). The choice
+/// is remembered for the next launch.
+pub fn toggle_hands_free(inner: &Arc<Inner>) {
+    if inner.read(|s| s.voice.mic_blocked) {
+        open_mic_settings();
+        return;
+    }
+    let on = inner.read(|s| s.talk != Talk::HandsFree);
+    set_hands_free(inner, on);
+    remember(inner, on);
+}
+
+fn remember(inner: &Inner, on: bool) {
+    let mut settings = inner.settings.write().unwrap_or_else(|p| p.into_inner());
+    if settings.voice != on {
+        settings.voice = on;
+        let _ = settings.save(&inner.support_dir.join("settings.json"));
+    }
+}
+
+fn set_hands_free(inner: &Arc<Inner>, on: bool) {
+    let Some(rec) = inner.voice.get() else { return };
+    enum Do {
+        Start,
+        Stop,
+        Nothing,
+    }
+    let what = inner.update(|s| match s.talk {
+        Talk::HandsFree if !on => {
+            s.talk = Talk::Idle;
+            s.voice.hands_free = false;
+            if s.transcript.is_empty() {
+                s.voice.state = VoiceState::Off;
+            } else {
+                s.voice.state = VoiceState::Finishing;
+            }
+            Do::Stop
+        }
+        Talk::Idle if on && !matches!(s.voice.state, VoiceState::Unavailable(_)) => {
+            s.talk = Talk::HandsFree;
+            s.voice.hands_free = true;
+            begin(s);
+            Do::Start
+        }
+        _ => Do::Nothing,
+    });
+    match what {
+        Do::Start => rec.start(),
+        Do::Stop => rec.stop(),
+        Do::Nothing => {}
+    }
+}
+
+/// Is the user talking to Glide right now (so its next action should wait)? Hands-free, that
+/// starts with the first sound, before any word is recognized, and lasts until their words
+/// have been handed over.
+pub fn user_talking(s: &State, now_ms: u64) -> bool {
+    matches!(s.talk, Talk::Held { .. })
+        || s.voice.state == VoiceState::Finishing
+        || (s.talk == Talk::HandsFree
+            && (!s.transcript.is_empty() || !s.closing.is_empty() || now_ms.saturating_sub(s.last_loud_ms) < SPEAKING_MS))
+}
+
+/// Hold a screen action while the user talks, so their words land first (up to a few seconds).
+pub fn wait_until_quiet(inner: &Inner) {
+    let started = std::time::Instant::now();
+    while inner.read(|s| user_talking(s, inner.now_ms())) && started.elapsed() < MAX_HOLD {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+pub fn open_mic_settings() {
+    let _ = std::process::Command::new("open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone").spawn();
+}
+
+fn begin(s: &mut State) {
+    s.transcript = Default::default();
+    s.utt = None;
+    s.voice.state = VoiceState::Listening;
+    s.voice.text.clear();
+    s.voice.level = 0.0;
+}
+
+fn run(inner: &Arc<Inner>, events: &Receiver<VoiceEvent>) {
+    while let Ok(ev) = events.recv() {
+        on_event(inner, ev);
+    }
+}
+
+fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
+    let now = inner.now_ms();
+    match ev {
+        VoiceEvent::Ready { .. } => {
+            inner.update(|s| {
+                if matches!(s.voice.state, VoiceState::Unavailable(_)) {
+                    s.voice.state = VoiceState::Off;
+                }
+            });
+            // Voice is on from launch unless the user turned it off.
+            if inner.settings().voice && inner.read(|s| s.talk == Talk::Idle && !s.voice.mic_blocked) {
+                set_hands_free(inner, true);
+            }
+        }
+        VoiceEvent::Permission(mic) => inner.update(|s| s.voice.mic_blocked = mic == Mic::Denied),
+        VoiceEvent::Level(rms) => inner.update(|s| {
+            s.voice.level = (rms * 8.0).min(1.0);
+            if rms > LOUD {
+                s.last_loud_ms = now;
+            }
+            s.voice.speaking = now.saturating_sub(s.last_loud_ms) < SPEAKING_MS;
+        }),
+        VoiceEvent::Listening { u } => inner.update(|s| s.utt = Some(u)),
+        // Words of the live utterance show as they come; a closed turn's last words join it.
+        VoiceEvent::Partial { u, text } => inner.update(|s| words(s, u, &text, false)),
+        VoiceEvent::Final { u, text } => inner.update(|s| words(s, u, &text, true)),
+        VoiceEvent::Ended { u, .. } => {
+            if inner.read(|s| s.utt == Some(u)) {
+                finished(inner);
+            } else {
+                turn_settled(inner);
+            }
+        }
+        VoiceEvent::Cancelled { .. } => {
+            let again = inner.update(|s| {
+                s.transcript = Default::default();
+                s.utt = None;
+                s.voice.text.clear();
+                s.voice.level = 0.0;
+                after_utterance(s)
+            });
+            if again {
+                restart(inner);
+            }
+        }
+        VoiceEvent::Error { message, permission } => inner.update(|s| {
+            s.talk = Talk::Idle;
+            s.voice.hands_free = false;
+            s.voice.state = VoiceState::Off;
+            s.voice.text.clear();
+            s.voice.mic_blocked |= permission;
+            s.feed.push(FeedKind::Error, message);
+        }),
+        VoiceEvent::Exited => inner.update(|s| {
+            s.talk = Talk::Idle;
+            s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
+        }),
+        VoiceEvent::Status(_) => {}
+    }
+}
+
+/// Words from utterance `u`: the live turn's show as they come; a closed turn's last words
+/// join it before it's sent.
+fn words(s: &mut State, u: u64, text: &str, settled: bool) {
+    let live = s.utt == Some(u);
+    let t = if live { &mut s.transcript } else { &mut s.closing };
+    if settled {
+        t.settle(text);
+    } else {
+        t.guess(text);
+    }
+    if live {
+        s.voice.text = s.transcript.text();
+    }
+}
+
+/// Hands-free: has the speaker paused long enough, for what they've said, to end the turn?
+fn turn_over(s: &State, now_ms: u64) -> bool {
+    s.talk == Talk::HandsFree
+        && s.voice.state == VoiceState::Listening
+        && s.utt.is_some()
+        && !s.transcript.is_empty()
+        && s.closing.is_empty()
+        && now_ms.saturating_sub(s.last_loud_ms) > glide_core::turn_ends_after_ms(&s.transcript.text())
+}
+
+/// End the turn: its words settle aside (and go once settled) while the mic takes the next.
+fn close_turn(s: &mut State) {
+    s.closing = std::mem::take(&mut s.transcript);
+    s.utt = None;
+    s.voice.text.clear();
+}
+
+/// A hands-free turn has settled its last words (the mic is already on the next one): send it.
+fn turn_settled(inner: &Arc<Inner>) {
+    let text = inner.read(|s| s.closing.text());
+    if worth_sending(&text, true) {
+        route::submit(inner, &text);
+    }
+    // Cleared only now, so an action held for the speaker resumes once the words are noted.
+    inner.update(|s| s.closing = Default::default());
+}
+
+/// The mic closed and the utterance is complete: send it, then listen again if the mic is on.
+fn finished(inner: &Arc<Inner>) {
+    // Words go to the router while the voice still reads as Finishing, so an action held for
+    // the speaker only resumes once the words are noted (and the revision gate catches it).
+    let text = inner.update(|s| {
+        s.utt = None;
+        s.transcript.take()
+    });
+    let hands_free = inner.read(|s| s.talk == Talk::HandsFree);
+    if worth_sending(&text, hands_free) {
+        route::submit(inner, &text);
+    }
+    let again = inner.update(|s| {
+        s.voice.text.clear();
+        s.voice.level = 0.0;
+        after_utterance(s)
+    });
+    if again {
+        restart(inner);
+    }
+}
+
+/// An always-on mic overhears things: hands-free, a lone word is dropped unless it's one of the
+/// quick commands (stop, continue, yes, no). Held push-to-talk is always meant for Glide.
+fn worth_sending(text: &str, hands_free: bool) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    if !hands_free || text.split_whitespace().count() >= 2 {
+        return true;
+    }
+    let ctx = glide_core::IntentContext { review_open: true, paused: true, busy: true };
+    !matches!(glide_core::classify(text, ctx), glide_core::Command::Message(_))
+}
+
+/// Back to idle, or to listening when hands-free. Returns whether to reopen the mic.
+fn after_utterance(s: &mut State) -> bool {
+    if s.talk == Talk::HandsFree {
+        s.voice.state = VoiceState::Listening;
+        true
+    } else {
+        s.voice.state = VoiceState::Off;
+        false
+    }
+}
+
+fn restart(inner: &Inner) {
+    if let Some(rec) = inner.voice.get() {
+        rec.start();
+    }
+}
+
+/// Hands-free: end the turn once the speaker has paused for as long as their words call for
+/// ([`glide_core::turn_ends_after_ms`]). The mic stays open for what they say next.
+fn endpoint(inner: &Arc<Inner>) {
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let now = inner.now_ms();
+        let cut = inner.update_quiet(|s| {
+            let over = turn_over(s, now);
+            if over {
+                close_turn(s);
+            }
+            over
+        });
+        if cut {
+            if let Some(rec) = inner.voice.get() {
+                rec.next();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hands-free and listening, utterance 1 live, last sound at t=0.
+    fn hands_free() -> State {
+        let mut s = State { talk: Talk::HandsFree, utt: Some(1), ..Default::default() };
+        s.voice.state = VoiceState::Listening;
+        s
+    }
+
+    #[test]
+    fn a_pause_mid_thought_does_not_end_the_turn() {
+        let mut s = hands_free();
+        words(&mut s, 1, "Open Safari and", false);
+        assert!(!turn_over(&s, 1_500), "1.5s after \"and\": still their turn");
+        assert!(!turn_over(&s, 2_500));
+        assert!(turn_over(&s, 3_000), "a long pause ends even an unfinished thought");
+    }
+
+    #[test]
+    fn a_finished_sentence_ends_sooner() {
+        let mut s = hands_free();
+        words(&mut s, 1, "Open Safari and search for the weather.", true);
+        assert!(!turn_over(&s, 900));
+        assert!(turn_over(&s, 1_200));
+    }
+
+    #[test]
+    fn talking_again_restarts_the_wait() {
+        let mut s = hands_free();
+        words(&mut s, 1, "Book a table for", false);
+        s.last_loud_ms = 2_000; // they went on
+        words(&mut s, 1, "Book a table for two at eight.", false);
+        assert!(!turn_over(&s, 2_900));
+        assert!(turn_over(&s, 3_200));
+    }
+
+    #[test]
+    fn the_next_turn_starts_clean_while_the_last_one_settles() {
+        let mut s = hands_free();
+        words(&mut s, 1, "open safari", false);
+        close_turn(&mut s);
+        assert!(s.voice.text.is_empty() && s.utt.is_none());
+        // The closed turn's last words arrive after the cut; the next turn's words come on.
+        words(&mut s, 1, "Open Safari.", true);
+        s.utt = Some(2);
+        words(&mut s, 2, "then search", false);
+        assert_eq!(s.closing.text(), "Open Safari.");
+        assert_eq!(s.voice.text, "then search");
+        assert!(!turn_over(&s, 60_000), "one turn settles at a time");
+    }
+
+    #[test]
+    fn sound_holds_glides_actions_before_any_word_is_recognized() {
+        let mut s = hands_free();
+        s.last_loud_ms = 10_000;
+        assert!(user_talking(&s, 10_300), "talking, no words yet");
+        assert!(!user_talking(&s, 11_000), "quiet again");
+    }
+
+    #[test]
+    fn hands_free_drops_stray_words_but_keeps_commands() {
+        assert!(!worth_sending("um", true));
+        assert!(!worth_sending("  ", true));
+        assert!(worth_sending("stop", true));
+        assert!(worth_sending("yes", true));
+        assert!(worth_sending("open Safari", true));
+        assert!(worth_sending("Safari", false), "push-to-talk is always meant for Glide");
+    }
+}

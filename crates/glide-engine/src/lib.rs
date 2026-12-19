@@ -13,10 +13,12 @@ mod foreground;
 mod inner;
 mod prompts;
 mod publisher;
+mod route;
 pub mod settings;
 mod state;
 mod takeover;
 mod tools;
+mod voice;
 
 pub use engine::Engine;
 pub use settings::{Pace, Settings};

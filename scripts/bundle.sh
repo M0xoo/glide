@@ -11,6 +11,9 @@ if [ "$profile" = release ]; then cargo build -q --release -p glide; else cargo 
 app="target/Glide.app"
 mkdir -p "$app/Contents/MacOS"
 cp "target/$profile/glide" "$app/Contents/MacOS/glide"
+# Voice input's speech helper (built by crates/glide-voice/build.rs). Optional: without it,
+# voice input reports itself unavailable.
+if [ -x "target/$profile/glide-voice" ]; then cp "target/$profile/glide-voice" "$app/Contents/MacOS/glide-voice"; fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,6 +29,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAccessibilityUsageDescription</key><string>Glide reads and operates apps on your behalf.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Talk to Glide: hold right Option, or turn on the mic in its panel. Speech is recognized on this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Glide turns what you say into instructions, on this Mac.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Glide looks at the screen when an app has no accessibility info.</string>
 </dict></plist>
 PLIST
@@ -37,6 +42,9 @@ if [ -z "$identity" ]; then
   for name in "Developer ID Application" "Apple Development" "Glide Local Signing"; do
     if security find-identity -p codesigning | grep -q "\"$name"; then identity="$name"; break; fi
   done
+fi
+if [ -f "$app/Contents/MacOS/glide-voice" ]; then
+  codesign --force --sign "${identity:--}" --identifier dev.glide.Glide.voice "$app/Contents/MacOS/glide-voice" >/dev/null
 fi
 codesign --force --sign "${identity:--}" --identifier dev.glide.Glide "$app" >/dev/null
 echo "$app (signed: ${identity:-ad-hoc})"

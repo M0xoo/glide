@@ -10,6 +10,8 @@ pub mod review;
 pub mod snapshot;
 pub mod stage;
 pub mod task;
+pub mod quiet;
+pub mod voice;
 
 pub use background::{BgStatus, BgTask};
 pub use feed::{Feed, FeedItem, FeedKind};
@@ -20,3 +22,4 @@ pub use review::{Review, ReviewKind, Risk, Verdict};
 pub use snapshot::{Permissions, Phase, ProviderView, Snapshot};
 pub use stage::{Annotation, Caption, Stage};
 pub use task::{Step, StepStatus, Task, TaskStack};
+pub use voice::{turn_ends_after_ms, Transcript, VoiceState, VoiceView};

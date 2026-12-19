@@ -57,6 +57,8 @@ fn finish(inner: &Arc<Inner>, id: u64, title: &str, ok: bool, result: String) {
         s.feed.push(FeedKind::Notice, format!("Background task finished: {title}"));
         if s.phase == Phase::Idle {
             s.phase = Phase::Thinking;
+            // The user asked for this earlier: the agent's summary is an answer worth showing.
+            s.asked = true;
             true
         } else {
             s.inbox.push(prompts::background_notice(title, &result));

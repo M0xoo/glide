@@ -25,9 +25,9 @@ pub struct Caption {
 }
 
 impl Caption {
-    /// Long enough to read: 3.5 s plus ~55 ms a character, at most 15 s.
+    /// Just long enough to read: 2.5 s plus ~45 ms a character, at most 9 s.
     pub fn read_time_ms(text: &str) -> u64 {
-        (3_500 + 55 * text.chars().count() as u64).min(15_000)
+        (2_500 + 45 * text.chars().count() as u64).min(9_000)
     }
 }
 

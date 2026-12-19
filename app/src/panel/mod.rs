@@ -4,12 +4,13 @@
 
 mod composer;
 mod controls;
+mod question;
 pub mod widgets;
 
 use crate::theme::{self, size};
 use glide_core::{Phase, Rect, ReviewKind, Snapshot};
 use glide_engine::Engine;
-use rune::{row, Cx, El, Shadow, SystemMaterial, TextEdit};
+use rune::{col, row, Cx, El, Shadow, SystemMaterial, TextEdit};
 
 pub struct Panel {
     /// `None` in headless snapshots and tests.
@@ -39,16 +40,36 @@ impl Panel {
         self.report_frame();
     }
 
+    /// "Listening" is the idle state: while the agent works, the panel shows the work, and the
+    /// mic only shows once the user actually starts talking.
+    pub fn shows_listening(&self) -> bool {
+        let v = &self.snap.voice;
+        v.is_listening() && (!v.text.is_empty() || v.speaking || !self.snap.phase.is_busy())
+    }
+
     fn report_frame(&self) {
         self.with_engine(|e| e.set_panel(self.frame, self.focused));
     }
 
     /// What the line says when the input is empty: a word or two. The details are on screen.
+    /// While the user talks, their words (only here, never echoed on screen).
     fn prompt(&self) -> String {
+        let v = &self.snap.voice;
+        if v.is_listening() && !v.text.is_empty() {
+            return tail(&v.text, 30);
+        }
+        // Sound is coming in but no word is recognized yet (that takes the recognizer about a
+        // second): show it at once, so speaking never looks ignored.
+        if v.is_listening() && v.speaking {
+            return "…".into();
+        }
+        if self.shows_listening() {
+            return "Listening".into();
+        }
         if let Some(r) = &self.snap.review {
             return match r.kind {
-                ReviewKind::Confirm { .. } => "Go ahead?",
-                ReviewKind::Ask { .. } => "Pick or type",
+                ReviewKind::Confirm { .. } => "Or say what to change",
+                ReviewKind::Ask { .. } => "Or type an answer",
             }
             .into();
         }
@@ -66,15 +87,33 @@ impl Panel {
     }
 }
 
+/// The last `n` characters of `text` (the newest words), "…" in front when cut.
+fn tail(text: &str, n: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= n {
+        return text.to_string();
+    }
+    let cut: String = chars[chars.len() - n..].iter().collect();
+    format!("…{}", cut.trim_start())
+}
+
 pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
-    row()
-        .key("panel")
+    let line = row()
+        .key("line")
         .w_full()
         .gap(8.0)
         .items_center()
         .pl(14.0)
         .pr(7.0)
         .py(7.0)
+        .child(controls::status_dot(s))
+        .child(composer::view(s))
+        .children(controls::view(s));
+    col()
+        .key("panel")
+        .w_full()
+        .children(s.snap.review.as_ref().map(question::view))
+        .child(line)
         .radius(size::PANEL_RADIUS)
         .continuous_corners()
         .clip_rounded(size::PANEL_RADIUS)
@@ -92,7 +131,4 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
                 s.report_frame();
             }
         })
-        .child(controls::status_dot(s))
-        .child(composer::view(s))
-        .children(controls::view(s))
 }

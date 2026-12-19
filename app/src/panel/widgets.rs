@@ -32,3 +32,26 @@ pub fn dot(color: Color, pulse: bool) -> El {
         d
     }
 }
+
+/// An answer chip: like [`button`], but a long answer wraps inside it instead of being cut.
+pub fn chip<S: 'static>(key: &str, label: &str, primary: bool, on_press: impl Fn(&mut S) + 'static) -> El {
+    let (fill, ink) = if primary { (theme::accent(), theme::BLACK.alpha(0.86)) } else { (theme::well(), theme::text()) };
+    row()
+        .key(key.to_string())
+        .role("button")
+        .label(label.to_string())
+        .focusable(true)
+        .min_h(30.0)
+        .max_w_full()
+        .shrink()
+        .px(12.0)
+        .py(6.0)
+        .no_window_drag()
+        .items_center()
+        .radius(15.0)
+        .fill(fill)
+        .hover_fill(if primary { theme::accent().alpha(0.88) } else { theme::well_hover() })
+        .press_scale(0.96)
+        .child(text(label.to_string()).font(font::LABEL).color(ink).wrap().max_lines(3).shrink())
+        .on_press(on_press)
+}

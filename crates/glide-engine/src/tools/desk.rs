@@ -62,6 +62,8 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
         return ToolOutput::error("Paused by the user. Don't continue; wait for their next message.");
     }
     if actions.iter().any(Action::is_mutating) {
+        // The user is talking: let them finish, so what they say lands before Glide acts.
+        crate::voice::wait_until_quiet(inner);
         if let Err(words) = inner.update(|s| s.gate.check_action()) {
             return ToolOutput::error(format!(
                 "Not done: the user said “{words}” after you planned these actions. Apply it (correction, addition, new task, …), observe if needed, then act."
@@ -143,7 +145,8 @@ fn preview(inner: &Inner, action: &Action, pace_ms: u64) {
     let until_ms = inner.now_ms() + pace_ms + 900;
     inner.update(|s| {
         let id = s.next_id();
-        s.stage.target = Some(Annotation { id, rect, label: action.describe(), until_ms });
+        // Ring only: the action itself is about to be visible, a label would just repeat it.
+        s.stage.target = Some(Annotation { id, rect, label: String::new(), until_ms });
         s.stage.cursor = Some(rect.center());
     });
     if pace_ms > 0 {

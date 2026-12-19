@@ -1,6 +1,7 @@
 //! The engine's mutable state, behind one lock. Never held across blocking work.
 
-use glide_core::{BgTask, Feed, InterjectionGate, Phase, Permissions, ProviderView, Review, Snapshot, Stage, TaskStack, Verdict};
+use glide_core::{BgTask, Feed, InterjectionGate, Phase, Permissions, ProviderView, Review, Snapshot, Stage, TaskStack, Transcript, Verdict, VoiceView};
+use std::time::Instant;
 use glide_core::Rect;
 use std::sync::mpsc::Sender;
 
@@ -28,6 +29,34 @@ pub struct State {
     pub panel: Option<Rect>,
     pub panel_has_keys: bool,
     pub next_id: u64,
+    /// Voice input as shown, the words so far, and how the mic was opened.
+    pub voice: VoiceView,
+    pub transcript: Transcript,
+    /// The recognizer's utterance the transcript belongs to.
+    pub utt: Option<u64>,
+    /// Hands-free: a turn that ended and is settling its last words before it's sent, while
+    /// the mic already takes the next.
+    pub closing: Transcript,
+    pub talk: Talk,
+    /// Engine clock (ms) of the last loud input, to tell when a hands-free speaker paused.
+    pub last_loud_ms: u64,
+    /// The user asked a question mid-task; the agent's next message may answer it.
+    pub reply_due: bool,
+    /// The user's latest message asked for information, so the turn's answer may be shown.
+    pub asked: bool,
+    /// The agent's latest message this turn, captioned at the end only if it is worth it.
+    pub last_reply: Option<String>,
+}
+
+/// How the mic is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Talk {
+    #[default]
+    Idle,
+    /// Push-to-talk: the talk key is held.
+    Held { since: Instant },
+    /// Hands-free: the mic stays on and each pause sends what was said.
+    HandsFree,
 }
 
 impl State {
@@ -48,6 +77,8 @@ impl State {
             narration: self.narration.clone(),
             review: self.review.as_ref().map(|r| r.review.clone()),
             stage: self.stage.clone(),
+            voice: self.voice.clone(),
+            panel: self.panel,
         }
     }
 

@@ -61,4 +61,7 @@ pub struct Snapshot {
     pub narration: String,
     pub review: Option<Review>,
     pub stage: Stage,
+    pub voice: crate::VoiceView,
+    /// Where Glide's panel is on screen: nothing on the stage may cover it.
+    pub panel: Option<crate::Rect>,
 }

@@ -1,0 +1,85 @@
+//! What a recognizer reports, and the parser for the helper's JSON lines.
+
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mic {
+    Granted,
+    Denied,
+    Undetermined,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VoiceEvent {
+    /// The model is loaded and an utterance is warm.
+    Ready { locale: String },
+    Permission(Mic),
+    /// Something slow is happening (e.g. the speech model downloading).
+    Status(String),
+    /// Utterance `u` is taking the audio (the mic is open).
+    Listening { u: u64 },
+    /// Input level, root mean square, roughly 0 to 1.
+    Level(f32),
+    /// Volatile words of utterance `u`: replace the previous guess.
+    Partial { u: u64, text: String },
+    /// Settled words of utterance `u`: append them.
+    Final { u: u64, text: String },
+    /// Everything said in utterance `u` has been delivered (after `stop` or `next`).
+    Ended { u: u64, finalize_ms: u64 },
+    Cancelled { u: u64 },
+    Error { message: String, permission: bool },
+    /// The recognizer process is gone.
+    Exited,
+}
+
+/// One line of the helper's output.
+pub fn parse(line: &str) -> Option<VoiceEvent> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let u = v["u"].as_u64().unwrap_or(0);
+    Some(match v["type"].as_str()? {
+        "ready" => VoiceEvent::Ready { locale: text("locale") },
+        "permission" => VoiceEvent::Permission(match v["mic"].as_str()? {
+            "granted" => Mic::Granted,
+            "denied" => Mic::Denied,
+            _ => Mic::Undetermined,
+        }),
+        "status" => VoiceEvent::Status(text("message")),
+        "listening" => VoiceEvent::Listening { u },
+        "level" => VoiceEvent::Level(v["rms"].as_f64()? as f32),
+        "partial" => VoiceEvent::Partial { u, text: text("text") },
+        "final" => VoiceEvent::Final { u, text: text("text") },
+        "ended" => VoiceEvent::Ended { u, finalize_ms: v["finalize_ms"].as_u64().unwrap_or(0) },
+        "cancelled" => VoiceEvent::Cancelled { u },
+        "error" => VoiceEvent::Error { message: text("message"), permission: v["permission"].as_bool().unwrap_or(false) },
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_every_helper_event() {
+        assert_eq!(parse(r#"{"type":"ready","locale":"en_US"}"#), Some(VoiceEvent::Ready { locale: "en_US".into() }));
+        assert_eq!(parse(r#"{"type":"permission","mic":"denied"}"#), Some(VoiceEvent::Permission(Mic::Denied)));
+        assert_eq!(parse(r#"{"type":"listening","u":2}"#), Some(VoiceEvent::Listening { u: 2 }));
+        assert_eq!(parse(r#"{"type":"partial","u":2,"text":"open saf"}"#), Some(VoiceEvent::Partial { u: 2, text: "open saf".into() }));
+        assert_eq!(parse(r#"{"type":"final","u":2,"text":"Open Safari."}"#), Some(VoiceEvent::Final { u: 2, text: "Open Safari.".into() }));
+        assert_eq!(parse(r#"{"type":"level","rms":0.25}"#), Some(VoiceEvent::Level(0.25)));
+        assert_eq!(parse(r#"{"type":"ended","u":2,"finalize_ms":207}"#), Some(VoiceEvent::Ended { u: 2, finalize_ms: 207 }));
+        assert_eq!(parse(r#"{"type":"cancelled","u":2}"#), Some(VoiceEvent::Cancelled { u: 2 }));
+        assert_eq!(
+            parse(r#"{"type":"error","message":"no mic","permission":true}"#),
+            Some(VoiceEvent::Error { message: "no mic".into(), permission: true })
+        );
+    }
+
+    #[test]
+    fn ignores_noise() {
+        assert_eq!(parse("not json"), None);
+        assert_eq!(parse(r#"{"type":"mystery"}"#), None);
+        assert_eq!(parse(r#"{"no":"type"}"#), None);
+    }
+}

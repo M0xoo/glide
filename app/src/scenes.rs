@@ -55,7 +55,7 @@ pub fn working(p: &mut Panel) {
 
 pub fn typing(p: &mut Panel) {
     working(p);
-    p.draft = rune::TextEdit::new("Actually, skip the email for now.\nJust save the sheet and tell me the new total.");
+    p.draft = rune::TextEdit::new("Actually, skip the email for now. Just save the sheet and tell me the new total.");
 }
 
 pub fn review(p: &mut Panel) {
@@ -67,6 +67,20 @@ pub fn review(p: &mut Panel) {
         kind: ReviewKind::Confirm { risk: Risk::High, auto_approve_at_ms: None },
         prompt: "Send the email to Sam with Q1-budget.numbers attached".into(),
         detail: Some("To: sam@acme.co · Subject: Updated Q1 budget".into()),
+    });
+}
+
+pub fn ask(p: &mut Panel) {
+    working(p);
+    p.snap.phase = Phase::Waiting;
+    p.snap.narration.clear();
+    p.snap.review = Some(Review {
+        id: 4,
+        kind: ReviewKind::Ask {
+            options: vec!["Lisbon, Portugal".into(), "Lisbon, Ohio".into(), "Both, and compare the prices for those nights".into()],
+        },
+        prompt: "There are two Lisbons in your recent searches. Which one should I look up hotels in for 12–14 April?".into(),
+        detail: None,
     });
 }
 
@@ -99,5 +113,35 @@ pub fn stage_acting(s: &mut StageView) {
             live: true,
             until_ms: u64::MAX,
         }),
+    };
+}
+
+/// Hands-free voice on while the agent works: the panel shows the work, not "Listening".
+pub fn working_voice(p: &mut Panel) {
+    working(p);
+    p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, ..Default::default() };
+}
+
+/// Idle with the mic on.
+pub fn listening(p: &mut Panel) {
+    idle(p);
+    p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, level: 0.4, ..Default::default() };
+}
+
+/// Just started talking mid-task: sound, no word recognized yet. Shows at once.
+pub fn speaking(p: &mut Panel) {
+    working(p);
+    p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, level: 0.7, speaking: true, ..Default::default() };
+}
+
+/// Talking mid-task: the user's words show while the agent waits for them.
+pub fn talking(p: &mut Panel) {
+    working(p);
+    p.snap.voice = glide_core::VoiceView {
+        state: glide_core::VoiceState::Listening,
+        hands_free: true,
+        level: 0.6,
+        text: "actually make it Porto instead of Lisbon please".into(),
+        ..Default::default()
     };
 }

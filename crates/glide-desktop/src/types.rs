@@ -59,6 +59,9 @@ pub enum UserSignal {
     Keyboard,
     /// Escape pressed twice quickly: stop everything.
     EscapeTwice,
+    /// The talk key (Right ⌥) went down (`true`) or up. Holding it is push-to-talk, not the
+    /// user taking over.
+    TalkKey(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

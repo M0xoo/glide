@@ -1,13 +1,14 @@
 //! Glide: a native, GPU-rendered (Rune) front for the engine.
 //!
-//! One windowless accessory app with two overlays on the main display:
+//! One windowless accessory app with overlays:
 //! - `panel`: one slim glass line you type into (takes keys on demand, never activates the
 //!   app; drag it anywhere and it stays there);
-//! - `stage`: a full-screen, click-through layer where the work shows: the agent's cursor,
-//!   targets, marks and what it says.
+//! - `stage`: a full-screen, click-through layer on every display where the work shows: the
+//!   agent's cursor, targets, marks and (rarely) what it says. Re-fitted on display changes.
 //!
 //! Both are excluded from screen capture, so the agent never sees Glide itself.
 
+mod displays;
 mod dock;
 mod panel;
 mod preview;
@@ -18,10 +19,10 @@ mod theme;
 use glide_engine::Engine;
 use panel::Panel;
 use rune::{
-    App, AppSpec, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec,
-    RunOptions, ScreenEdge, Align, Tx, WindowSpec,
+    Align, App, AppSpec, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput, OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec,
+    RunOptions, ScreenEdge, Tx, WindowSpec,
 };
-use stage::StageView;
+use displays::Stages;
 use std::sync::{Arc, OnceLock};
 
 static PANEL: OnceLock<OverlayHandle<Panel>> = OnceLock::new();
@@ -41,7 +42,8 @@ fn panel_spec() -> OverlaySpec<Panel> {
         .options(OverlayOptions {
             placement: Some(start_at()),
             display: DisplayTarget::Primary,
-            level: OverlayLevel::AboveStatus,
+            // Above the stage, so nothing Glide draws can ever cover its own panel.
+            level: OverlayLevel::AboveOverlays,
             exclude_from_capture: true,
             keys: KeyPolicy::OnDemand,
             input: OverlayInput::All,
@@ -51,21 +53,6 @@ fn panel_spec() -> OverlaySpec<Panel> {
         .fit_content_height()
         .srgb_blend(true)
         .on_focus(on_panel_focus)
-}
-
-fn stage_spec() -> OverlaySpec<StageView> {
-    OverlaySpec::new("stage", (1.0, 1.0), stage::view)
-        .options(OverlayOptions {
-            placement: Some(OverlayPlacement::FullScreen),
-            display: DisplayTarget::Primary,
-            level: OverlayLevel::AboveOverlays,
-            exclude_from_capture: true,
-            keys: KeyPolicy::None,
-            input: OverlayInput::None,
-            prewarm: true,
-            ..Default::default()
-        })
-        .srgb_blend(true)
 }
 
 fn on_panel_focus(s: &mut Panel, focused: bool, _: &mut Tx) {
@@ -103,21 +90,23 @@ fn main() {
         let mut app = App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel);
         let engine = start_engine();
         let panel = app.overlay(panel_spec(), Panel::new(engine.as_ref().map(|(e, _)| e.clone())));
-        let stage = app.overlay(stage_spec(), StageView { screen: screen_size(), ..StageView::default() });
+        let stages = Stages::create(&mut app);
+        let refit = stages.clone();
+        app = app.on_displays(move |_, displays| refit.fit(displays));
         if let Some((engine, slot)) = engine {
-            let _ = slot.set((panel.clone(), stage.clone()));
+            let _ = slot.set((panel.clone(), stages.clone()));
             engine.start();
+            stages.fit(&rune::displays());
             panel.show();
-            stage.show();
             panel.request_keys();
         }
-        dock::start(panel.clone(), screen_size().1);
+        dock::start(panel.clone(), screen_size, home);
         let _ = PANEL.set(panel);
         vec![WindowSpec::from_app("glide", app)]
     });
 }
 
-type Handles = (OverlayHandle<Panel>, OverlayHandle<StageView>);
+type Handles = (OverlayHandle<Panel>, Stages);
 
 /// Build the engine. Its snapshots fan out to both overlays once they exist (`slot`).
 fn start_engine() -> Option<(Engine, Arc<OnceLock<Handles>>)> {
@@ -125,13 +114,9 @@ fn start_engine() -> Option<(Engine, Arc<OnceLock<Handles>>)> {
     let targets = slot.clone();
     let desktop = Arc::new(glide_desktop::macos::MacDesktop::new());
     let engine = Engine::new(desktop, move |snap| {
-        let Some((panel, stage)) = targets.get() else { return };
+        let Some((panel, stages)) = targets.get() else { return };
         let paused = matches!(snap.phase, glide_core::Phase::Paused { .. });
-        let staged = snap.stage.clone();
-        stage.update(move |s, _| {
-            s.stage = staged;
-            s.paused = paused;
-        });
+        stages.show(&snap.stage, paused, snap.panel);
         panel.update(move |s, _| s.snap = snap);
     });
     match engine {

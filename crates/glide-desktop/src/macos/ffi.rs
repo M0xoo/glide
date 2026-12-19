@@ -59,6 +59,7 @@ pub const kCGEventRightMouseDown: u32 = 3;
 pub const kCGEventRightMouseUp: u32 = 4;
 pub const kCGEventMouseMoved: u32 = 5;
 pub const kCGEventLeftMouseDragged: u32 = 6;
+pub const kCGEventFlagsChanged: u32 = 12;
 pub const kCGEventKeyDown: u32 = 10;
 pub const kCGEventKeyUp: u32 = 11;
 pub const kCGEventScrollWheel: u32 = 22;
@@ -167,6 +168,7 @@ extern "C" {
     pub fn CGRequestScreenCaptureAccess() -> bool;
     pub fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
     pub fn CGEventGetLocation(e: CGEventRef) -> CGPoint;
+    pub fn CGEventGetFlags(e: CGEventRef) -> u64;
     pub fn CGEventCreateMouseEvent(source: CGEventSourceRef, kind: u32, at: CGPoint, button: u32) -> CGEventRef;
     pub fn CGEventCreateKeyboardEvent(source: CGEventSourceRef, key: u16, down: bool) -> CGEventRef;
     pub fn CGEventCreateScrollWheelEvent2(

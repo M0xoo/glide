@@ -1,24 +1,52 @@
-//! The full-screen, click-through layer over everything: an edge glow while Glide drives,
-//! its ghost cursor, the target of the next action, marks it draws to point things out, and
-//! a caption with what it is saying, next to where it is working.
+//! The click-through layer over a display: an edge glow while Glide drives, its ghost cursor,
+//! the ring on the next target, marks it draws on purpose, and a caption when it has something
+//! to say that the screen doesn't already show (see `glide_core::quiet`).
+//!
+//! There is one stage per display (see `displays`). The engine speaks in global points (top-left
+//! of the main display, y down); each stage draws in its own display's space, so everything is
+//! shifted by the display's origin, and whatever falls on another display is clipped away.
+//!
+//! Nothing here may cover Glide's own panel: the panel sits on a higher window level, and text
+//! is moved clear of the panel's frame.
 
 use crate::theme::{self, font};
-use glide_core::{Annotation, Caption, Stage};
+use glide_core::{Annotation, Caption, Rect, Stage};
 use rune::{col, el, row, text, Cx, El, Shadow, Transition};
 
 const CAPTION_W: f32 = 340.0;
 const EDGE: f32 = 16.0;
+/// Room kept between text and the panel.
+const GAP: f32 = 12.0;
 
 pub struct StageView {
     pub stage: Stage,
     pub paused: bool,
-    /// The display's size in points, to keep captions on screen.
-    pub screen: (f32, f32),
+    /// This stage's display, in global points.
+    pub display: Rect,
+    /// The main display shows the subtitle-style captions (ones not pointing at anything).
+    pub primary: bool,
+    /// Glide's panel, in global points: text keeps out of it.
+    pub avoid: Option<Rect>,
 }
 
 impl Default for StageView {
     fn default() -> Self {
-        Self { stage: Stage::default(), paused: false, screen: (1440.0, 900.0) }
+        Self { stage: Stage::default(), paused: false, display: Rect::new(0.0, 0.0, 1440.0, 900.0), primary: true, avoid: None }
+    }
+}
+
+impl StageView {
+    /// A global rect in this display's space.
+    fn local(&self, r: Rect) -> Rect {
+        Rect::new(r.x - self.display.x, r.y - self.display.y, r.w, r.h)
+    }
+
+    fn size(&self) -> (f32, f32) {
+        (self.display.w as f32, self.display.h as f32)
+    }
+
+    fn avoid(&self) -> Option<Rect> {
+        self.avoid.map(|r| self.local(r))
     }
 }
 
@@ -28,23 +56,53 @@ pub fn view(s: &StageView, _cx: &mut Cx<StageView>) -> El {
         root = root.child(glow(s.paused));
     }
     for a in &s.stage.annotations {
-        root = root.children(mark(a, theme::warn(), "mark"));
+        root = root.children(mark(s, a, theme::warn(), "mark"));
     }
     if let Some(t) = &s.stage.target {
-        root = root.children(mark(t, theme::accent(), "target"));
+        root = root.children(mark(s, t, theme::accent(), "target"));
     }
     if let (Some(c), true) = (s.stage.cursor, s.stage.driving) {
-        root = root.child(cursor(c.x as f32, c.y as f32));
+        let p = s.local(Rect::new(c.x, c.y, 0.0, 0.0));
+        root = root.child(cursor(p.x as f32, p.y as f32));
     }
-    if let Some(c) = &s.stage.caption {
-        root = root.child(caption(c, s.screen));
+    if let Some(c) = s.stage.caption.as_ref().filter(|c| c.anchor.is_some() || s.primary) {
+        root = root.child(caption(s, c));
     }
     root
 }
 
-/// The agent's words: beside its cursor or target, flipping left near the right edge, or as a
-/// subtitle at the top when it isn't pointing at anything.
-fn caption(c: &Caption, (sw, sh): (f32, f32)) -> El {
+/// Move `b` (x, y, w, h) off `avoid`: just above it, else just below, whichever stays on screen
+/// and is nearer. Unchanged when they don't overlap.
+pub fn clear_of(b: [f32; 4], avoid: Option<Rect>, screen_h: f32) -> [f32; 4] {
+    let Some(a) = avoid else { return b };
+    let [x, y, w, h] = b;
+    let (ax, ay, aw, ah) = (a.x as f32 - GAP, a.y as f32 - GAP, a.w as f32 + 2.0 * GAP, a.h as f32 + 2.0 * GAP);
+    let overlaps = x < ax + aw && ax < x + w && y < ay + ah && ay < y + h;
+    if !overlaps {
+        return b;
+    }
+    let above = ay - h;
+    let below = ay + ah;
+    let fits = |top: f32| top >= EDGE && top + h <= screen_h - EDGE;
+    let top = match (fits(above), fits(below)) {
+        (true, true) if (y - below).abs() < (y - above).abs() => below,
+        (true, _) => above,
+        (false, true) => below,
+        (false, false) => above.max(EDGE),
+    };
+    [x, top, w, h]
+}
+
+/// About how tall a caption is: 20pt a line at ~44 characters a line, five lines at most.
+fn caption_height(text: &str) -> f32 {
+    let lines = (text.chars().count() as f32 / 44.0).ceil().clamp(1.0, 5.0);
+    18.0 + 20.0 * lines
+}
+
+/// The agent's words: beside its cursor or target (flipping left near the right edge), or as a
+/// subtitle at the top when it isn't pointing at anything. Always clear of the panel.
+fn caption(s: &StageView, c: &Caption) -> El {
+    let (sw, sh) = s.size();
     let dot = el().size(7.0, 7.0).radius(3.5).fill(theme::accent());
     let dot = if c.live { dot.looping(rune::LoopSpec::opacity(1.0, 0.0, 0.3, 1.0)) } else { dot };
     let bubble = row()
@@ -61,21 +119,29 @@ fn caption(c: &Caption, (sw, sh): (f32, f32)) -> El {
         .shadow(0.0, 18.0, theme::BLACK.alpha(0.45))
         .child(el().pt(6.0).child(dot))
         .child(text(c.text.clone()).font(font::CAPTION).color(theme::text()).wrap().max_lines(5).shrink());
-    let lane = match c.anchor {
+    let h = caption_height(&c.text);
+    let (left, top, align_right) = match c.anchor {
         Some(p) => {
+            let p = s.local(Rect::new(p.x, p.y, 0.0, 0.0));
             let (x, y) = (p.x as f32, p.y as f32);
             let right = x + 22.0 + CAPTION_W <= sw - EDGE;
             let left = if right { x + 22.0 } else { (x - 22.0 - CAPTION_W).max(EDGE) };
-            let top = (y + 34.0).min(sh - 140.0).max(EDGE);
-            let lane = col().absolute(left, top).w(CAPTION_W);
-            if right { lane.items_start() } else { lane.items_end() }
+            (left, (y + 34.0).min(sh - h - EDGE).max(EDGE), !right)
         }
-        None => col().absolute(0.0, 54.0).w(sw).items_center(),
+        None => ((sw - CAPTION_W) / 2.0, 54.0, false),
+    };
+    let [left, top, _, _] = clear_of([left, top, CAPTION_W, h], s.avoid(), sh);
+    let lane = col().absolute(left, top).w(CAPTION_W);
+    let lane = match (c.anchor, align_right) {
+        (None, _) => lane.items_center(),
+        (_, true) => lane.items_end(),
+        _ => lane.items_start(),
     };
     lane.key("caption").motion(theme::SNAPPY).transition(Transition::opacity().combined(Transition::offset(0.0, 6.0))).child(bubble)
 }
 
-/// A soft inner glow around the screen edge: Glide has the controls (accent) or is paused (amber).
+/// A soft inner glow around the display's edge: Glide has the controls (accent) or is paused
+/// (amber). It fills the stage, which is re-fitted to its display on every display change.
 fn glow(paused: bool) -> El {
     let c = if paused { theme::warn() } else { theme::accent() };
     let g = el()
@@ -102,9 +168,12 @@ fn cursor(x: f32, y: f32) -> El {
         .transition(Transition::opacity().combined(Transition::scale(0.6)))
 }
 
-fn mark(a: &Annotation, color: rune::Color, kind: &str) -> Vec<El> {
+/// A ring around `a`, and its label above it (below when there's no room, or when above would
+/// cover the panel).
+fn mark(s: &StageView, a: &Annotation, color: rune::Color, kind: &str) -> Vec<El> {
     let pad = 5.0;
-    let (x, y, w, h) = (a.rect.x as f32 - pad, a.rect.y as f32 - pad, a.rect.w as f32 + 2.0 * pad, a.rect.h as f32 + 2.0 * pad);
+    let r = s.local(a.rect);
+    let (x, y, w, h) = (r.x as f32 - pad, r.y as f32 - pad, r.w as f32 + 2.0 * pad, r.h as f32 + 2.0 * pad);
     let ring = el()
         .key(format!("{kind}-{}", a.id))
         .absolute(x, y)
@@ -117,10 +186,12 @@ fn mark(a: &Annotation, color: rune::Color, kind: &str) -> Vec<El> {
         .transition(Transition::opacity().combined(Transition::scale(1.12)));
     let mut out = vec![ring];
     if !a.label.is_empty() {
+        let label_w = 18.0 + 7.5 * a.label.chars().count() as f32;
         let above = if y > 34.0 { y - 30.0 } else { y + h + 6.0 };
+        let [lx, ly, _, _] = clear_of([x, above, label_w, 24.0], s.avoid(), s.size().1);
         out.push(
             row().key(format!("{kind}-label-{}", a.id))
-                .absolute(x, above)
+                .absolute(lx, ly)
                 .h(24.0)
                 .px(9.0)
                 .center()
@@ -133,4 +204,37 @@ fn mark(a: &Annotation, color: rune::Color, kind: &str) -> Vec<El> {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PANEL: Rect = Rect::new(580.0, 830.0, 276.0, 44.0);
+
+    #[test]
+    fn text_away_from_the_panel_stays_put() {
+        assert_eq!(clear_of([100.0, 100.0, 340.0, 60.0], Some(PANEL), 900.0), [100.0, 100.0, 340.0, 60.0]);
+        assert_eq!(clear_of([600.0, 820.0, 340.0, 60.0], None, 900.0), [600.0, 820.0, 340.0, 60.0]);
+    }
+
+    #[test]
+    fn text_over_the_panel_moves_above_it() {
+        let [_, y, _, h] = clear_of([600.0, 820.0, 340.0, 60.0], Some(PANEL), 900.0);
+        assert!(y + h <= PANEL.y as f32 - GAP + 0.01, "bottom {} must clear the panel top {}", y + h, PANEL.y);
+    }
+
+    #[test]
+    fn panel_at_the_top_pushes_text_below() {
+        let top_panel = Rect::new(580.0, 20.0, 276.0, 44.0);
+        let [_, y, _, _] = clear_of([600.0, 30.0, 340.0, 60.0], Some(top_panel), 900.0);
+        assert!(y >= (top_panel.y + top_panel.h) as f32 + GAP - 0.01);
+    }
+
+    #[test]
+    fn stage_draws_in_its_own_displays_space() {
+        let s = StageView { display: Rect::new(1440.0, -200.0, 1920.0, 1080.0), primary: false, ..Default::default() };
+        let r = s.local(Rect::new(1500.0, 100.0, 10.0, 10.0));
+        assert_eq!((r.x, r.y), (60.0, 300.0));
+    }
 }

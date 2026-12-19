@@ -1,4 +1,5 @@
-//! A listen-only event tap that reports the user's own input while Glide works.
+//! A listen-only event tap that reports the user's own input while Glide works, and the
+//! push-to-talk key.
 
 use super::ffi::*;
 use super::input::GLIDE_MARK;
@@ -9,6 +10,10 @@ use std::ptr;
 use std::time::{Duration, Instant};
 
 const ESCAPE_KEY: i64 = 53;
+/// Right Option: hold to talk to Glide.
+const TALK_KEY: i64 = 61;
+/// `NX_DEVICERALTKEYMASK`: Right Option is down (the generic ⌥ flag can't tell left from right).
+const RIGHT_ALT_DOWN: u64 = 0x40;
 const DOUBLE_PRESS: Duration = Duration::from_millis(450);
 
 struct TapState {
@@ -43,7 +48,7 @@ pub fn start(on_signal: Box<dyn Fn(UserSignal) + Send + Sync>) -> Result<(), Des
 }
 
 fn run(on_signal: Box<dyn Fn(UserSignal) + Send + Sync>, ready: &std::sync::mpsc::Sender<Result<(), DesktopError>>) {
-    let mask = [kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventMouseMoved, kCGEventLeftMouseDragged, kCGEventKeyDown, kCGEventScrollWheel]
+    let mask = [kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventMouseMoved, kCGEventLeftMouseDragged, kCGEventKeyDown, kCGEventFlagsChanged, kCGEventScrollWheel]
         .iter()
         .fold(0u64, |m, t| m | (1 << t));
     // The state lives for the life of the thread (the run loop never returns).
@@ -77,7 +82,14 @@ extern "C" fn callback(_proxy: CGEventTapProxy, kind: u32, event: CGEventRef, us
     if event.is_null() || unsafe { CGEventGetIntegerValueField(event, kCGEventSourceUserData) } == GLIDE_MARK {
         return event;
     }
-    let signal = if kind == kCGEventKeyDown {
+    let signal = if kind == kCGEventFlagsChanged {
+        // SAFETY: live event.
+        let (key, flags) = unsafe { (CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode), CGEventGetFlags(event)) };
+        if key != TALK_KEY {
+            return event;
+        }
+        UserSignal::TalkKey(flags & RIGHT_ALT_DOWN != 0)
+    } else if kind == kCGEventKeyDown {
         // SAFETY: live event.
         let key = unsafe { CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) };
         state.key(key)

@@ -16,6 +16,8 @@ pub struct Inner {
     pub foreground: Mutex<Option<Foreground>>,
     pub mcp: OnceLock<McpEndpoint>,
     pub publisher: OnceLock<Publisher>,
+    /// Speech-to-text, when this Mac has it.
+    pub voice: OnceLock<Arc<dyn glide_voice::Recognizer>>,
     clock: Instant,
 }
 
@@ -35,6 +37,7 @@ impl Inner {
             foreground: Mutex::new(None),
             mcp: OnceLock::new(),
             publisher: OnceLock::new(),
+            voice: OnceLock::new(),
             clock: Instant::now(),
         }
     }
@@ -46,6 +49,17 @@ impl Inner {
             p.notify();
         }
         r
+    }
+
+    /// Mutate state; refresh the UI only if `f` says something changed (polling loops).
+    pub fn update_quiet(&self, f: impl FnOnce(&mut State) -> bool) -> bool {
+        let changed = f(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()));
+        if changed {
+            if let Some(p) = self.publisher.get() {
+                p.notify();
+            }
+        }
+        changed
     }
 
     /// Read state without scheduling a refresh.

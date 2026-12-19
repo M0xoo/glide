@@ -1,11 +1,12 @@
 use crate::foreground;
 use crate::inner::Inner;
-use crate::prompts;
+use crate::route;
+use crate::voice;
 use crate::publisher::Publisher;
 use crate::settings::{support_dir, Settings};
 use crate::takeover;
 use crate::tools::Tools;
-use glide_core::{classify, Command, FeedKind, IntentContext, Phase, Rect, ReviewKind, Snapshot, Verdict};
+use glide_core::{FeedKind, Phase, Rect, Snapshot, Verdict};
 use glide_desktop::Desktop;
 use glide_mcp::{McpServer, ServerInfo};
 use glide_provider::McpEndpoint;
@@ -50,6 +51,7 @@ impl Engine {
             inner.update(|s| s.feed.push(FeedKind::Notice, format!("Takeover detection is off: {e}")));
         }
         spawn_ticker(inner.clone());
+        voice::start(&inner);
         std::thread::spawn(move || {
             foreground::ensure(&inner);
         });
@@ -61,64 +63,7 @@ impl Engine {
 
     /// Everything the user types or says goes through here.
     pub fn submit(&self, text: &str) {
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
-        let ctx = self.inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() });
-        match classify(text, ctx) {
-            Command::Stop => pause(&self.inner, false),
-            Command::Resume => self.resume(),
-            Command::Approve => self.answer(Verdict::Approved),
-            Command::Deny => self.answer(Verdict::Denied),
-            Command::Message(t) => self.message(&t),
-        }
-    }
-
-    fn message(&self, text: &str) {
-        let inner = &self.inner;
-        // An open question takes the text as its answer; an open confirmation is declined
-        // and the text goes to the agent as new instructions.
-        let answered = inner.update(|s| {
-            s.feed.push(FeedKind::User, text);
-            match s.review.as_ref().map(|r| &r.review.kind) {
-                Some(ReviewKind::Ask { .. }) => {
-                    s.close_review(Verdict::Answer(text.into()));
-                    true
-                }
-                Some(ReviewKind::Confirm { .. }) => {
-                    s.close_review(Verdict::Denied);
-                    false
-                }
-                None => false,
-            }
-        });
-        if answered {
-            return;
-        }
-        let was = inner.read(|s| s.phase.clone());
-        if !foreground::ensure(inner) {
-            return;
-        }
-        let Some(session) = inner.session() else { return };
-        let outgoing = inner.update(|s| match was {
-            ref p if p.is_busy() => {
-                s.gate.note(text);
-                s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
-                prompts::interjection(text)
-            }
-            Phase::Paused { .. } => {
-                s.gate.reset();
-                s.phase = Phase::Thinking;
-                format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)")
-            }
-            _ => {
-                s.gate.reset();
-                s.phase = Phase::Thinking;
-                text.to_string()
-            }
-        });
-        session.send(&outgoing);
+        route::submit(&self.inner, text);
     }
 
     pub fn stop(&self) {
@@ -126,24 +71,22 @@ impl Engine {
     }
 
     pub fn resume(&self) {
-        let resumed = self.inner.update(|s| {
-            if !s.is_paused() {
-                return false;
-            }
-            s.phase = Phase::Thinking;
-            s.feed.push(FeedKind::Route, "Continuing.");
-            true
-        });
-        if resumed && foreground::ensure(&self.inner) {
-            if let Some(session) = self.inner.session() {
-                session.send(prompts::RESUME);
-            }
-        }
+        route::resume(&self.inner);
     }
 
     /// Answer the open review (confirm or question).
     pub fn answer(&self, verdict: Verdict) {
-        self.inner.update(|s| s.close_review(verdict));
+        route::answer(&self.inner, verdict);
+    }
+
+    /// Turn hands-free listening on or off (the panel's mic button).
+    pub fn toggle_voice(&self) {
+        voice::toggle_hands_free(&self.inner);
+    }
+
+    /// The microphone was refused: open its page in System Settings.
+    pub fn open_mic_settings(&self) {
+        voice::open_mic_settings();
     }
 
     /// Forget the current and parked tasks (after a stop, "never mind").

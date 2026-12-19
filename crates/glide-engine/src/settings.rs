@@ -43,6 +43,8 @@ pub struct Settings {
     pub pace: Pace,
     /// Countdown before a normal-risk confirmation proceeds on its own.
     pub confirm_countdown_ms: u64,
+    /// Listen hands-free from launch (the panel's mic button turns it off, and that sticks).
+    pub voice: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +55,7 @@ impl Default for Settings {
             effort: Some("low".into()),
             pace: Pace::Balanced,
             confirm_countdown_ms: 4000,
+            voice: true,
         }
     }
 }

@@ -146,6 +146,11 @@ pub fn misheard(heard: &str, c: &Correction) -> Option<(String, String)> {
 /// file"/"the red one" (0.53), a change of mind; "Moe calls"/"Mokhles" is 0.62.
 const MISHEARD_MIN: f32 = 0.6;
 
+/// Does `heard` sound enough like `meant` to be a mishearing of it (not another word said)?
+pub(crate) fn sounds_like(heard: &str, meant: &str) -> bool {
+    likeness(heard, meant, &mut vec![]) >= MISHEARD_MIN
+}
+
 /// How alike `a` sounds to `b`, 0–1 (sound key mostly, spelling a little).
 fn likeness(a: &str, b: &str, row: &mut Vec<usize>) -> f32 {
     let (ka, kb): (Vec<char>, Vec<char>) = (sound_key(a).chars().collect(), sound_key(b).chars().collect());

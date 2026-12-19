@@ -7,6 +7,7 @@ mod composer;
 mod controls;
 mod question;
 mod reply;
+mod training;
 pub mod widgets;
 
 use crate::theme::{self, size};
@@ -67,6 +68,9 @@ impl Panel {
         if v.is_listening() && v.speaking {
             return "…".into();
         }
+        if self.snap.training.is_some() {
+            return "Read the phrase above".into();
+        }
         if self.shows_listening() {
             return "Listening".into();
         }
@@ -113,6 +117,9 @@ fn card(s: &Panel, below: bool) -> Option<El> {
     // Asked to point: the question is on screen with the picker, not in a card too.
     if s.snap.review.as_ref().is_some_and(|r| r.kind == glide_core::ReviewKind::Point) {
         return None;
+    }
+    if let (None, Some(t)) = (&s.snap.review, &s.snap.training) {
+        return Some(training::view(t, below));
     }
     match (&s.snap.review, &s.snap.reply) {
         (Some(r), _) => Some(question::view(r, below)),

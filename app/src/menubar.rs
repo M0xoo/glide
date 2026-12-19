@@ -85,6 +85,8 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
     if !matches!(items.last(), Some(TrayItem::Separator)) {
         items.push(TrayItem::Separator);
     }
+    items.push(action("train", "Train Glide to your voice…", voice_ok && !snap.voice.mic_blocked && snap.training.is_none() && !snap.phase.is_busy()));
+    items.push(TrayItem::Separator);
     let learned = engine.learned_count();
     if learned > 0 {
         let words = if learned == 1 { "1 word".to_string() } else { format!("{learned} words") };
@@ -115,6 +117,10 @@ fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
         ("continue", Some(e)) => e.resume(),
         ("mic", Some(e)) => e.open_mic_settings(),
         ("grant", Some(e)) => e.request_permissions(),
+        ("train", Some(e)) => {
+            show();
+            e.start_training();
+        }
         ("learned", Some(e)) => e.edit_learned(),
         ("forget", Some(e)) => e.forget_learned(),
         ("profile", Some(e)) => e.edit_profile(),

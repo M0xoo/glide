@@ -20,8 +20,11 @@ pub mod settings;
 mod soundalikes;
 mod state;
 mod takeover;
+#[cfg(test)]
+mod testing;
 mod tools;
 mod trace;
+mod training;
 mod voice;
 
 pub use engine::Engine;

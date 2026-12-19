@@ -124,6 +124,23 @@ pub fn learn_from(inner: &Inner, text: &str) -> Option<(String, String)> {
     Some(pair)
 }
 
+/// Mishearings Glide is sure of (a phrase read for training: what was said is known), as
+/// (heard, meant): learned and saved like a correction.
+pub fn learn_pairs(inner: &Inner, pairs: &[(String, String)]) {
+    if pairs.is_empty() {
+        return;
+    }
+    refresh(inner);
+    let learned = {
+        let mut l = inner.learned.lock().unwrap_or_else(|p| p.into_inner());
+        for (heard, meant) in pairs {
+            l.learn(heard, meant, wall_ms());
+        }
+        l.clone()
+    };
+    save(inner.support_dir.clone(), learned);
+}
+
 /// The recognizer's other readings of `heard`, when they differ from what was sent in a word
 /// that matters: a line for the agent, or nothing.
 pub fn other_readings_note(heard: &Heard) -> Option<String> {

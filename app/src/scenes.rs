@@ -80,6 +80,21 @@ pub fn answer(p: &mut Panel) {
     });
 }
 
+/// Training Glide to the user's voice: the fourth phrase, the third just misheard and learned.
+pub fn training(p: &mut Panel) {
+    idle(p);
+    p.snap.voice.hands_free = true;
+    p.snap.voice.state = glide_core::VoiceState::Listening;
+    let mut t = glide_core::training::Training::new(glide_core::training::phrases(
+        &["Google Chrome".into(), "Notes".into(), "Slack".into(), "Mail".into()],
+    ));
+    let is_word = |w: &str| !w.eq_ignore_ascii_case("chronodan");
+    t.heard("Open Chrome.", is_word);
+    t.heard("Scroll down.", is_word);
+    t.heard("Close Chronodan.", is_word);
+    p.snap.training = Some(t);
+}
+
 /// "Check for Updates…" found a newer release.
 pub fn update(p: &mut Panel) {
     idle(p);

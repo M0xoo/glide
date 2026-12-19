@@ -81,6 +81,14 @@ pub struct State {
     pub cut: Option<(glide_core::PauseKind, u64)>,
     /// A pause sound ended, held until words show it was the user going on (see voice.rs).
     pub pause: Option<PendingPause>,
+    /// Training Glide to the user's voice: what they say goes to it, not the agent.
+    pub training: Option<glide_core::training::Training>,
+    /// Training was stopped mid-phrase: that many turns still on their way (a phrase read just
+    /// before Done, maybe in two parts) are the session's, not requests, until the deadline.
+    pub training_tail: u8,
+    pub training_tail_until_ms: u64,
+    /// Hands-free was off before training turned it on: turned off again after.
+    pub training_turned_on_voice: bool,
 }
 
 /// A pause in a hands-free turn that sound ended (engine clock), not yet confirmed by words.
@@ -130,6 +138,7 @@ impl State {
             voice: self.voice.clone(),
             panel: self.panel,
             reply: self.reply.clone(),
+            training: self.training.clone(),
         }
     }
 

@@ -180,7 +180,7 @@ fn hear(inner: &Inner, helper: &Path, names: &[String]) -> Vec<(String, Vec<Stri
 }
 
 /// English words, to tell names from ordinary words (the Mac's word list; read for a round).
-fn dictionary() -> HashSet<String> {
+pub(crate) fn dictionary() -> HashSet<String> {
     std::fs::read_to_string("/usr/share/dict/words").map(|t| t.lines().map(str::to_lowercase).collect()).unwrap_or_default()
 }
 

@@ -67,6 +67,8 @@ pub struct Snapshot {
     /// Glide's latest answer worth reading (Markdown), shown in full until dismissed or the
     /// user moves on.
     pub reply: Option<Reply>,
+    /// Training Glide to the user's voice, while they do (see `glide_core::training`).
+    pub training: Option<crate::training::Training>,
 }
 
 /// An answer from Glide: something the screen doesn't show (a finding, a number, a summary).

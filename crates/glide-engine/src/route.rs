@@ -14,6 +14,10 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     if text.is_empty() {
         return;
     }
+    // Typed while training to their voice: they've moved on (what was learned stays).
+    if inner.read(|s| s.training.is_some()) {
+        crate::training::finish(inner);
+    }
     if let Some(t) = &inner.trace {
         t.submit(text);
     }

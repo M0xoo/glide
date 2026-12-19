@@ -18,6 +18,7 @@ pub mod stage;
 pub mod task;
 pub mod text;
 pub mod quiet;
+pub mod training;
 pub mod soundalike;
 pub mod vocab;
 pub mod voice;

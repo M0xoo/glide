@@ -40,7 +40,9 @@ on [Rune](https://github.com/anomalyco/rune).
   on "sigma" is Figma, without asking the model. The words it learned are in the menu bar
   (edit or forget them), and stay on your Mac. It learns how long you pause mid-thought too, so
   it waits for you if you pause long and doesn't keep you waiting if you don't. Nothing to set
-  up. See [docs/learning.md](docs/learning.md).
+  up. To teach it faster, **Train Glide to your voice…** in the menu bar shows phrases with your
+  own apps to read aloud, learns each name it mishears, and stops whenever you click Done. See
+  [docs/learning.md](docs/learning.md).
 - **It remembers what you tell it.** Say "when I say the stash I mean my Reports folder" once, and
   "put it in the stash" works in every session after. What it keeps is a short list in the menu
   bar, for you to read, edit or forget.
@@ -146,7 +148,7 @@ Signing`, and set its type to *Code Signing*. You can also use your own identity
 | **Hold right ⌥** | Push to talk, when the mic is off. |
 | **Move the mouse or type** | Take control; Glide pauses. Press **Continue** (or say "continue") to hand it back. |
 | **Esc Esc** | Stop the task. |
-| **Menu bar** | Show Glide, turn hands-free listening on or off, stop or continue the task, update Glide, quit. |
+| **Menu bar** | Show Glide, turn hands-free listening on or off, train Glide to your voice, stop or continue the task, update Glide, quit. |
 
 Things to try:
 

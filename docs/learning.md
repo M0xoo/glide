@@ -84,6 +84,26 @@ network wait to a request.
   word list ("notes", "email") count as English. Each utterance looks at the 400 newest fixes at
   most, 4 per name.
 
+### Training to the user's voice
+
+**Train Glide to your voice…** in the menu bar shows up to 24 phrases, one at a time: the
+user's own installed apps by the names they say ("Open Chrome", "Quit Slack") mixed with
+things people say to Glide ("Scroll down", "Delete the last word"). Each one read aloud goes to
+the session, never to the agent, and is lined up word by word against the phrase
+(`glide_core::training::compare`):
+
+- **Heard right:** counted, nothing learned.
+- **A word or a short run heard as something that sounds like it** ("Chronodan" for Chrome):
+  learned exactly like a correction, through `learning::learn_pairs`.
+- **Heard as real English words** ("town" for "down"): shown, not learned. Learning it would
+  turn every real "town" into "down".
+- **Something else said:** one retry, then the next phrase.
+
+Skip, Done or Esc stop at any time, and what was learned stays. A phrase still being said when
+the user clicks Done is the session's too, so it never reaches the agent. A question from the
+agent that is open gets the spoken answer, not the session. If the session turned the mic on,
+it turns it off again when it ends.
+
 ## What it costs
 
 | | before | after |

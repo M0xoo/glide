@@ -74,6 +74,10 @@ impl Engine {
     }
 
     pub fn stop(&self) {
+        // Esc while training ends the training, not a task.
+        if self.inner.read(|s| s.training.is_some()) {
+            return crate::training::stop(&self.inner);
+        }
         pause(&self.inner, false);
     }
 
@@ -133,6 +137,22 @@ impl Engine {
     /// types while the panel has the keyboard, so its keys reach the app, not its own field.
     pub fn on_release_keys(&self, f: impl Fn() + Send + Sync + 'static) {
         let _ = self.inner.release_keys.set(Box::new(f));
+    }
+
+    /// Train Glide to the user's voice: phrases to read aloud on the panel (see
+    /// `glide_core::training`); what they say goes to it, not the agent, until it ends.
+    pub fn start_training(&self) {
+        crate::training::start(&self.inner);
+    }
+
+    /// Next phrase.
+    pub fn skip_training_phrase(&self) {
+        crate::training::skip(&self.inner);
+    }
+
+    /// End training (what was learned stays).
+    pub fn stop_training(&self) {
+        crate::training::stop(&self.inner);
     }
 
     /// Show a message from Glide itself (not the agent) in the panel, like an answer.

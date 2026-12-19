@@ -120,6 +120,20 @@ pub fn toggle_hands_free(inner: &Arc<Inner>) {
     remember(inner, on);
 }
 
+/// Listen hands-free if not already (training to the user's voice needs the mic).
+pub(crate) fn listen(inner: &Arc<Inner>) {
+    if inner.read(|s| s.voice.mic_blocked) {
+        open_mic_settings();
+        return;
+    }
+    set_hands_free(inner, true);
+}
+
+/// Turn hands-free off (the mic as it was before a training session).
+pub(crate) fn stop_listening(inner: &Arc<Inner>) {
+    set_hands_free(inner, false);
+}
+
 fn remember(inner: &Inner, on: bool) {
     let mut settings = inner.settings.write().unwrap_or_else(|p| p.into_inner());
     if settings.voice != on {
@@ -171,6 +185,17 @@ pub fn user_talking(s: &State, now_ms: u64) -> bool {
             && (!s.transcript.is_empty()
                 || !s.closing.is_empty()
                 || (now_ms.saturating_sub(s.last_loud_ms) < SPEAKING_MS && now_ms.saturating_sub(s.loud_since_ms) < SOUND_ONLY_MS)))
+}
+
+/// How many of the user's turns are still on their way: one settling its last words, and one
+/// being said (words heard, or the talk key held). Sound alone doesn't count: a noisy room
+/// is always loud. A training session that ends then owns them.
+pub(crate) fn turns_in_flight(s: &State) -> u8 {
+    let settling = !s.closing.is_empty();
+    let live = !s.transcript.is_empty()
+        || matches!(s.talk, Talk::Held { .. })
+        || s.voice.state == VoiceState::Finishing && !settling;
+    u8::from(settling) + u8::from(live)
 }
 
 /// Hold a screen action while the user talks, so their words land first (up to a few seconds).
@@ -423,9 +448,12 @@ fn close_turn(s: &mut State) {
 /// A hands-free turn has settled its last words (the mic is already on the next one): send it.
 fn turn_settled(inner: &Arc<Inner>) {
     let (readings, arrows) = inner.read(|s| (s.closing.readings(), s.arrows_in_play(inner.now_ms())));
-    let text = understood(inner, &readings, arrows);
-    if worth_sending(&text, true, arrows) {
-        route::submit(inner, &text);
+    // Training: a phrase read aloud, as the recognizer heard it (before any correction).
+    if !crate::training::heard(inner, &readings) {
+        let text = understood(inner, &readings, arrows);
+        if worth_sending(&text, true, arrows) {
+            route::submit(inner, &text);
+        }
     }
     // Cleared only now, so an action held for the speaker resumes once the words are noted.
     inner.update(|s| s.closing = Default::default());
@@ -440,9 +468,11 @@ fn finished(inner: &Arc<Inner>) {
         std::mem::take(&mut s.transcript).readings()
     });
     let (hands_free, arrows) = inner.read(|s| (s.opened_hands_free, s.arrows_in_play(inner.now_ms())));
-    let text = understood(inner, &readings, arrows);
-    if worth_sending(&text, hands_free, arrows) {
-        route::submit(inner, &text);
+    if !crate::training::heard(inner, &readings) {
+        let text = understood(inner, &readings, arrows);
+        if worth_sending(&text, hands_free, arrows) {
+            route::submit(inner, &text);
+        }
     }
     let again = inner.update(|s| {
         s.voice.text.clear();

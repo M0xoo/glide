@@ -41,6 +41,11 @@ pub trait Desktop: Send + Sync {
     fn keyboard_on_glide(&self) -> bool {
         false
     }
+    /// Names of what's on screen (buttons, tabs, menu items, files), for hearing them right.
+    /// Never changes the element ids the agent has.
+    fn screen_words(&self) -> Vec<String> {
+        vec![]
+    }
     /// The app in front and its window's title, cheaply (no tree walk).
     fn front(&self) -> Option<(String, Option<String>)> {
         None

@@ -208,12 +208,21 @@ It measures what you feel: from the end of your words to Glide's first key (abou
 arrow, about 5 s for the agent's first move). The case's words are `say` recordings fed into the
 mic signal with the room left out, so someone talking nearby doesn't decide the result.
 
+`scripts/vocab-bench.sh` measures how well Glide hears screen commands, offline: 62 commands
+("open Figma", "click Reply All", "press command shift T", "scroll to the bottom") said by six
+system voices, transcribed by Apple Speech clean and with noise, and scored as heard, after
+Glide's vocabulary correction (app names, keys, its commands and the labels on screen, matched
+by sound), and with the recognizer's other readings considered. It also counts commands the
+correction made worse, which must stay at 0. On clean speech, 86.6% of the commands are heard
+right as-is and 92.2% after correction; with noise at 10 dB SNR (random, so it moves a few points between runs), 54.6% and 66.4%.
+
 ```sh
 scripts/e2e.sh            # everything (about 3 minutes; sets the volume to 70% and restarts Glide, then puts both back)
 scripts/e2e.sh voice      # the speech helper only
 scripts/e2e.sh update     # updating from the menu (downloads the latest release; the terminal needs Accessibility)
 scripts/e2e.sh agent      # real tasks on screen with the real agent (uses your Claude; hands off the mouse while it runs)
-scripts/e2e.sh game       # 2048 by voice to the end (real agent, 2–4 minutes, about $0.50 of usage)
+scripts/e2e.sh game       # 2048 by voice to the end (real agent, 3–5 minutes, about $1 of usage)
+scripts/vocab-bench.sh    # how well screen commands are heard, raw and corrected (offline, about 5 minutes)
 GLIDE_E2E_VIDEO=1 cargo test -p glide-e2e --test calibrate -- --ignored --nocapture   # your own voice, over a video
 ```
 

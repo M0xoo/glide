@@ -13,6 +13,7 @@ pub mod snapshot;
 pub mod stage;
 pub mod task;
 pub mod quiet;
+pub mod vocab;
 pub mod voice;
 
 pub use arrows::{arrows_meant, spoken_arrows, unmistakable_arrows};

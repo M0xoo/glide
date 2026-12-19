@@ -33,8 +33,8 @@ pub enum VoiceEvent {
     /// Volatile words of utterance `u`: replace the previous guess.
     Partial { u: u64, text: String, loudness: Option<Loudness> },
     /// Settled words of utterance `u`: append them. `loudness` is `None` when the recognizer
-    /// doesn't report it.
-    Final { u: u64, text: String, loudness: Option<Loudness> },
+    /// doesn't report it; `alts` are its other readings of the same audio.
+    Final { u: u64, text: String, loudness: Option<Loudness>, alts: Vec<String> },
     /// Everything said in utterance `u` has been delivered (after `stop` or `next`).
     Ended { u: u64, finalize_ms: u64 },
     Cancelled { u: u64 },
@@ -62,7 +62,12 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
         "listening" => VoiceEvent::Listening { u },
         "level" => VoiceEvent::Level(v["rms"].as_f64()? as f32),
         "partial" => VoiceEvent::Partial { u, text: text("text"), loudness: loudness() },
-        "final" => VoiceEvent::Final { u, text: text("text"), loudness: loudness() },
+        "final" => VoiceEvent::Final {
+            u,
+            text: text("text"),
+            loudness: loudness(),
+            alts: v["alts"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        },
         "ended" => VoiceEvent::Ended { u, finalize_ms: v["finalize_ms"].as_u64().unwrap_or(0) },
         "cancelled" => VoiceEvent::Cancelled { u },
         "injecting" => VoiceEvent::Injected { playing: true },
@@ -82,10 +87,14 @@ mod tests {
         assert_eq!(parse(r#"{"type":"permission","mic":"denied"}"#), Some(VoiceEvent::Permission(Mic::Denied)));
         assert_eq!(parse(r#"{"type":"listening","u":2}"#), Some(VoiceEvent::Listening { u: 2 }));
         assert_eq!(parse(r#"{"type":"partial","u":2,"text":"open saf"}"#), Some(VoiceEvent::Partial { u: 2, text: "open saf".into(), loudness: None }));
-        assert_eq!(parse(r#"{"type":"final","u":2,"text":"Open Safari."}"#), Some(VoiceEvent::Final { u: 2, text: "Open Safari.".into(), loudness: None }));
+        assert_eq!(parse(r#"{"type":"final","u":2,"text":"Open Safari."}"#), Some(VoiceEvent::Final { u: 2, text: "Open Safari.".into(), loudness: None, alts: vec![] }));
+        assert_eq!(
+            parse(r#"{"type":"final","u":2,"text":"Launch Sigma.","alts":["Launch Figma."]}"#),
+            Some(VoiceEvent::Final { u: 2, text: "Launch Sigma.".into(), loudness: None, alts: vec!["Launch Figma.".into()] })
+        );
         assert_eq!(
             parse(r#"{"type":"final","u":2,"text":"Hi.","loud":0.25,"peak":0.02,"t":1}"#),
-            Some(VoiceEvent::Final { u: 2, text: "Hi.".into(), loudness: Some(Loudness { loud: 0.25, peak: 0.02 }) })
+            Some(VoiceEvent::Final { u: 2, text: "Hi.".into(), loudness: Some(Loudness { loud: 0.25, peak: 0.02 }), alts: vec![] })
         );
         assert_eq!(parse(r#"{"type":"level","rms":0.25}"#), Some(VoiceEvent::Level(0.25)));
         assert_eq!(parse(r#"{"type":"ended","u":2,"finalize_ms":207}"#), Some(VoiceEvent::Ended { u: 2, finalize_ms: 207 }));

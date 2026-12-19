@@ -210,7 +210,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
     if let Some(t) = &inner.trace {
         match &ev {
             VoiceEvent::Partial { text, .. } => t.voice("partial", Some(text), None),
-            VoiceEvent::Final { text, .. } => t.voice("final", Some(text), None),
+            VoiceEvent::Final { text, alts, .. } => t.voice("final", Some(&[text.as_str()].into_iter().chain(alts.iter().map(String::as_str)).collect::<Vec<_>>().join(" | ")), None),
             VoiceEvent::Ended { finalize_ms, .. } => t.voice("ended", None, Some(*finalize_ms)),
             VoiceEvent::Ready { .. } => t.voice("ready", None, None),
             VoiceEvent::Injected { playing } => t.voice(if *playing { "injecting" } else { "injected" }, None, None),
@@ -236,7 +236,8 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             }
         }
         VoiceEvent::Permission(mic) => inner.update(|s| s.voice.mic_blocked = mic == Mic::Denied),
-        VoiceEvent::Level(rms) => inner.update(|s| {
+        VoiceEvent::Level(rms) => {
+            inner.update(|s| {
             s.voice.level = (rms * 8.0).min(1.0);
             if rms > LOUD {
                 if now.saturating_sub(s.last_loud_ms) >= SPEAKING_MS {
@@ -245,7 +246,9 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
                 s.last_loud_ms = now;
             }
             s.voice.speaking = now.saturating_sub(s.last_loud_ms) < SPEAKING_MS;
-        }),
+            });
+            read_screen_if_stale(inner);
+        }
         VoiceEvent::Listening { u } => inner.update(|s| s.utt = Some(u)),
         // Words of the live utterance show as they come; a closed turn's last words join it.
         VoiceEvent::Partial { u, text, loudness } => inner.update(|s| {
@@ -255,11 +258,11 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
                 words(s, u, &text, false);
             }
         }),
-        VoiceEvent::Final { u, text, loudness } => inner.update(|s| {
+        VoiceEvent::Final { u, text, loudness, alts } => inner.update(|s| {
             if overheard(s, loudness) {
                 drop_guess(s, u);
             } else {
-                words(s, u, &text, true);
+                settled(s, u, &text, &alts);
             }
         }),
         VoiceEvent::Ended { u, .. } => {
@@ -303,6 +306,16 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
         }),
         VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
+    }
+}
+
+/// Settled words from utterance `u`, with the recognizer's other readings of them.
+fn settled(s: &mut State, u: u64, text: &str, alts: &[String]) {
+    let live = s.utt == Some(u);
+    let t = if live { &mut s.transcript } else { &mut s.closing };
+    t.settle_with(text, alts);
+    if live {
+        s.voice.text = s.transcript.text();
     }
 }
 
@@ -357,8 +370,8 @@ fn close_turn(s: &mut State) {
 
 /// A hands-free turn has settled its last words (the mic is already on the next one): send it.
 fn turn_settled(inner: &Arc<Inner>) {
-    let (text, arrows) = inner.read(|s| (s.closing.text(), s.arrows_in_play(inner.now_ms())));
-    let text = spoken(text);
+    let (readings, arrows) = inner.read(|s| (s.closing.readings(), s.arrows_in_play(inner.now_ms())));
+    let text = understood(inner, &readings, arrows);
     if worth_sending(&text, true, arrows) {
         route::submit(inner, &text);
     }
@@ -370,11 +383,12 @@ fn turn_settled(inner: &Arc<Inner>) {
 fn finished(inner: &Arc<Inner>) {
     // Words go to the router while the voice still reads as Finishing, so an action held for
     // the speaker only resumes once the words are noted (and the revision gate catches it).
-    let text = spoken(inner.update(|s| {
+    let readings = inner.update(|s| {
         s.utt = None;
-        s.transcript.take()
-    }));
+        s.transcript.take_readings()
+    });
     let (hands_free, arrows) = inner.read(|s| (s.opened_hands_free, s.arrows_in_play(inner.now_ms())));
+    let text = understood(inner, &readings, arrows);
     if worth_sending(&text, hands_free, arrows) {
         route::submit(inner, &text);
     }
@@ -388,13 +402,97 @@ fn finished(inner: &Arc<Inner>) {
     }
 }
 
-/// What was said, as it goes to the agent: app names the recognizer split ("text, edit") joined
-/// back ("TextEdit").
-fn spoken(text: String) -> String {
-    if text.trim().is_empty() {
-        return text;
+/// What was said, as it goes on: the recognizer's reading (or one of its others) that best
+/// names what Glide knows (apps, keys, its commands, what's on screen), close mishearings of
+/// those corrected ("launch Sigma" → "launch Figma"), and app names it split ("text, edit")
+/// joined back. Mid-game, a short reading that isn't a direction gives way to one of the
+/// others that is ("Dow now" → "Down.").
+fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> String {
+    let Some(first) = readings.first().filter(|t| !t.trim().is_empty()) else { return String::new() };
+    if arrows_in_play {
+        if let Some(arrow) = arrow_reading(readings) {
+            if let Some(t) = &inner.trace {
+                t.voice("understood", Some(&format!("{first} → {arrow}")), Some(1));
+            }
+            return arrow.clone();
+        }
     }
-    glide_core::join_names(&text, &glide_desktop::apps::app_names())
+    let apps = glide_desktop::apps::app_names();
+    let screen = inner.read(|s| s.screen_words.clone());
+    let fixed = glide_core::vocab::correct(readings, &glide_core::vocab::Vocab::for_glide(&apps, &screen));
+    if let Some(t) = &inner.trace {
+        if fixed.text != *first {
+            t.voice("understood", Some(&format!("{first} → {}", fixed.text)), Some(fixed.from as u64));
+        }
+    }
+    glide_core::join_names(&fixed.text, &apps)
+}
+
+/// Mid-game, the recognizer's other reading that is a direction, when its first is a few words
+/// that aren't one ("Dow now" → "Down."). A first reading that already means something ("Stop.",
+/// "Yes.", "keep going") is what was said, even if another reading sounds like an arrow.
+fn arrow_reading(readings: &[String]) -> Option<&String> {
+    let first = readings.first()?;
+    if first.split_whitespace().count() > 3 || glide_core::spoken_arrows(first).is_some() || means_something(first) {
+        return None;
+    }
+    readings[1..].iter().find(|r| glide_core::spoken_arrows(r).is_some())
+}
+
+/// Words that mean something said alone: a quick command (stop, continue, yes, no) or "to the end".
+fn means_something(text: &str) -> bool {
+    let ctx = glide_core::IntentContext { review_open: true, paused: true, busy: true };
+    !matches!(glide_core::classify(text, ctx), glide_core::Command::Message(_)) || glide_core::to_the_end(text)
+}
+
+/// How long names read off the screen stay good for.
+const SCREEN_WORDS_FRESH_MS: u64 = 4_000;
+
+/// The user started talking: read the names on screen now (in the background), so they're
+/// at hand when the words come in.
+fn read_screen_if_stale(inner: &Arc<Inner>) {
+    let now = inner.now_ms();
+    let mut go = false;
+    inner.update_quiet(|s| {
+        let starting = s.talk != Talk::Idle && s.last_loud_ms == now && now.saturating_sub(s.loud_since_ms) < 300;
+        let stale = s.screen_words_ms.is_none_or(|t| now.saturating_sub(t) > SCREEN_WORDS_FRESH_MS);
+        go = starting && stale && !s.reading_screen;
+        if go {
+            s.reading_screen = true;
+        }
+        false
+    });
+    if !go {
+        return;
+    }
+    read_screen(inner);
+}
+
+/// Read the names on screen in the background. `reading_screen` is cleared however that ends:
+/// done, the read panicked, or the thread never started.
+fn read_screen(inner: &Arc<Inner>) {
+    let reading = Reading(inner.clone());
+    let _ = std::thread::Builder::new().name("glide-screen-words".into()).spawn(move || {
+        let words = reading.0.desktop.screen_words();
+        let at = reading.0.now_ms();
+        reading.0.update_quiet(|s| {
+            s.screen_words = words;
+            s.screen_words_ms = Some(at);
+            false
+        });
+    });
+}
+
+/// A screen read under way; dropping it lets the next one start.
+struct Reading(Arc<Inner>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.update_quiet(|s| {
+            s.reading_screen = false;
+            false
+        });
+    }
 }
 
 /// An always-on mic overhears things: hands-free, a lone word is dropped unless it's one of the
@@ -416,8 +514,7 @@ fn worth_sending(text: &str, hands_free: bool, arrows_in_play: bool) -> bool {
         return true;
     }
     // A lone word is kept only if it means something said alone: a command, an arrow key.
-    let ctx = glide_core::IntentContext { review_open: true, paused: true, busy: true };
-    !matches!(glide_core::classify(text, ctx), glide_core::Command::Message(_)) || glide_core::to_the_end(text)
+    means_something(text)
 }
 
 /// Back to idle, or to listening when hands-free. Returns whether to reopen the mic.
@@ -482,6 +579,74 @@ mod tests {
         } else {
             words(s, 1, text, settled);
         }
+    }
+
+    fn readings(r: &[&str]) -> Vec<String> {
+        r.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn mid_game_a_misheard_direction_gives_way_to_the_one_meant() {
+        assert_eq!(arrow_reading(&readings(&["Dow now", "Dough now", "Down."])).map(String::as_str), Some("Down."));
+        assert_eq!(arrow_reading(&readings(&["Down.", "Dow now"])), None, "already a direction");
+        assert_eq!(arrow_reading(&readings(&["Open the settings page now", "Up."])), None, "more than a few words");
+    }
+
+    #[test]
+    fn mid_game_a_command_is_not_turned_into_an_arrow() {
+        for first in ["Stop.", "Yes.", "No.", "Keep going.", "Continue."] {
+            let r = readings(&[first, "Up.", "Left."]);
+            assert_eq!(arrow_reading(&r), None, "{first:?} is what was said");
+        }
+    }
+
+    /// A desktop whose screen read fails hard.
+    struct Broken;
+
+    impl glide_desktop::Desktop for Broken {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+            None
+        }
+        fn perform(&self, _: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn pointer(&self) -> glide_core::Point {
+            Default::default()
+        }
+        fn screen(&self) -> glide_core::Rect {
+            Default::default()
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+            Ok(())
+        }
+        fn screen_words(&self) -> Vec<String> {
+            panic!("the accessibility walk blew up")
+        }
+    }
+
+    #[test]
+    fn a_failed_screen_read_lets_the_next_one_start() {
+        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), std::env::temp_dir()));
+        inner.update_quiet(|s| {
+            s.reading_screen = true;
+            false
+        });
+        read_screen(&inner);
+        let since = std::time::Instant::now();
+        while inner.read(|s| s.reading_screen) && since.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!inner.read(|s| s.reading_screen), "reading_screen is stuck: no screen words for the rest of the run");
     }
 
     #[test]

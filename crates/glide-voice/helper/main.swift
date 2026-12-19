@@ -11,7 +11,7 @@
 //     {"type":"listening","u":3}                   utterance 3 is taking the audio
 //     {"type":"level","rms":0.12}                  input level, ~20 a second
 //     {"type":"partial","u":3,"text":"…","loud":…}  volatile text: replaces the previous partial
-//     {"type":"final","u":3,"text":"…","loud":0.4,"peak":0.12}
+//     {"type":"final","u":3,"text":"…","loud":0.4,"peak":0.12,"alts":["…"]}  alts: the recognizer's other readings
 //                                                  settled text: append it, clear the partial.
 //                                                  loud: share of its audio above the talking
 //                                                  level; peak: its loudest moment (someone at the
@@ -97,14 +97,15 @@ final class Utterance {
                 locale: locale,
                 contentHints: [.shortForm],
                 transcriptionOptions: [.punctuation],
-                reportingOptions: [.volatileResults, .frequentFinalization],
+                reportingOptions: [.volatileResults, .frequentFinalization, .alternativeTranscriptions],
                 attributeOptions: [.audioTimeRange]
             )
         }
         return SpeechTranscriber(
             locale: locale,
             transcriptionOptions: [],
-            reportingOptions: [.volatileResults, .fastResults],
+            // Alternatives: Glide picks the reading that names what's on screen (glide_core::vocab).
+            reportingOptions: [.volatileResults, .fastResults, .alternativeTranscriptions],
             attributeOptions: [.audioTimeRange]
         )
     }
@@ -165,23 +166,27 @@ final class Utterance {
 
     func begin() async throws {
         if let t = transcriber as? SpeechTranscriber {
-            results = pump(t.results) { ($0.text, $0.range, $0.isFinal) }
+            results = pump(t.results) { ($0.text, $0.range, $0.isFinal, $0.alternatives) }
         } else if let t = transcriber as? DictationTranscriber {
-            results = pump(t.results) { ($0.text, $0.range, $0.isFinal) }
+            results = pump(t.results) { ($0.text, $0.range, $0.isFinal, $0.alternatives) }
         }
         try await analyzer.start(inputSequence: stream)
     }
 
     /// Reports each result as it comes: its words, and how loud the audio behind them was.
     private func pump<S: AsyncSequence & Sendable>(
-        _ results: S, _ parts: @escaping @Sendable (S.Element) -> (AttributedString, CMTimeRange, Bool)
+        _ results: S, _ parts: @escaping @Sendable (S.Element) -> (AttributedString, CMTimeRange, Bool, [AttributedString])
     ) -> Task<Void, Never> {
         let id = self.id
         return Task { [weak self] in
             do {
                 for try await r in results {
-                    let (text, range, isFinal) = parts(r)
+                    let (text, range, isFinal, alternatives) = parts(r)
                     var event: [String: Any] = ["type": isFinal ? "final" : "partial", "u": id, "text": String(text.characters)]
+                    if isFinal {
+                        let alts = alternatives.map { String($0.characters) }.filter { $0 != String(text.characters) }
+                        if !alts.isEmpty { event["alts"] = Array(alts.prefix(5)) }
+                    }
                     if let (loud, peak) = self?.loudness(of: Utterance.spoken(text, in: range)) {
                         event["loud"] = (loud * 1000).rounded() / 1000
                         event["peak"] = (peak * 10000).rounded() / 10000

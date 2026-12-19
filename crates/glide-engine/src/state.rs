@@ -62,6 +62,11 @@ pub struct State {
     /// The user said "keep going" / "finish it": how many more times Glide sends the agent
     /// back to work when it ends a turn before the task is over.
     pub to_the_end: Option<u32>,
+    /// Names on screen, read when the user starts talking, so what they say about the screen
+    /// is heard right (glide_core::vocab); when they were read (engine clock); a read is on.
+    pub screen_words: Vec<String>,
+    pub screen_words_ms: Option<u64>,
+    pub reading_screen: bool,
     /// When an arrow key last went out (engine clock), by the user's word or the agent's act.
     pub arrow_ms: Option<u64>,
 }

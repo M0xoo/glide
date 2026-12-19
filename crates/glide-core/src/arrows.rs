@@ -100,6 +100,7 @@ fn number(w: &str) -> Option<usize> {
 const FILLER: &[&str] = &[
     "ar", "arr", "arro", "arrow", "arrows", "hero", "heroes", "error", "errors", "aero", "arrow's", "harrow", "key", "keys", "press", "hit", "tap", "go", "move",
     "swipe", "slide", "the", "and", "then", "please", "now", "again", "more", "once", "one", "a", "an", "uh", "um", "okay", "ok",
+    "yeah", "yes", "yep",
 ];
 
 #[cfg(test)]
@@ -122,6 +123,8 @@ mod tests {
         assert_eq!(keys("press the down arrow key"), Some(vec!["down"]));
         assert_eq!(keys("Down error"), Some(vec!["down"]));
         assert_eq!(keys("Right ar"), Some(vec!["right"]), "“arrow” still being recognized");
+        assert_eq!(keys("Yeah. Down."), Some(vec!["down"]), "a breath before the word, heard as “yeah”");
+        assert_eq!(keys("yes"), None);
     }
 
     #[test]

@@ -9,8 +9,9 @@ use glide_core::Point;
 use glide_desktop::UserSignal;
 use std::sync::Arc;
 
-/// Pointer movement smaller than this (points) from where Glide left it is noise.
-const JITTER: f64 = 8.0;
+/// Pointer movement smaller than this (points) from where Glide left it is noise: a hand
+/// brushing the trackpad moved it 9 pt and paused a game mid-run. Taking over moves it far more.
+const JITTER: f64 = 24.0;
 
 pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
     match signal {

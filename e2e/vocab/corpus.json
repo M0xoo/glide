@@ -1,0 +1,715 @@
+[
+ {
+  "id": "c00",
+  "say": "open TextEdit",
+  "terms": [
+   "TextEdit"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c01",
+  "say": "switch to Xcode",
+  "terms": [
+   "Xcode"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c02",
+  "say": "open System Settings",
+  "terms": [
+   "System Settings"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c03",
+  "say": "launch Figma",
+  "terms": [
+   "Figma"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c04",
+  "say": "quit Slack",
+  "terms": [
+   "Slack"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c05",
+  "say": "open Calculator",
+  "terms": [
+   "Calculator"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c06",
+  "say": "bring up Spotify",
+  "terms": [
+   "Spotify"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c07",
+  "say": "open Notion",
+  "terms": [
+   "Notion"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c08",
+  "say": "switch to iTerm",
+  "terms": [
+   "iTerm"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c09",
+  "say": "open Keynote",
+  "terms": [
+   "Keynote"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c10",
+  "say": "click Reply All",
+  "terms": [
+   "Reply All"
+  ],
+  "screen": [
+   "Reply",
+   "Reply All",
+   "Forward",
+   "Archive",
+   "Junk",
+   "Compose",
+   "Inbox",
+   "Sent",
+   "Flag"
+  ]
+ },
+ {
+  "id": "c11",
+  "say": "click Archive",
+  "terms": [
+   "Archive"
+  ],
+  "screen": [
+   "Reply",
+   "Reply All",
+   "Forward",
+   "Archive",
+   "Junk",
+   "Compose",
+   "Inbox",
+   "Sent",
+   "Flag"
+  ]
+ },
+ {
+  "id": "c12",
+  "say": "press the Compose button",
+  "terms": [
+   "Compose"
+  ],
+  "screen": [
+   "Reply",
+   "Reply All",
+   "Forward",
+   "Archive",
+   "Junk",
+   "Compose",
+   "Inbox",
+   "Sent",
+   "Flag"
+  ]
+ },
+ {
+  "id": "c13",
+  "say": "open the Junk folder",
+  "terms": [
+   "Junk"
+  ],
+  "screen": [
+   "Reply",
+   "Reply All",
+   "Forward",
+   "Archive",
+   "Junk",
+   "Compose",
+   "Inbox",
+   "Sent",
+   "Flag"
+  ]
+ },
+ {
+  "id": "c14",
+  "say": "click Downloads",
+  "terms": [
+   "Downloads"
+  ],
+  "screen": [
+   "Downloads",
+   "Desktop",
+   "Documents",
+   "New Folder",
+   "Show Package Contents",
+   "Move to Trash",
+   "AirDrop",
+   "Applications"
+  ]
+ },
+ {
+  "id": "c15",
+  "say": "click New Folder",
+  "terms": [
+   "New Folder"
+  ],
+  "screen": [
+   "Downloads",
+   "Desktop",
+   "Documents",
+   "New Folder",
+   "Show Package Contents",
+   "Move to Trash",
+   "AirDrop",
+   "Applications"
+  ]
+ },
+ {
+  "id": "c16",
+  "say": "click Show Package Contents",
+  "terms": [
+   "Show Package Contents"
+  ],
+  "screen": [
+   "Downloads",
+   "Desktop",
+   "Documents",
+   "New Folder",
+   "Show Package Contents",
+   "Move to Trash",
+   "AirDrop",
+   "Applications"
+  ]
+ },
+ {
+  "id": "c17",
+  "say": "choose Move to Trash",
+  "terms": [
+   "Move to Trash"
+  ],
+  "screen": [
+   "Downloads",
+   "Desktop",
+   "Documents",
+   "New Folder",
+   "Show Package Contents",
+   "Move to Trash",
+   "AirDrop",
+   "Applications"
+  ]
+ },
+ {
+  "id": "c18",
+  "say": "open AirDrop",
+  "terms": [
+   "AirDrop"
+  ],
+  "screen": [
+   "Downloads",
+   "Desktop",
+   "Documents",
+   "New Folder",
+   "Show Package Contents",
+   "Move to Trash",
+   "AirDrop",
+   "Applications"
+  ]
+ },
+ {
+  "id": "c19",
+  "say": "click Sign In",
+  "terms": [
+   "Sign In"
+  ],
+  "screen": [
+   "Sign In",
+   "Add to Cart",
+   "Checkout",
+   "Pull requests",
+   "Issues",
+   "Commit changes",
+   "README.md",
+   "Code",
+   "Actions"
+  ]
+ },
+ {
+  "id": "c20",
+  "say": "click Add to Cart",
+  "terms": [
+   "Add to Cart"
+  ],
+  "screen": [
+   "Sign In",
+   "Add to Cart",
+   "Checkout",
+   "Pull requests",
+   "Issues",
+   "Commit changes",
+   "README.md",
+   "Code",
+   "Actions"
+  ]
+ },
+ {
+  "id": "c21",
+  "say": "click Pull requests",
+  "terms": [
+   "Pull requests"
+  ],
+  "screen": [
+   "Sign In",
+   "Add to Cart",
+   "Checkout",
+   "Pull requests",
+   "Issues",
+   "Commit changes",
+   "README.md",
+   "Code",
+   "Actions"
+  ]
+ },
+ {
+  "id": "c22",
+  "say": "open the Issues tab",
+  "terms": [
+   "Issues"
+  ],
+  "screen": [
+   "Sign In",
+   "Add to Cart",
+   "Checkout",
+   "Pull requests",
+   "Issues",
+   "Commit changes",
+   "README.md",
+   "Code",
+   "Actions"
+  ]
+ },
+ {
+  "id": "c23",
+  "say": "click Commit changes",
+  "terms": [
+   "Commit changes"
+  ],
+  "screen": [
+   "Sign In",
+   "Add to Cart",
+   "Checkout",
+   "Pull requests",
+   "Issues",
+   "Commit changes",
+   "README.md",
+   "Code",
+   "Actions"
+  ]
+ },
+ {
+  "id": "c24",
+  "say": "click README dot md",
+  "terms": [
+   "README"
+  ],
+  "screen": [
+   "Sign In",
+   "Add to Cart",
+   "Checkout",
+   "Pull requests",
+   "Issues",
+   "Commit changes",
+   "README.md",
+   "Code",
+   "Actions"
+  ]
+ },
+ {
+  "id": "c25",
+  "say": "turn off Wi-Fi",
+  "terms": [
+   "Wi-Fi|wifi|wi fi"
+  ],
+  "screen": [
+   "Wi-Fi",
+   "Bluetooth",
+   "Network",
+   "Battery",
+   "Displays",
+   "Remember me",
+   "Don't Save",
+   "Save As",
+   "Cancel"
+  ]
+ },
+ {
+  "id": "c26",
+  "say": "select Bluetooth",
+  "terms": [
+   "Bluetooth"
+  ],
+  "screen": [
+   "Wi-Fi",
+   "Bluetooth",
+   "Network",
+   "Battery",
+   "Displays",
+   "Remember me",
+   "Don't Save",
+   "Save As",
+   "Cancel"
+  ]
+ },
+ {
+  "id": "c27",
+  "say": "uncheck Remember me",
+  "terms": [
+   "Remember me"
+  ],
+  "screen": [
+   "Wi-Fi",
+   "Bluetooth",
+   "Network",
+   "Battery",
+   "Displays",
+   "Remember me",
+   "Don't Save",
+   "Save As",
+   "Cancel"
+  ]
+ },
+ {
+  "id": "c28",
+  "say": "click Don't Save",
+  "terms": [
+   "Don't Save|dont save"
+  ],
+  "screen": [
+   "Wi-Fi",
+   "Bluetooth",
+   "Network",
+   "Battery",
+   "Displays",
+   "Remember me",
+   "Don't Save",
+   "Save As",
+   "Cancel"
+  ]
+ },
+ {
+  "id": "c29",
+  "say": "click Save As",
+  "terms": [
+   "Save As"
+  ],
+  "screen": [
+   "Wi-Fi",
+   "Bluetooth",
+   "Network",
+   "Battery",
+   "Displays",
+   "Remember me",
+   "Don't Save",
+   "Save As",
+   "Cancel"
+  ]
+ },
+ {
+  "id": "c30",
+  "say": "press escape",
+  "terms": [
+   "escape"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c31",
+  "say": "press command shift four",
+  "terms": [
+   "command shift four|command shift 4|command-shift-4"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c32",
+  "say": "hit enter",
+  "terms": [
+   "enter"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c33",
+  "say": "press tab twice",
+  "terms": [
+   "tab twice"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c34",
+  "say": "page down",
+  "terms": [
+   "page down"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c35",
+  "say": "press command W",
+  "terms": [
+   "command w"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c36",
+  "say": "down arrow",
+  "terms": [
+   "down arrow"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c37",
+  "say": "right",
+  "terms": [
+   "right"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c38",
+  "say": "left",
+  "terms": [
+   "left"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c39",
+  "say": "up",
+  "terms": [
+   "up"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c40",
+  "say": "down",
+  "terms": [
+   "down"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c41",
+  "say": "press space",
+  "terms": [
+   "space"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c42",
+  "say": "scroll down",
+  "terms": [
+   "scroll down"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c43",
+  "say": "scroll to the bottom",
+  "terms": [
+   "scroll to the bottom"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c44",
+  "say": "go back",
+  "terms": [
+   "go back"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c45",
+  "say": "zoom in",
+  "terms": [
+   "zoom in"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c46",
+  "say": "go to github dot com",
+  "terms": [
+   "github.com|github dot com"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c47",
+  "say": "open youtube dot com",
+  "terms": [
+   "youtube.com|youtube dot com"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c48",
+  "say": "close this tab",
+  "terms": [
+   "close this tab"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c49",
+  "say": "refresh the page",
+  "terms": [
+   "refresh the page"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c50",
+  "say": "type hello world",
+  "terms": [
+   "type hello world"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c51",
+  "say": "select all",
+  "terms": [
+   "select all"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c52",
+  "say": "undo that",
+  "terms": [
+   "undo that"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c53",
+  "say": "paste it here",
+  "terms": [
+   "paste it here"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c54",
+  "say": "delete the last word",
+  "terms": [
+   "delete the last word"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c55",
+  "say": "rename it to Q3 report",
+  "terms": [
+   "Q3 report|q3 report|q three report"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c56",
+  "say": "open Safari and search for flights to Lisbon",
+  "terms": [
+   "Safari",
+   "Lisbon"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c57",
+  "say": "move the PDF to the Desktop",
+  "terms": [
+   "PDF",
+   "Desktop"
+  ],
+  "screen": [
+   "Downloads",
+   "Desktop",
+   "Documents",
+   "New Folder",
+   "Show Package Contents",
+   "Move to Trash",
+   "AirDrop",
+   "Applications"
+  ]
+ },
+ {
+  "id": "c58",
+  "say": "reply to Sana saying I'll be late",
+  "terms": [
+   "Sana",
+   "late"
+  ],
+  "screen": [
+   "Reply",
+   "Reply All",
+   "Forward",
+   "Archive",
+   "Junk",
+   "Compose",
+   "Inbox",
+   "Sent",
+   "Flag"
+  ]
+ },
+ {
+  "id": "c59",
+  "say": "keep going",
+  "terms": [
+   "keep going"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c60",
+  "say": "finish it",
+  "terms": [
+   "finish it"
+  ],
+  "screen": []
+ },
+ {
+  "id": "c61",
+  "say": "stop",
+  "terms": [
+   "stop"
+  ],
+  "screen": []
+ }
+]

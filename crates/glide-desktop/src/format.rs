@@ -6,6 +6,22 @@ use crate::{Node, Observation};
 use glide_core::Rect;
 use std::fmt::Write;
 
+/// What the user may name on screen: element labels short enough to be said ("Reply All",
+/// "Pull requests", "README.md"), each once, plus the window's title.
+pub fn names_on_screen(o: &Observation) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let candidates = o.nodes.iter().map(|n| n.label.as_str()).chain(o.window.as_deref());
+    for name in candidates {
+        let name = name.trim();
+        let words = name.split_whitespace().count();
+        let fits = (3..=40).contains(&name.chars().count()) && (1..=5).contains(&words) && name.chars().any(char::is_alphabetic);
+        if fits && !out.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 pub fn observation(o: &Observation) -> String {
     let mut s = String::with_capacity(64 * o.nodes.len() + 128);
     let _ = write!(s, "App: {}", o.app);

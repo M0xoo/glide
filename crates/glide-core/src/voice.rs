@@ -89,10 +89,12 @@ const TRAILING: &[&str] = &[
     "need", "let's", "just", "than", "as", "not",
 ];
 
-/// Settled words plus the volatile tail the recognizer may still revise.
+/// Settled words plus the volatile tail the recognizer may still revise. Each settled piece
+/// keeps the recognizer's other readings of it, for [`crate::vocab::correct`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Transcript {
-    settled: String,
+    /// Settled pieces in order, each as its readings (the recognizer's choice first).
+    settled: Vec<Vec<String>>,
     volatile: String,
 }
 
@@ -104,22 +106,46 @@ impl Transcript {
 
     /// Words the recognizer won't change any more.
     pub fn settle(&mut self, text: &str) {
+        self.settle_with(text, &[]);
+    }
+
+    /// Settled words and the recognizer's other readings of them.
+    pub fn settle_with(&mut self, text: &str, alternatives: &[String]) {
         let text = text.trim();
         if !text.is_empty() {
-            if !self.settled.is_empty() {
-                self.settled.push(' ');
-            }
-            self.settled.push_str(text);
+            let mut readings = vec![text.to_string()];
+            readings.extend(alternatives.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty() && a != text));
+            self.settled.push(readings);
         }
         self.volatile.clear();
     }
 
     pub fn text(&self) -> String {
-        match (self.settled.is_empty(), self.volatile.is_empty()) {
-            (_, true) => self.settled.clone(),
-            (true, false) => self.volatile.clone(),
-            (false, false) => format!("{} {}", self.settled, self.volatile),
+        self.reading(None)
+    }
+
+    /// The whole text, best readings first: as recognized, then with each settled piece read
+    /// its other ways in turn.
+    pub fn readings(&self) -> Vec<String> {
+        let mut out = vec![self.text()];
+        for (i, piece) in self.settled.iter().enumerate() {
+            for alt in 1..piece.len() {
+                out.push(self.reading(Some((i, alt))));
+            }
         }
+        out
+    }
+
+    /// The text with piece `swap.0` read its `swap.1`-th way.
+    fn reading(&self, swap: Option<(usize, usize)>) -> String {
+        let mut parts: Vec<&str> = self.settled.iter().enumerate().map(|(i, p)| match swap {
+            Some((j, alt)) if j == i => p[alt].as_str(),
+            _ => p[0].as_str(),
+        }).collect();
+        if !self.volatile.is_empty() {
+            parts.push(&self.volatile);
+        }
+        parts.join(" ")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -131,6 +157,13 @@ impl Transcript {
         let t = self.text();
         *self = Self::default();
         t
+    }
+
+    /// Every reading of everything said (see [`Transcript::readings`]), leaving it empty.
+    pub fn take_readings(&mut self) -> Vec<String> {
+        let r = self.readings();
+        *self = Self::default();
+        r
     }
 }
 
@@ -149,6 +182,16 @@ mod tests {
         assert_eq!(t.text(), "Open Safari. and search");
         t.settle("And search for Porto.");
         assert_eq!(t.take(), "Open Safari. And search for Porto.");
+        assert!(t.is_empty());
+    }
+
+    #[test]
+    fn readings_swap_one_piece_at_a_time() {
+        let mut t = Transcript::default();
+        t.settle_with("Launch Sigma.", &["Launch Figma.".into(), "Launch Sigma.".into()]);
+        t.settle_with("Then the inbox.", &[]);
+        assert_eq!(t.readings(), ["Launch Sigma. Then the inbox.", "Launch Figma. Then the inbox."]);
+        assert_eq!(t.take_readings().len(), 2);
         assert!(t.is_empty());
     }
 

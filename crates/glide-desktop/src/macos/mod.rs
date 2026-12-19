@@ -80,11 +80,65 @@ impl MacDesktop {
         }
     }
 
+    /// The front window's elements, without touching the agent's ids (`latest`).
+    fn walk_front(&self, opts: &ObserveOptions) -> Result<(Observation, Vec<Ax>), DesktopError> {
+        self.require_accessibility()?;
+        let pid = focused_pid().or_else(apps::frontmost_pid).ok_or_else(|| DesktopError::NotFound("frontmost app".into()))?;
+        self.walk_app(opts, pid)
+    }
+
+    fn walk_app(&self, opts: &ObserveOptions, pid: i32) -> Result<(Observation, Vec<Ax>), DesktopError> {
+        let screen = self.screen();
+        let app = Ax::application(pid);
+        self.expose_full_tree(&app, pid);
+        let window = app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow"));
+        let window_frame = window.as_ref().and_then(Ax::frame);
+        let clip = window_frame.unwrap_or(screen);
+        let mut walker = tree::Walker::new(opts, screen);
+        // Menu bar titles first (one level), then any open menu, then the window.
+        if let Some(bar) = app.element("AXMenuBar") {
+            walker.walk(&bar, 1);
+        }
+        for menu in app.elements("AXChildren").iter().filter(|c| c.string("AXRole").as_deref() == Some("AXMenu")) {
+            walker.walk(menu, 8);
+        }
+        let mut walker = walker.reclip(clip);
+        if let Some(w) = &window {
+            walker.walk(w, usize::MAX);
+        }
+        let walk = walker.finish();
+        let observation = Observation {
+            app: app.string("AXTitle").unwrap_or_else(|| format!("pid {pid}")),
+            pid,
+            window: window.as_ref().and_then(|w| w.string("AXTitle")),
+            window_frame,
+            nodes: walk.nodes,
+            truncated: walk.truncated,
+            screen,
+        };
+        Ok((observation, walk.elements))
+    }
+
     fn on_screen(&self, p: Point) -> bool {
         let s = self.screen();
         p.x >= s.x && p.y >= s.y && p.x < s.x + s.w && p.y < s.y + s.h
     }
 }
+
+/// The app with the keyboard, as Accessibility sees it.
+fn focused_pid() -> Option<i32> {
+    Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid())
+}
+
+/// The app the user is looking at: the one with the keyboard, or, when that's Glide (its panel
+/// took the keyboard without coming to the front), the one Launch Services has in front. Never
+/// Glide itself.
+fn users_app(focused: Option<i32>, front: impl FnOnce() -> Option<i32>, own: i32) -> Option<i32> {
+    focused.filter(|p| *p != own).or_else(|| front().filter(|p| *p != own))
+}
+
+/// Elements read for the speech vocabulary: enough for what's on screen, quick to walk.
+const SCREEN_WORDS_NODES: usize = 260;
 
 impl Desktop for MacDesktop {
     fn permissions(&self) -> Permissions {
@@ -109,41 +163,23 @@ impl Desktop for MacDesktop {
     }
 
     fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
-        self.require_accessibility()?;
-        let screen = self.screen();
-        let pid = Ax::system_wide()
-            .element("AXFocusedApplication")
-            .and_then(|a| a.pid())
-            .or_else(apps::frontmost_pid)
-            .ok_or_else(|| DesktopError::NotFound("frontmost app".into()))?;
-        let app = Ax::application(pid);
-        self.expose_full_tree(&app, pid);
-        let window = app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow"));
-        let window_frame = window.as_ref().and_then(Ax::frame);
-        let clip = window_frame.unwrap_or(screen);
-        let mut walker = tree::Walker::new(opts, screen);
-        // Menu bar titles first (one level), then any open menu, then the window.
-        if let Some(bar) = app.element("AXMenuBar") {
-            walker.walk(&bar, 1);
+        let (observation, elements) = self.walk_front(opts)?;
+        self.latest.lock().unwrap_or_else(|p| p.into_inner()).elements = elements;
+        Ok(observation)
+    }
+
+    fn screen_words(&self) -> Vec<String> {
+        if self.require_accessibility().is_err() {
+            return vec![];
         }
-        for menu in app.elements("AXChildren").iter().filter(|c| c.string("AXRole").as_deref() == Some("AXMenu")) {
-            walker.walk(menu, 8);
+        // The user's app, not Glide's panel holding the keyboard: walking Glide's own UI from
+        // here waits on the thread that serves it, and its words aren't what the user sees.
+        let Some(pid) = users_app(focused_pid(), apps::frontmost_pid, std::process::id() as i32) else { return vec![] };
+        let opts = ObserveOptions { max_nodes: SCREEN_WORDS_NODES, ..Default::default() };
+        match self.walk_app(&opts, pid) {
+            Ok((o, _)) => crate::format::names_on_screen(&o),
+            Err(_) => vec![],
         }
-        let mut walker = walker.reclip(clip);
-        if let Some(w) = &window {
-            walker.walk(w, usize::MAX);
-        }
-        let walk = walker.finish();
-        self.latest.lock().unwrap_or_else(|p| p.into_inner()).elements = walk.elements;
-        Ok(Observation {
-            app: app.string("AXTitle").unwrap_or_else(|| format!("pid {pid}")),
-            pid,
-            window: window.as_ref().and_then(|w| w.string("AXTitle")),
-            window_frame,
-            nodes: walk.nodes,
-            truncated: walk.truncated,
-            screen,
-        })
     }
 
     fn screenshot(&self, max_width: u32) -> Result<Screenshot, DesktopError> {
@@ -242,5 +278,20 @@ impl Desktop for MacDesktop {
     fn keyboard_on_glide(&self) -> bool {
         let me = std::process::id() as i32;
         Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid()) == Some(me)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::users_app;
+
+    #[test]
+    fn screen_words_come_from_the_users_app_never_glides_own() {
+        let own = 42;
+        assert_eq!(users_app(Some(7), || panic!("not asked"), own), Some(7), "the app with the keyboard");
+        assert_eq!(users_app(Some(own), || Some(9), own), Some(9), "Glide's panel has the keys: the app in front");
+        assert_eq!(users_app(None, || Some(9), own), Some(9));
+        assert_eq!(users_app(Some(own), || Some(own), own), None, "Glide alone: nothing to read");
+        assert_eq!(users_app(None, || None, own), None);
     }
 }

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-Glide.dmg-8f9bff?style=for-the-badge&logo=apple&logoColor=white" alt="Download Glide for Mac (.dmg)" height="44"></a>
   <br>
-  <sub>macOS 26+ · Apple silicon · signed and notarized · <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.zip">.zip</a> · <a href="https://m0xoo.github.io/glide/">website</a></sub>
+  <sub>macOS 26+ · Apple silicon · signed and notarized · <a href="https://github.com/M0xoo/glide/releases/latest/download/Glide.zip">.zip</a> · <a href="https://mokh.xyz/glide/">website</a></sub>
 </p>
 
 # Glide
@@ -70,7 +70,8 @@ on [Rune](https://github.com/anomalyco/rune).
 it and drag Glide to Applications. It's signed with a Developer ID and notarized by Apple, so it
 opens without warnings. You still need [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
 installed and signed in, and the permissions below. Every version is on the
-[releases page](https://github.com/M0xoo/glide/releases).
+[releases page](https://github.com/M0xoo/glide/releases), and the download site is
+[mokh.xyz/glide](https://mokh.xyz/glide/).
 
 ## Build from source
 

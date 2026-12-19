@@ -77,6 +77,12 @@ installed and signed in, and the permissions below. Every version is on the
 [releases page](https://github.com/M0xoo/glide/releases), and the download site is
 [mokh.xyz/glide](https://mokh.xyz/glide/).
 
+**Updates.** Glide checks for a new release once a day; **Check for Updates…** in the menu-bar
+menu checks now. When there is one, the menu offers **Install Glide x.y.z and Relaunch**: Glide
+downloads it from GitHub Releases and installs it only if the checksum, the Developer ID
+signature and Apple's notarization check out. Your permissions carry over. (From 0.3.0 on; earlier
+versions: replace Glide in Applications by hand once.)
+
 ## Build from source
 
 ```sh
@@ -87,11 +93,6 @@ scripts/bundle.sh release --install
 
 That builds `Glide.app`, signs it, copies it to `/Applications` and opens it. Glide shows up in
 the Dock and in the menu bar.
-
-**Updates.** Glide checks for a new release once a day; **Check for Updates…** in the menu-bar
-menu checks now. When there is one, the menu offers **Install Glide x.y.z and Relaunch**: Glide
-downloads it from GitHub Releases and installs it only if the checksum, the Developer ID
-signature and Apple's notarization check out. Your permissions carry over.
 
 ### Permissions
 

@@ -920,6 +920,28 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_correction_keeps_the_users_edits_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("glide-learn-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), dir.clone()));
+        let sent = understood(&inner, &["Open sigma.".to_string()], false);
+        let heard = crate::learning::heard_for(&inner, &sent).expect("said");
+        inner.update_quiet(|s| {
+            s.last_voice_request = Some(heard);
+            false
+        });
+        // The user added a word by hand (menu: edit learned words) after Glide last read it.
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        std::fs::write(dir.join("learned-words.tsv"), format!("Moe calls\tMokhles\t1\t{now}\n")).unwrap();
+        // A typed correction: no utterance in between to read the file again.
+        assert!(crate::learning::learn_from(&inner, "No, I said Figma").is_some());
+        let saved = std::fs::read_to_string(dir.join("learned-words.tsv")).unwrap();
+        assert!(saved.contains("Mokhles") && saved.contains("Figma"), "{saved}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_correction_is_learned_and_the_next_mishearing_fixed() {
         let dir = std::env::temp_dir().join(format!("glide-learn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -937,7 +959,17 @@ mod tests {
         assert_eq!(pair, Some(("Moe calls".into(), "Mokhles".into())));
         // A typed request isn't corrected twice by a second "no".
         assert_eq!(crate::learning::learn_from(&inner, "No, I said Mokhles."), None);
-        // Heard the same way again: fixed before it goes anywhere.
+        // Heard the same way again where a name goes: fixed before it goes anywhere.
+        assert_eq!(said("Open Moe calls."), "Open Mokhles.");
+        // Corrected once: not yet in ordinary speech.
+        assert_eq!(said("Call Moe calls."), "Call Moe calls.");
+        // Twice: wherever it's said.
+        let heard = crate::learning::heard_for(&inner, "Call Moe calls.").expect("heard");
+        inner.update_quiet(|s| {
+            s.last_voice_request = Some(heard);
+            false
+        });
+        assert!(crate::learning::learn_from(&inner, "I said Mokhles").is_some());
         assert_eq!(said("Call Moe calls."), "Call Mokhles.");
         // Saved, and read back by the next launch.
         let again = Inner::new(Arc::new(Broken), Default::default(), dir.clone());

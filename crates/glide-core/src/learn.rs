@@ -102,15 +102,21 @@ pub fn misheard(heard: &str, c: &Correction) -> Option<(String, String)> {
     if meant_letters.len() < 3 {
         return None;
     }
+    // The same words as meant, give or take a little one ("I meant to ask" after "ask
+    // Sarah"): heard right.
+    let meant_content = content_letters(&c.meant);
+    let mut row = vec![];
     if let Some(wrong) = &c.wrong {
         let wl = letters_of(wrong);
         if !wl.is_empty() && letters_of(heard).contains(&wl) && wl != letters_of(&c.meant) {
-            return Some((wrong.clone(), c.meant.clone()));
+            // Named as wrong, but it must sound like what was meant: "not red, blue" changes
+            // the request, it isn't a mishearing.
+            let alike = likeness(wrong, &c.meant, &mut row) >= MISHEARD_MIN && content_letters(wrong) != meant_content;
+            return alike.then(|| (wrong.clone(), c.meant.clone()));
         }
     }
     let meant_key: Vec<char> = sound_key(&c.meant).chars().collect();
     let words = spoken_words(&c.meant).len();
-    let mut row = vec![];
     let mut best: Option<(f32, usize, usize)> = None;
     for start in 0..tokens.len() {
         for len in 1..=(words + 1).min(tokens.len() - start) {
@@ -120,7 +126,7 @@ pub fn misheard(heard: &str, c: &Correction) -> Option<(String, String)> {
             }
             let text = &heard[span[0].start..span[len - 1].end];
             let letters: Vec<char> = letters_of(text).chars().collect();
-            if letters == meant_letters {
+            if letters == meant_letters || content_letters(text) == meant_content {
                 // Heard right after all.
                 return None;
             }
@@ -136,8 +142,21 @@ pub fn misheard(heard: &str, c: &Correction) -> Option<(String, String)> {
 }
 
 /// How alike a mishearing must sound to what was meant (lower than for matching: the user
-/// said which it was, this only finds where).
-const MISHEARD_MIN: f32 = 0.5;
+/// said which it was, this only finds where). Above "Monday"/"Tuesday" (0.56) and "the blue
+/// file"/"the red one" (0.53), a change of mind; "Moe calls"/"Mokhles" is 0.62.
+const MISHEARD_MIN: f32 = 0.6;
+
+/// How alike `a` sounds to `b`, 0–1 (sound key mostly, spelling a little).
+fn likeness(a: &str, b: &str, row: &mut Vec<usize>) -> f32 {
+    let (ka, kb): (Vec<char>, Vec<char>) = (sound_key(a).chars().collect(), sound_key(b).chars().collect());
+    let (la, lb): (Vec<char>, Vec<char>) = (letters_of(a).chars().collect(), letters_of(b).chars().collect());
+    ratio(&ka, &kb, row) * 0.75 + ratio(&la, &lb, row) * 0.25
+}
+
+/// The letters of `text`'s words that carry meaning (little words and fillers dropped).
+fn content_letters(text: &str) -> String {
+    tokenize(text).into_iter().map(|t| t.word).filter(|w| !LINKS.contains(&w.as_str()) && !FILLERS.contains(&w.as_str())).collect::<Vec<_>>().concat()
+}
 
 /// One thing learned.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +173,10 @@ pub struct Pair {
 pub struct Learned {
     pub pairs: Vec<Pair>,
 }
+
+/// How many times a word must be corrected before it's fixed wherever it's said (before that,
+/// only where a name goes: after "open", "click", … or on its own).
+pub const ANYWHERE_AFTER: u32 = 2;
 
 /// The most pairs kept; the least used go first.
 pub const MAX_PAIRS: usize = 500;
@@ -191,11 +214,12 @@ impl Learned {
         }
     }
 
-    /// The pairs for [`crate::vocab::Vocab::add_learned`], most used (then most recent) first.
-    pub fn as_pairs(&self) -> Vec<(&str, &str)> {
+    /// The pairs for [`crate::vocab::Vocab::add_learned`], most used (then most recent) first;
+    /// those corrected more than once apply wherever they're said.
+    pub fn as_pairs(&self) -> Vec<(&str, &str, bool)> {
         let mut by_use: Vec<&Pair> = self.pairs.iter().collect();
         by_use.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_ms.cmp(&a.last_ms)));
-        by_use.into_iter().map(|p| (p.heard.as_str(), p.meant.as_str())).collect()
+        by_use.into_iter().map(|p| (p.heard.as_str(), p.meant.as_str(), p.count >= ANYWHERE_AFTER)).collect()
     }
 
     /// One pair a line, `heard<TAB>meant<TAB>count<TAB>last_ms`: easy to read and edit by hand.
@@ -289,6 +313,23 @@ mod tests {
         // Named as wrong, and there: taken as said.
         let named = Correction { meant: "Mokhles".into(), wrong: Some("Moe calls".into()) };
         assert_eq!(misheard("email Moe calls about it", &named), Some(("Moe calls".into(), "Mokhles".into())));
+    }
+
+    #[test]
+    fn a_changed_mind_is_not_a_mishearing() {
+        // A different day, colour or word: the user changed what they asked for. Learning it
+        // would rewrite "Monday" to "Tuesday" in everything said after.
+        let said = |meant: &str, wrong: Option<&str>| Correction { meant: meant.into(), wrong: wrong.map(Into::into) };
+        assert_eq!(misheard("schedule it for Monday", &said("Tuesday", None)), None);
+        assert_eq!(misheard("click the red button", &said("blue", Some("red"))), None);
+        assert_eq!(misheard("open the blue file", &said("the red one", Some("the blue one"))), None);
+        // The same words with a little one added: heard right ("I meant to ask", "no, I said
+        // to open Safari"), or "ask" would become "to ask" everywhere.
+        assert_eq!(misheard("ask Sarah about lunch", &said("to ask", None)), None);
+        assert_eq!(misheard("open Safari and search for flights", &said("to open Safari", None)), None);
+        // Real mishearings still are.
+        assert_eq!(misheard("open sigma", &said("Figma", Some("sigma"))), Some(("sigma".into(), "Figma".into())));
+        assert_eq!(misheard("email Moe calls about it", &said("Mokhles", None)).map(|p| p.0), Some("Moe calls".into()));
     }
 
     #[test]

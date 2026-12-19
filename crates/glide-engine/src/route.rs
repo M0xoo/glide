@@ -40,7 +40,9 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     let heard = crate::learning::heard_for(inner, text);
     if let Some(h) = &heard {
         crate::learning::log(inner, h, text, learned.clone());
-        if learned.is_none() {
+        // A correction (whether it taught anything or not) isn't a request a later "no, I
+        // said …" could correct.
+        if glide_core::learn::correction(text).is_none() {
             let h = h.clone();
             inner.update_quiet(|s| {
                 s.last_voice_request = Some(h);

@@ -32,6 +32,8 @@ struct Entry {
     words: usize,
     key: Vec<char>,
     letters: Vec<char>,
+    /// A learned word corrected more than once: fixed wherever it's said.
+    anywhere: bool,
 }
 
 /// Everything Glide expects to hear.
@@ -59,7 +61,7 @@ impl Vocab {
             if letters.len() < 3 || words == 0 || words > MAX_WORDS || !self.seen.insert(letters.clone()) {
                 continue;
             }
-            self.entries.push(Entry { text: text.to_string(), kind, words, key: sound_key(text).chars().collect(), letters });
+            self.entries.push(Entry { text: text.to_string(), kind, words, key: sound_key(text).chars().collect(), letters, anywhere: false });
         }
         self
     }
@@ -72,12 +74,14 @@ impl Vocab {
         self.entries.is_empty()
     }
 
-    /// Add what the user corrected before, as `(heard, meant)`, most used first: the heard
-    /// words are matched closely, wherever they're said, and become what was meant. The first
+    /// Add what the user corrected before, as `(heard, meant, anywhere)`, most used first: the
+    /// heard words are matched closely and become what was meant, after an action word ("open
+    /// sigma") or said on their own, and with `anywhere` (corrected more than once) wherever
+    /// they're said: one "no, I said bag" mustn't turn every "big" into "bag". The first
     /// [`LEARNED_NAMES`] meant words are added as names too, so other mishearings of them match
     /// after an action word (all of them would slow every utterance).
-    pub fn add_learned<S: AsRef<str>>(&mut self, pairs: impl IntoIterator<Item = (S, S)>) -> &mut Vocab {
-        for (i, (heard, meant)) in pairs.into_iter().enumerate() {
+    pub fn add_learned<S: AsRef<str>>(&mut self, pairs: impl IntoIterator<Item = (S, S, bool)>) -> &mut Vocab {
+        for (i, (heard, meant, anywhere)) in pairs.into_iter().enumerate() {
             let (heard, meant) = (heard.as_ref().trim(), meant.as_ref().trim());
             let letters: Vec<char> = letters_of(heard).chars().collect();
             let words = spoken_words(heard).len();
@@ -92,7 +96,7 @@ impl Vocab {
                     bucket.push(at);
                 }
             }
-            self.entries.push(Entry { text: meant.to_string(), kind: Kind::Learned, words, key, letters });
+            self.entries.push(Entry { text: meant.to_string(), kind: Kind::Learned, words, key, letters, anywhere });
             if i < LEARNED_NAMES {
                 self.add(Kind::Label, [meant]);
             }
@@ -280,7 +284,8 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
     }
     // Said exactly: always a match (it keeps its words from being "corrected" into
     // something else), and changes nothing but how it's written.
-    if w.letters == e.letters {
+    // Not a learned word: said exactly as heard, it still changes the word, so only where it may.
+    if w.letters == e.letters && e.kind != Kind::Learned {
         return Some(1.0);
     }
     let actionable = match e.kind {
@@ -291,8 +296,8 @@ fn matches(e: &Entry, w: &Window, alternative: bool, row: &mut Vec<usize>) -> Op
         // An app after an app verb ("open", "switch to"), not "delete the last word".
         Kind::App => w.app_alone || w.after_app_verb,
         Kind::Label => w.alone || w.after_action,
-        // The user said what it was: anywhere.
-        Kind::Learned => true,
+        // The user said what it was: like a name, or anywhere once said more than once.
+        Kind::Learned => e.anywhere || w.alone || w.after_action,
     };
     if !actionable || w.only_links && !(e.kind == Kind::App && w.app_slot && w.right_after_app_verb) {
         return None;
@@ -596,10 +601,15 @@ mod tests {
     #[test]
     fn what_the_user_corrected_before_is_fixed_anywhere() {
         let mut v = vocab();
-        v.add_learned([("Moe calls", "Mokhles"), ("glide", "Glide")]);
+        v.add_learned([("Moe calls", "Mokhles", true), ("glide", "Glide", true), ("big", "bag", false)]);
         let fix = |t: &str| correct(&[t.to_string()], &v).text;
-        // Not after an action word, not a name on screen: still what they meant.
+        // Corrected more than once: not after an action word, not a name on screen, still what
+        // they meant.
         assert_eq!(fix("Send an email to Moe calls about lunch."), "Send an email to Mokhles about lunch.");
+        // Corrected once: only where a name goes.
+        assert_eq!(fix("Make the text big please"), "Make the text big please");
+        assert_eq!(fix("Click big."), "Click bag.");
+        assert_eq!(fix("That's a big file."), "That's a big file.");
         // Other mishearings of the learned word match after an action word, like a label.
         assert_eq!(fix("Open Mokless."), "Open Mokhles.");
         // Only close to how it was heard: "Moe called" stays.

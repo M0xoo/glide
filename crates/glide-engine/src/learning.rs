@@ -1,7 +1,8 @@
 //! Learning how the user talks, off the hot path: what they corrected is saved for the next
 //! utterance (`learned-words.tsv`), and every voice request is logged (`voice-log.jsonl`) so
-//! mishearings can be counted. Files are written on a thread of their own, after the words went
-//! out; applying what was learned is a lookup (see `glide_core::learn`).
+//! mishearings can be counted. The log is written on a thread of their own after the words went
+//! out; the learned words (a few KB) right away, so saves keep their order. Applying what was
+//! learned is a lookup (see `glide_core::learn`).
 
 use crate::inner::Inner;
 use crate::state::Heard;
@@ -82,6 +83,9 @@ pub fn learn_from(inner: &Inner, text: &str) -> Option<(String, String)> {
     let last = inner.read(|s| s.last_voice_request.clone()).filter(|h| now.saturating_sub(h.at_ms) < CORRECTS_WITHIN_MS)?;
     // What the recognizer heard first, then what was sent (a correction may have made it worse).
     let pair = learn::misheard(&last.first, &c).or_else(|| learn::misheard(&last.text, &c))?;
+    // A typed correction comes with no utterance to have read the file again: an edit by hand
+    // since must not be written over.
+    refresh(inner);
     let learned = {
         let mut l = inner.learned.lock().unwrap_or_else(|p| p.into_inner());
         l.learn(&pair.0, &pair.1, wall_ms());
@@ -124,9 +128,7 @@ pub fn log(inner: &Inner, heard: &Heard, sent: &str, learned: Option<(String, St
 fn append(path: &Path, line: &str) {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
         if let Ok(text) = std::fs::read_to_string(path) {
-            let keep = &text[text.len() / 2..];
-            let keep = keep.split_once('\n').map_or("", |(_, rest)| rest);
-            let _ = std::fs::write(path, keep);
+            let _ = std::fs::write(path, newer_half(&text));
         }
     }
     if let Some(dir) = path.parent() {
@@ -135,6 +137,16 @@ fn append(path: &Path, line: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{line}");
     }
+}
+
+/// The whole lines in the second half of `text` (cut on a character boundary: a log line may
+/// hold any language).
+fn newer_half(text: &str) -> &str {
+    let mut mid = text.len() / 2;
+    while !text.is_char_boundary(mid) {
+        mid += 1;
+    }
+    text[mid..].split_once('\n').map_or("", |(_, rest)| rest)
 }
 
 /// Forget everything learned (the user asked).
@@ -147,6 +159,15 @@ pub fn forget(inner: &Inner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_is_cut_on_a_character_boundary() {
+        // Half of this is inside the "é" (bytes 0..2 "a\n", 2..4 "é"): slicing there panicked
+        // on the log's thread, and every line after was lost.
+        let text = "a\néé\nb\nc\n";
+        assert_eq!(newer_half(text), "b\nc\n");
+        assert_eq!(newer_half("ééé"), "");
+    }
 
     #[test]
     fn the_log_keeps_its_newer_half_past_the_limit() {

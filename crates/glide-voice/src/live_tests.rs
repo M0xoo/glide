@@ -632,3 +632,55 @@ fn turn_ones_last_word_isnt_cut_when_it_comes_after_turn_two_began() {
     d.extend(l.time(4_300));
     assert_eq!(sent(&d), ["Open the big report."], "{}", source(&d));
 }
+
+/// Codex merges two of Apple's words ("fig my" / "Figma"), so turn 1 goes out
+/// on Codex's words one short (the "Figma" rule), leaving `behind` set and `unsaid = 1`. Codex has
+/// in fact said all of it and ends its turn with nothing more, but nothing clears `unsaid`. For the
+/// next turn `owed_end = 1`, so a start at `i = 1` counts as good as Apple's first word. Turn 2
+/// starts with a name Apple hears differently, and Apple writes "five" where Codex writes "5", so
+/// "call me at 5." isn't a mere tail of Apple's sentence and passes `same_sentence`: `i = 1` beats
+/// `i = 0` and "Saoirse" is dropped. (Before e24dd84, `i > 0` needed Apple's first word.) The same
+/// happens after a turn Codex misheard and ended ("Oprah bigger pot."): `spend` leaves `unsaid = 1`.
+#[test]
+fn a_figma_turn_doesnt_cost_the_next_turn_its_first_word() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "open the fig my file", &["Open the Figma file"]);
+    l.time(3_300);
+    assert_eq!(sent(&l.time(3_600)), ["Open the Figma file"]);
+    l.codex_done("Open the Figma file.", 3_700);
+    let mut d = say(&mut l, 2, 5_000, "Sir Sean call me at five", &[" Saoirse, call me at 5."]);
+    d.extend(l.codex_done("Saoirse, call me at 5.", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Saoirse, call me at 5."], "{}", source(&d));
+}
+
+/// Turn 1 goes out one short ("go to the home"), Codex's "page" comes later.
+/// `owed_end` looks for `text(0, i)` making `behind`'s sentence, but `same_sentence` turns down a
+/// mere tail ("page" of "go to the home page"), so `i = 1` (exactly `unsaid`) is never a
+/// candidate. With a name next, only `i = 0` fits, and "page." goes out again in front of it.
+#[test]
+fn a_late_last_word_isnt_sent_again_before_a_name() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "go to the home page", &["go to the home"]);
+    l.time(3_300);
+    assert_eq!(sent(&l.time(3_600)), ["go to the home"]);
+    l.heard_by_codex(" page", 3_700);
+    l.codex_done("Go to the home page.", 3_800);
+    let mut d = say(&mut l, 2, 5_000, "Sir Sean can you call me back", &[" Saoirse, can you call me back?"]);
+    d.extend(l.codex_done("Saoirse, can you call me back?", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Saoirse, can you call me back?"], "\"page\" went out twice: {}", source(&d));
+}
+
+/// The user lets go of the key as they say the last word: Apple's final misses
+/// it ("reply to Sam on"), Codex (sent 700 ms more audio) has it. `ends_on_last` adds the stretch
+/// ending on Apple's last word, "on", which has Apple's count exactly and beats the whole one, and
+/// `quiet` holds at once since Codex has a word past it. "Reply to Sam on" goes out, "Slack" is lost.
+#[test]
+fn a_last_word_only_codex_heard_is_kept() {
+    let mut l = up();
+    let mut d = say(&mut l, 1, 1_000, "reply to Sam on", &[" Reply to Sam on Slack."]);
+    d.extend(l.time(3_300));
+    d.extend(l.time(4_300));
+    assert_eq!(sent(&d), ["Reply to Sam on Slack."], "{}", source(&d));
+}

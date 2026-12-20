@@ -112,10 +112,27 @@ pub enum Access {
 
 pub type Started = (Box<dyn Session>, Receiver<AgentEvent>);
 
+/// A provider's own voice input, on the user's sign-in with it (`glide-voice` runs it).
+#[derive(Clone)]
+pub enum Dictation {
+    /// Claude Code's dictation: its CLI, and the PATH to run it with.
+    ClaudeCode { binary: String, path: String },
+    /// Codex's live voice, through `codex app-server`. `launch` may run the CLI: not for the main
+    /// thread.
+    CodexLive { binary: String, launch: std::sync::Arc<dyn Fn() -> Result<CliLaunch, String> + Send + Sync> },
+}
+
+/// What to run a CLI with.
+#[derive(Clone, Debug)]
+pub struct CliLaunch {
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cwd: std::path::PathBuf,
+}
+
 pub trait Provider: Send + Sync {
-    /// The CLI with Claude Code's voice dictation, if this provider is one, and the PATH to run
-    /// it with.
-    fn dictation(&self) -> Option<(String, String)> {
+    /// How this provider hears the user, if it can.
+    fn dictation(&self) -> Option<Dictation> {
         None
     }
     fn id(&self) -> &'static str;

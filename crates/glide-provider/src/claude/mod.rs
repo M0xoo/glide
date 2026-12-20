@@ -8,7 +8,7 @@ mod parse;
 mod session;
 
 use crate::cli_env::{child_path, find_binary};
-use crate::{Health, ModelInfo, Provider, SessionSpec, Started};
+use crate::{Dictation, Health, ModelInfo, Provider, SessionSpec, Started};
 use std::process::Command;
 
 pub struct ClaudeCli {
@@ -27,8 +27,8 @@ impl Provider for ClaudeCli {
     }
 
     /// Claude Code has voice dictation.
-    fn dictation(&self) -> Option<(String, String)> {
-        Some((self.binary.clone(), child_path()))
+    fn dictation(&self) -> Option<Dictation> {
+        Some(Dictation::ClaudeCode { binary: self.binary.clone(), path: child_path() })
     }
 
     fn label(&self) -> &'static str {

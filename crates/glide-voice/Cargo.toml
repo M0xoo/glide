@@ -2,7 +2,7 @@
 name = "glide-voice"
 edition.workspace = true
 version.workspace = true
-description = "Glide voice input: streaming speech-to-text behind a small Recognizer trait (Apple SpeechAnalyzer, and Claude Code's dictation)."
+description = "Glide voice input: streaming speech-to-text behind a small Recognizer trait (Apple SpeechAnalyzer, with Claude Code's dictation or Codex's live voice)."
 license.workspace = true
 build = "build.rs"
 
@@ -12,3 +12,9 @@ workspace = true
 [dependencies]
 serde_json = { workspace = true }
 libc = "0.2"
+# Codex's live voice is a WebRTC call.
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+
+[dev-dependencies]
+# The stand-in for OpenAI's side of a live voice call (`tests/codex_live.rs`).
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }

@@ -327,3 +327,28 @@ fn a_first_word_claude_missed_is_put_back() {
     assert_eq!(with("#ah Greek and remove.", "click and remove"), "click and remove");
     assert_eq!(with("stop", "stop"), "stop");
 }
+
+#[test]
+fn listening_said_again_keeps_the_held_words() {
+    let mut r = ready();
+    assert_eq!(keys(&r.heard_by_apple(VoiceEvent::Level(0.03), 10_000)), TAP);
+    r.drew("● REC · tap to send", 10_100);
+    r.heard_by_apple(partial(1, "close all the tabs"), 11_000);
+    r.heard_by_apple(VoiceEvent::Listening { u: 1 }, 11_100);
+    r.cut(12_000);
+    r.heard_by_apple(fin(1, "close all the tabs"), 12_050);
+    let mut d = r.heard_by_apple(ended(1), 12_060);
+    d.extend(r.time(20_000));
+    assert_eq!(sent(&d).0, ["close all the tabs"], "the held words were dropped");
+}
+
+#[test]
+fn an_error_while_settling_keeps_apples_words() {
+    let mut r = ready();
+    said(&mut r, 1, "close all the tabs");
+    r.heard_by_apple(fin(1, "Close all the tabs."), 12_050);
+    let mut d = r.heard_by_apple(VoiceEvent::Error { message: "Couldn't keep listening".into(), permission: false }, 12_055);
+    d.extend(r.heard_by_apple(ended(1), 12_060));
+    d.extend(r.time(20_000));
+    assert_eq!(sent(&d), (vec!["Close all the tabs.".into()], true));
+}

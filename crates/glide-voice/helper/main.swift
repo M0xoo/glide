@@ -295,6 +295,76 @@ final class Sink: @unchecked Sendable {
     }
 }
 
+/// What the analyzer hears, also handed to Glide as Opus packets (48 kHz mono, 20 ms each) while
+/// it asks for them (`audio on`): for a recognizer that isn't on this Mac.
+final class OpusTap: @unchecked Sendable {
+    static let shared = OpusTap()
+    private static let block = 960
+    private let lock = NSLock()
+    private var on = false
+    private var resampler: AVAudioConverter?
+    private var encoder: AVAudioConverter?
+    private var waiting: [Float] = []
+    private let pcm = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+
+    func turn(on: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        self.on = on
+        (resampler, encoder) = (nil, nil)
+        waiting.removeAll()
+    }
+
+    func take(_ buffer: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        guard on, let at48k = resample(buffer), let ch = at48k.floatChannelData else { return }
+        waiting.append(contentsOf: UnsafeBufferPointer(start: ch[0], count: Int(at48k.frameLength)))
+        while waiting.count >= OpusTap.block {
+            if let packet = encode(waiting.prefix(OpusTap.block)) {
+                emit(["type": "audio", "opus": packet.base64EncodedString()])
+            }
+            waiting.removeFirst(OpusTap.block)
+        }
+    }
+
+    private func resample(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        if buffer.format == pcm { return buffer }
+        if resampler?.inputFormat != buffer.format {
+            resampler = AVAudioConverter(from: buffer.format, to: pcm)
+            resampler?.primeMethod = .none
+        }
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * 48_000 / buffer.format.sampleRate).rounded(.up)) + 16
+        guard let resampler, let out = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: capacity) else { return nil }
+        return OpusTap.convert(resampler, buffer, to: out) ? out : nil
+    }
+
+    private func encode(_ samples: ArraySlice<Float>) -> Data? {
+        if encoder == nil {
+            var d = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: UInt32(OpusTap.block), mBytesPerFrame: 0, mChannelsPerFrame: 1, mBitsPerChannel: 0, mReserved: 0)
+            guard let opus = AVAudioFormat(streamDescription: &d) else { return nil }
+            encoder = AVAudioConverter(from: pcm, to: opus)
+            encoder?.bitRate = 32_000
+        }
+        guard let encoder, let block = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
+        block.frameLength = AVAudioFrameCount(samples.count)
+        for (i, x) in samples.enumerated() { block.floatChannelData![0][i] = x }
+        let out = AVAudioCompressedBuffer(format: encoder.outputFormat, packetCapacity: 1, maximumPacketSize: max(encoder.maximumOutputPacketSize, 1_500))
+        guard OpusTap.convert(encoder, block, to: out), out.packetCount == 1, let p = out.packetDescriptions?[0] else { return nil }
+        return Data(bytes: out.data + Int(p.mStartOffset), count: Int(p.mDataByteSize))
+    }
+
+    private static func convert(_ converter: AVAudioConverter, _ from: AVAudioPCMBuffer, to: AVAudioBuffer) -> Bool {
+        var fed = false
+        var error: NSError?
+        let status = converter.convert(to: to, error: &error) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return from
+        }
+        return status != .error && error == nil
+    }
+}
+
 /// Converts mic buffers to the analyzer's format and reports the input level.
 final class Feeder {
     private let target: AVAudioFormat
@@ -310,6 +380,7 @@ final class Feeder {
         Injector.shared?.mix(into: buffer)
         let rms = Feeder.rms(of: buffer)
         reportLevel(rms)
+        OpusTap.shared.take(buffer)
         if buffer.format == target {
             input.yield(Chunk(input: AnalyzerInput(buffer: buffer), frames: Int(buffer.frameLength), rms: rms))
             return
@@ -815,6 +886,7 @@ Task {
         let voice = Voice(locale: locale, format: format)
         if let i = args.firstIndex(of: "--file"), i + 1 < args.count {
             emit(["type": "ready", "locale": locale.identifier])
+            OpusTap.shared.turn(on: args.contains("--audio"))
             let cuts = args.indices.filter { args[$0] == "--cut-at" && $0 + 1 < args.count }.compactMap { Double(args[$0 + 1]) }
             try await voice.streamFile(URL(fileURLWithPath: args[i + 1]), cuts: cuts)
             try await Task.sleep(nanoseconds: 1_500_000_000)  // let a detached `next` finish
@@ -843,6 +915,7 @@ Task {
                 await voice.setContext(words)
                 await voice.prewarm()
             case "turn": Task.detached { emit(TurnAudio.shared.judge()) }
+            case "audio": OpusTap.shared.turn(on: parts.count > 1 && parts[1] == "on")
             case "quit": exit(0)
             default: break
             }

@@ -61,8 +61,9 @@ struct Turn {
     held: bool,
     /// Some of it already went out as Apple heard it: the rest does too.
     passed: bool,
-    /// The user's voice was in it, not only someone's across the room.
+    /// The user's voice was in it, not only someone's across the room, from `talk_at` on.
     talking: bool,
+    talk_at: u64,
     finals: Vec<VoiceEvent>,
     settled: String,
     guess: String,
@@ -84,11 +85,15 @@ pub struct Live {
     pending: Option<Turn>,
     kept: VecDeque<Vec<u8>>,
     last_talk: u64,
-    /// Codex's words for what's being said: whole turns of its own, then the one under way, of
-    /// which the first `used` bytes belong to what went out before.
-    said: String,
-    part: String,
-    used: usize,
+    /// Codex's words not yet spoken for (from its whole turns), and when each came.
+    heard: VecDeque<(String, u64)>,
+    /// Its turn under way, and when it reached each word; the first `taken` are spoken for.
+    stream: String,
+    stream_at: Vec<u64>,
+    taken: usize,
+    /// Words of turns that went out (or were thrown away) that Codex hasn't said yet: the next
+    /// that many it says are theirs, not the next turn's.
+    owed: usize,
     /// Codex ended a turn of its own, and when its last word came.
     done: bool,
     word_at: u64,
@@ -100,7 +105,7 @@ pub struct Live {
 
 impl Default for Live {
     fn default() -> Self {
-        Self { call: Call::Off, live: None, pending: None, kept: VecDeque::new(), last_talk: 0, said: String::new(), part: String::new(), used: 0, done: false, word_at: 0, failures: 0, why_off: None, out: VecDeque::new() }
+        Self { call: Call::Off, live: None, pending: None, kept: VecDeque::new(), last_talk: 0, heard: VecDeque::new(), stream: String::new(), stream_at: vec![], taken: 0, owed: 0, done: false, word_at: 0, failures: 0, why_off: None, out: VecDeque::new() }
     }
 }
 
@@ -149,8 +154,8 @@ impl Live {
         self.why_off = why;
         self.call = Call::Off;
         self.kept.clear();
+        self.flush(0);
         self.forget();
-        self.flush();
         if let Some(t) = self.live.take() {
             t.finals.into_iter().for_each(|f| self.emit(f));
         }
@@ -180,14 +185,17 @@ impl Live {
     pub fn heard_by_apple(&mut self, ev: VoiceEvent, now: u64) -> Vec<Do> {
         match ev {
             VoiceEvent::Listening { u } => {
-                self.live = Some(Turn { u, ..Default::default() });
+                // Said again for the same one (Glide asked to start while it listened): it goes on.
+                if self.live.as_ref().is_none_or(|t| t.u != u) {
+                    self.live = Some(Turn { u, ..Default::default() });
+                }
                 self.emit(ev);
             }
             VoiceEvent::Level(rms) => {
                 if rms > TALKING {
                     self.last_talk = now;
-                    if let Some(t) = &mut self.live {
-                        t.talking = true;
+                    if let Some(t) = self.live.as_mut().filter(|t| !t.talking) {
+                        (t.talking, t.talk_at) = (true, now);
                     }
                 }
                 self.emit(ev);
@@ -235,7 +243,9 @@ impl Live {
                 self.emit(ev);
             }
             VoiceEvent::Error { .. } | VoiceEvent::Exited => {
-                (self.live, self.pending) = (None, None);
+                // A turn settling still goes out (its `Ended` may yet come, after an error).
+                self.live = None;
+                self.flush(now);
                 self.emit(ev);
             }
             other => self.emit(other),
@@ -251,32 +261,36 @@ impl Live {
 
     /// Glide throws the utterance away.
     pub fn cancelled(&mut self, now: u64) -> Vec<Do> {
-        self.live = None;
-        self.use_up();
+        if let Some(t) = self.live.take().filter(|t| t.held) {
+            self.spend(words(&t.text()), now);
+        }
         self.time(now)
     }
 
     /// More of what Codex is hearing the user say.
     pub fn heard_by_codex(&mut self, more: &str, now: u64) -> Vec<Do> {
-        self.part.push_str(more);
+        self.stream.push_str(more);
+        let n = tokens(&self.stream).len();
+        while self.stream_at.len() < n {
+            self.stream_at.push(now);
+        }
         (self.done, self.word_at) = (false, now);
+        self.pay();
         self.time(now)
     }
 
-    /// The whole of it, once Codex thinks the user is done.
+    /// The whole of its turn, once Codex thinks the user is done.
     pub fn codex_done(&mut self, text: &str, now: u64) -> Vec<Do> {
-        // Some of it may have gone out already. It can be put differently now ("set the" / "Set
-        // the"), so that much is left out by its number of words.
-        let used = words(&self.part[..self.used]);
-        let rest = text.split_whitespace().scan(0, |n, w| {
-            let before = *n;
-            *n += words(w);
-            Some((before, w))
-        });
-        let rest: Vec<&str> = rest.filter(|(before, _)| *before >= used).map(|(_, w)| w).collect();
-        self.said = format!("{} {}", self.said, rest.join(" ")).trim().to_string();
-        self.part.clear();
-        (self.used, self.done, self.word_at) = (0, !rest.is_empty(), now);
+        // Its first `taken` words are spoken for: by number, as it may put them differently now
+        // ("set the" / "Set the").
+        let at = |i: usize| self.stream_at.get(i).copied().unwrap_or(now);
+        let more: Vec<(String, u64)> = tokens(text).into_iter().enumerate().skip(self.taken).map(|(i, w)| (w.to_string(), at(i))).collect();
+        self.heard.extend(more);
+        (self.stream, self.stream_at, self.taken, self.word_at) = (String::new(), vec![], 0, now);
+        self.pay();
+        self.done = !self.heard.is_empty();
+        // Owed and never said (it put them in fewer words): nothing after this turn is theirs.
+        self.owed = 0;
         self.time(now)
     }
 
@@ -317,41 +331,66 @@ impl Live {
             return;
         }
         // Only one turn settles at a time; a second one ends the wait for the first.
-        self.flush();
+        self.flush(now);
         t.cut = Some(now);
         self.pending = Some(t);
     }
 
-    /// Codex's words since the last turn went out.
-    fn words(&self) -> String {
-        format!("{} {}", self.said, self.part[self.used..].trim()).trim().to_string()
+    /// Codex's words since the last turn went out, and when each came.
+    fn codex_words(&self) -> Vec<(String, u64)> {
+        let stream = tokens(&self.stream).into_iter().zip(&self.stream_at).skip(self.taken).map(|(w, at)| (w.to_string(), *at));
+        self.heard.iter().cloned().chain(stream).collect()
     }
 
-    /// What Codex has said so far is spoken for.
-    fn use_up(&mut self) {
-        self.said.clear();
-        self.used = self.part.len();
+    /// Codex's first word not spoken for is now.
+    fn take_word(&mut self) -> bool {
+        if self.heard.pop_front().is_some() {
+            return true;
+        }
+        let more = self.taken < tokens(&self.stream).len();
+        self.taken += usize::from(more);
+        more
+    }
+
+    /// Words Codex says from now on that are owed to turns gone by.
+    fn pay(&mut self) {
+        while self.owed > 0 && self.take_word() {
+            self.owed -= 1;
+        }
+    }
+
+    /// A turn of `n` words (as Apple counted) is done with, not on Codex's words. What Codex said
+    /// until a moment after the live turn's talk began is its; the rest of its words are owed.
+    fn spend(&mut self, n: usize, now: u64) {
+        let until = self.live.as_ref().filter(|t| t.talking).map_or(now, |t| t.talk_at + SETTLED_MS);
+        let said = self.codex_words().iter().take_while(|(_, at)| *at <= until).count();
+        for _ in 0..said {
+            self.take_word();
+        }
+        self.owed += n.saturating_sub(said);
         self.done = false;
     }
 
     /// Another call: nothing of this one counts.
     fn forget(&mut self) {
-        self.said.clear();
-        self.part.clear();
-        (self.used, self.done) = (0, false);
+        self.heard.clear();
+        (self.stream, self.stream_at, self.taken, self.owed, self.done) = (String::new(), vec![], 0, 0, false);
     }
 
     /// Send the settling turn once both have said all they will.
     fn deliver(&mut self, now: u64) {
         let Some((cut, finalize)) = self.pending.as_ref().and_then(|t| Some((t.cut?, t.ended?))) else { return };
-        let codex = self.words();
+        let codex = self.codex_words().into_iter().map(|(w, _)| w).collect::<Vec<_>>().join(" ");
         let waited = now.saturating_sub(cut);
         let Some(t) = &self.pending else { return };
         let apple = if t.finals.is_empty() { t.text() } else { t.settled.trim().to_string() };
         let same = same_sentence(&apple, &codex);
         let short = words(&apple) < MIN_WORDS;
-        // All of it: Codex says so, or it has gone quiet with about as many words as Apple.
-        let all = same && (self.done || waited >= SETTLED_MS && now.saturating_sub(self.word_at) >= SETTLED_MS && words(&codex) + 1 >= words(&apple));
+        // All of it: Codex says so, or it has gone quiet with as many words as Apple. With one
+        // fewer ("Figma" for "fig my") its last word may still be coming: that waits longer.
+        let quiet = now.saturating_sub(self.word_at) >= SETTLED_MS;
+        let (codex_n, apple_n) = (words(&codex), words(&apple));
+        let all = same && (self.done || quiet && (waited >= SETTLED_MS && codex_n >= apple_n || waited >= 2 * SETTLED_MS && codex_n + 1 >= apple_n));
         let on = matches!(self.call, Call::Dialing | Call::On);
         if !all && !short && on && waited < ANSWER_MS {
             return;
@@ -361,6 +400,9 @@ impl Live {
         // Out of time with part of the sentence: Apple has all of it.
         if all {
             self.failures = 0;
+            for _ in 0..tokens(&codex).len() {
+                self.take_word();
+            }
             self.emit(VoiceEvent::Source(format!("codex, {waited} ms")));
             // Apple's readings stay on as the others: one may have a name Glide knows.
             let mut alts = vec![apple];
@@ -382,8 +424,9 @@ impl Live {
             if !short && codex.is_empty() && self.call == Call::On {
                 self.failed("Codex's live voice stopped answering");
             }
+            self.spend(words(&apple), now);
         }
-        self.use_up();
+        self.done = false;
         self.emit(VoiceEvent::Ended { u, finalize_ms: waited.max(finalize) });
     }
 
@@ -397,14 +440,14 @@ impl Live {
     }
 
     /// Send the settling turn now, whatever is still missing (another one is coming).
-    fn flush(&mut self) {
+    fn flush(&mut self, now: u64) {
         let Some(t) = self.pending.take() else { return };
+        self.spend(words(&t.text()), now);
         t.finals.into_iter().for_each(|f| self.emit(f));
         // What Apple still adds to it passes straight through, its `Ended` too.
         if let Some(finalize_ms) = t.ended {
             self.emit(VoiceEvent::Ended { u: t.u, finalize_ms });
         }
-        self.use_up();
     }
 
     /// The held live turn's words so far, as one guess.
@@ -425,6 +468,11 @@ impl Live {
     fn take(&mut self) -> Vec<Do> {
         self.out.drain(..).collect()
     }
+}
+
+/// The words of `text`, one by one, as [`words`] counts them.
+fn tokens(text: &str) -> Vec<&str> {
+    text.split_whitespace().filter(|w| words(w) > 0).collect()
 }
 
 #[cfg(test)]

@@ -198,7 +198,8 @@ impl Worker {
                     (self.claude, self.codex) = (None, None);
                     let go_on = self.relay(Relay::let_go) && self.live(|l| l.gone(None));
                     self.with = with;
-                    self.apple.send_audio(self.on_codex());
+                    // The mic's sound is encoded for Codex only while there is one to hear it.
+                    self.apple.send_audio(false);
                     return go_on;
                 }
             }
@@ -239,7 +240,7 @@ impl Worker {
                 return go_on;
             }
             Said::Gone(why) => {
-                self.codex = None;
+                self.stop_codex();
                 self.status(format!("Codex's live voice: {why}; using Apple's speech recognition"));
                 return self.live(|l| l.gone(Some(why)));
             }
@@ -291,7 +292,7 @@ impl Worker {
                 // A session is good for one call: the next one is made ready.
                 live::Do::HangUp => self.start_codex(),
                 live::Do::GiveUp(why) => {
-                    self.codex = None;
+                    self.stop_codex();
                     self.status(format!("{why}; using Apple's speech recognition"));
                 }
             }
@@ -328,12 +329,23 @@ impl Worker {
         }
     }
 
+    /// Codex doesn't hear the user for now: tried again only after a while (a new session would
+    /// start with a clean slate, and fail the same way at once).
+    fn stop_codex(&mut self) {
+        self.codex = None;
+        self.tried = Some(Instant::now());
+        self.apple.send_audio(false);
+    }
+
     fn start_codex(&mut self) {
         let Some(Ear::Codex(with)) = &self.with else { return };
         self.number += 1;
         // The one before ends here, and its call with it.
         self.codex = match codex::Session::start(with, self.number, &self.tx) {
-            Ok(s) => Some(s),
+            Ok(s) => {
+                self.apple.send_audio(true);
+                Some(s)
+            }
             Err(e) => {
                 self.status(format!("Codex's live voice: {e}"));
                 None

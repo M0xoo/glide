@@ -193,7 +193,10 @@ impl Relay {
     pub fn heard_by_apple(&mut self, ev: VoiceEvent, now: u64) -> Vec<Do> {
         match ev {
             VoiceEvent::Listening { u } => {
-                self.live = Some(Turn { u, ..Default::default() });
+                // Said again for the same one (Glide asked to start while it listened): it goes on.
+                if self.live.as_ref().is_none_or(|t| t.u != u) {
+                    self.live = Some(Turn { u, ..Default::default() });
+                }
                 self.emit(VoiceEvent::Listening { u });
             }
             VoiceEvent::Level(rms) => {
@@ -258,8 +261,9 @@ impl Relay {
             }
             VoiceEvent::Cancelled { .. } | VoiceEvent::Error { .. } | VoiceEvent::Exited => {
                 self.live = None;
+                // A turn settling still goes out as Apple heard it (its `Ended` may yet come).
                 if !matches!(ev, VoiceEvent::Cancelled { .. }) {
-                    self.pending = None;
+                    self.flush();
                 }
                 self.drop_recording(now);
                 self.emit(ev);

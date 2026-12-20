@@ -90,8 +90,9 @@ fn without_its_end_of_turn_the_words_go_once_they_stop_coming() {
     let mut l = up();
     let d = say(&mut l, 1, 1_000, "open the fig my file", &["Open the Figma", " file."]);
     assert_eq!(sent(&d), [""; 0], "more may come");
-    let d = l.time(3_300);
-    assert_eq!((sent(&d), source(&d)), (vec!["Open the Figma file.".into()], "codex, 300 ms".into()));
+    assert_eq!(sent(&l.time(3_300)), [""; 0], "a word fewer than Apple's: its last may still come");
+    let d = l.time(3_600);
+    assert_eq!((sent(&d), source(&d)), (vec!["Open the Figma file.".into()], "codex, 600 ms".into()));
 }
 
 #[test]
@@ -196,4 +197,79 @@ fn off_everything_passes_through() {
         assert_eq!(l.heard_by_apple(ev.clone(), 10), vec![Do::Emit(ev)]);
     }
     assert_eq!(l.audio(vec![1], 20), vec![]);
+}
+
+
+#[test]
+fn a_short_turns_late_codex_words_are_not_sent_again_with_the_next() {
+    let mut l = up();
+    let d = say(&mut l, 1, 1_000, "Stop.", &[]);
+    assert_eq!(sent(&d), ["Stop."]);
+    // Codex's transcript of "Stop." comes after Apple's went out (it always lags).
+    l.heard_by_codex("Stop.", 3_200);
+    l.codex_done("Stop.", 3_300);
+    let mut d = say(&mut l, 2, 5_000, "open the big report", &[" Open the big report."]);
+    d.extend(l.codex_done("Open the big report.", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Open the big report."], "\"Stop.\" went out twice");
+}
+
+#[test]
+fn a_cancelled_utterances_words_never_go_out() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "delete all my files"), 1_300);
+    l.answered();
+    l.cancelled(1_800);
+    l.heard_by_apple(VoiceEvent::Cancelled { u: 1 }, 1_810);
+    // Codex's words for it arrive after the cancel.
+    l.heard_by_codex("Delete all", 2_000);
+    l.codex_done("Delete all.", 2_200);
+    let mut d = say(&mut l, 2, 5_000, "open the big report now please", &[" Open the big report now, please."]);
+    d.extend(l.codex_done("Open the big report now, please.", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d).len(), 1);
+    assert!(!sent(&d)[0].to_lowercase().contains("delete"), "cancelled words sent: {:?}", sent(&d));
+}
+
+#[test]
+fn codex_lagging_by_one_word_doesnt_lose_the_last_word() {
+    let mut l = up();
+    // Codex's deltas stop for 300 ms before its last word.
+    let d = say(&mut l, 1, 1_000, "go to the home page", &["go to the home"]);
+    assert_eq!(sent(&d), [""; 0]);
+    let mut d = l.time(3_300);
+    d.extend(l.heard_by_codex(" page", 3_400));
+    d.extend(l.time(4_300));
+    assert_eq!(sent(&d), ["go to the home page"], "the last word was lost");
+}
+
+#[test]
+fn listening_said_again_keeps_the_held_words() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(fin(1, "open the big report"), 1_300);
+    // Glide calls start() again; the helper says it's still listening to 1.
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 1_400);
+    let mut d = l.cut(2_000);
+    d.extend(l.heard_by_apple(ended(1), 2_060));
+    d.extend(l.time(3_500));
+    assert_eq!(sent(&d), ["open the big report"], "the held Final was dropped");
+}
+
+#[test]
+fn an_error_after_next_keeps_the_settling_turns_words() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "open the big report"), 1_300);
+    let mut d = l.cut(2_000);
+    d.extend(l.heard_by_apple(fin(1, "Open the big report."), 2_050));
+    // helper's next(): attachNext fails -> error, then the detached finish ends 1.
+    d.extend(l.heard_by_apple(VoiceEvent::Error { message: "Couldn't keep listening".into(), permission: false }, 2_055));
+    d.extend(l.heard_by_apple(ended(1), 2_060));
+    d.extend(l.time(3_500));
+    assert_eq!(sent(&d), ["Open the big report."], "Apple's Final was dropped");
 }

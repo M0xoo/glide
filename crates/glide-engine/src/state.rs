@@ -58,6 +58,22 @@ pub struct State {
     /// the mic already takes the next.
     pub closing: Transcript,
     pub talk: Talk,
+    /// What Glide started on of the turn being said ([`crate::headstart`]).
+    pub head: Option<crate::headstart::Head>,
+    /// The whole of a request the agent is still on the first part of: it goes with its next tool
+    /// result, or as its next message if the turn ends first.
+    pub rest: Option<Rest>,
+    /// The words last looked at for a head start in a pause.
+    pub head_tried: String,
+    /// For the voice log: what the head start did this turn (or why it didn't), and when (engine ms).
+    pub head_log: Option<(String, u64)>,
+    /// The words the judge was last asked about, and how many times it was asked this turn.
+    pub head_asked: String,
+    pub head_asks: u32,
+    /// Which turn the head start is on (each one's judge answers are its own), and the newest
+    /// question answered in it.
+    pub head_turn: u64,
+    pub head_answered: u64,
     /// The current utterance began hands-free (its stray words are filtered as such).
     pub opened_hands_free: bool,
     /// Engine clock (ms) of the last loud input, to tell when a hands-free speaker paused.
@@ -225,13 +241,22 @@ impl State {
 
     /// Everything waiting for the agent, as one block to put in front of a tool result.
     pub fn take_notices(&mut self) -> Option<String> {
-        let mut lines = Vec::new();
+        let mut lines = Vec::from_iter(self.rest.take().map(|r| r.message));
         if let Some(words) = self.gate.take() {
             lines.push(format!("⚠ The user said while you worked: “{words}”. Apply it before going on (see “When the user speaks while you work”)."));
         }
         lines.append(&mut self.inbox);
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
+}
+
+/// The whole of a request, for an agent that has its first part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rest {
+    /// What the user said.
+    pub said: String,
+    /// What the agent gets.
+    pub message: String,
 }
 
 /// What the recognizer made of something said, and what Glide made of that.

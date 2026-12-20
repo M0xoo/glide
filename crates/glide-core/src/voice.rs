@@ -87,6 +87,14 @@ pub fn pause_kind(text: &str, arrows_in_play: bool) -> Pause {
     if !matches!(crate::classify(text, ctx), crate::Command::Message(_)) {
         return Pause::Command;
     }
+    // "Close this tab, please": said to the end. "Please…" alone leads into something.
+    if bare == "please" {
+        let rest = text[..text.len() - last.len()].trim_end().trim_end_matches(',');
+        if rest.split_whitespace().count() >= 2 {
+            let mark = last.trim_start_matches(char::is_alphanumeric);
+            return pause_kind(&format!("{rest}{mark}"), arrows_in_play);
+        }
+    }
     if text.ends_with([',', ';', ':', '-', '–', '—']) || text.ends_with("...") || text.ends_with('…') || TRAILING.contains(&bare.as_str()) {
         return Pause::Learned(PauseKind::Trailing);
     }
@@ -331,6 +339,10 @@ mod turn_tests {
         assert_eq!(wait("Yes."), 700);
         assert_eq!(wait("Okay."), 700, "a yes-word, not a lead-in");
         assert_eq!(wait("Yes please."), 700);
+        assert_eq!(wait("Close this tab, please."), 1_100, "please ends it");
+        assert_eq!(wait("open the second note please"), 1_700);
+        assert_eq!(wait("Remove, please"), 2_800, "or leads into the rest");
+        assert_eq!(wait("open Safari and please"), 2_800);
         assert_eq!(wait("Open Safari and search for the weather."), 1_100);
         assert_eq!(wait("What's on my calendar today?"), 1_100);
         assert_eq!(wait("open safari"), 1_700, "no punctuation yet: the recognizer may still be catching up");

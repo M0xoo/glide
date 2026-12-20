@@ -51,9 +51,10 @@ pub fn restart(inner: &Arc<Inner>) {
 }
 
 /// Kill the session in use, ending the task it was on.
-fn end_session(inner: &Arc<Inner>) {
+pub(crate) fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
-    inner.update(|s| (s.stopping, s.turn_on) = (false, false)); // Its end won't come any more.
+    // Its end won't come any more, and the next session never saw what this one was given.
+    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None));
     if let Some(old) = old {
         old.session.kill();
         crate::background::drop_experts(inner);
@@ -159,7 +160,7 @@ fn pump(inner: &Arc<Inner>, events: &Receiver<AgentEvent>, generation: u64) {
     }
 }
 
-fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
+pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
     match ev {
         // `model` stays the one picked in settings (the provider may report a dated id for it).
         AgentEvent::Ready { .. } => inner.update(|s| s.provider.ready = true),
@@ -221,11 +222,21 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             crate::background::drop_experts(inner);
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
+                // The first part went to the session that's gone: the next gets the whole.
+                if crate::headstart::under_way(s) {
+                    s.head = None;
+                }
+                // Stopped, and now idle: there's no "continue" to wait for, and the user's stop
+                // still holds. The rest of what they said doesn't start a new session on its own.
+                if s.is_paused() && s.rest.take().is_some() {
+                    s.feed.push(FeedKind::Notice, "The rest of your last request was dropped with the session; say it again to go on.");
+                }
                 if !matches!(s.phase, Phase::Offline { .. }) {
                     s.phase = Phase::Idle;
                     s.feed.push(FeedKind::Notice, "The agent session ended; it restarts with your next request.");
                 }
             });
+            crate::route::send_rest_afresh(inner);
         }
     }
 }
@@ -233,7 +244,7 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
     crate::tools::clear_early(inner);
     crate::tools::clear_looks(inner);
-    inner.update(|s| {
+    let rest = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;
         s.last_told = None;
@@ -260,7 +271,13 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;
         }
+        // The whole of a request it had the first part of goes next, and the notes with it.
+        s.rest.is_some() && s.phase == Phase::Idle
     });
+    if rest {
+        crate::route::send_rest(inner);
+        return;
+    }
     // A background task (a watch that hit at once) that finished during the turn waits in the
     // inbox for the next tool result, and there was none: it goes out now, with any other
     // notes, rather than when the user next speaks.
@@ -283,6 +300,10 @@ fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
         let told_over = s.last_told.as_deref().is_some_and(|t| t.trim_start().trim_start_matches('*').starts_with("Finished:"));
         let over = last.trim_start().starts_with("Finished") || quiet::says_over(&last) || told_over;
         let Some(left) = s.to_the_end.filter(|n| *n > 0) else { return false };
+        // The whole request is still to go: it goes as this turn ends, not "keep going" on the part.
+        if s.rest.is_some() {
+            return false;
+        }
         // With an expert still at it, its turn ended to wait for the answer, which starts the next.
         if !ok || over || !s.experts.is_empty() || s.is_paused() || s.review.is_some() || matches!(s.phase, Phase::Offline { .. }) {
             return false;

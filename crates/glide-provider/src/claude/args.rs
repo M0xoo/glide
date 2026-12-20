@@ -1,4 +1,4 @@
-use crate::SessionSpec;
+use crate::{SessionSpec, ToolProfile};
 use serde_json::json;
 
 /// Built-in Claude Code tools a Glide session may use. Never the shell or file edits:
@@ -20,7 +20,7 @@ pub fn build(spec: &SessionSpec) -> Vec<String> {
         "--setting-sources",
         "",
         "--tools",
-        BUILTIN_TOOLS,
+        if spec.profile == ToolProfile::Bare { "" } else { BUILTIN_TOOLS },
     ]
     .map(String::from)
     .to_vec();
@@ -30,7 +30,7 @@ pub fn build(spec: &SessionSpec) -> Vec<String> {
     }
     a.extend(["--system-prompt".into(), spec.system_prompt.clone()]);
     a.push("--strict-mcp-config".into());
-    let mut allowed = BUILTIN_TOOLS.to_string();
+    let mut allowed = if spec.profile == ToolProfile::Bare { String::new() } else { BUILTIN_TOOLS.to_string() };
     if let Some(m) = &spec.mcp {
         let config = json!({ "mcpServers": { &m.name: {
             "type": "http",
@@ -47,7 +47,7 @@ pub fn build(spec: &SessionSpec) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{McpEndpoint, ToolProfile};
+    use crate::McpEndpoint;
 
     fn spec() -> SessionSpec {
         SessionSpec {
@@ -81,6 +81,13 @@ mod tests {
         assert_eq!(cfg["mcpServers"]["glide"]["headers"]["Authorization"], "Bearer t0k");
         assert_eq!(value_after(&a, "--allowedTools"), "WebSearch,WebFetch,mcp__glide");
         assert!(a.contains(&"--strict-mcp-config".to_string()));
+    }
+
+    #[test]
+    fn a_bare_session_has_no_tools() {
+        let a = build(&SessionSpec { profile: ToolProfile::Bare, mcp: None, ..spec() });
+        assert_eq!(value_after(&a, "--tools"), "");
+        assert_eq!(value_after(&a, "--allowedTools"), "");
     }
 
     #[test]

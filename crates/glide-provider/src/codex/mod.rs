@@ -126,7 +126,7 @@ impl CodexCli {
         std::fs::create_dir_all(&cwd).map_err(|e| format!("can't create {}: {e}", cwd.display()))?;
         let catalog = own_home.join("models.json");
         self.write_catalog_to(&catalog)?;
-        let spec = SessionSpec { system_prompt: String::new(), model: self.default_model(), effort: None, profile: ToolProfile::Desk, cwd: cwd.clone(), mcp: None };
+        let spec = SessionSpec { system_prompt: String::new(), model: self.default_model(), effort: None, profile: ToolProfile::Desk, hard: false, cwd: cwd.clone(), mcp: None };
         let mut args = args::build(&spec, Some(&catalog), known_features(&self.binary).as_deref());
         args.extend(["-c".into(), "web_search=\"disabled\"".into()]);
         let env = vec![("CODEX_HOME".to_string(), own_home.to_string_lossy().into_owned()), ("PATH".into(), child_path())];

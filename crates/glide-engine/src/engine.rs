@@ -44,6 +44,14 @@ impl Engine {
     }
 
     /// Check permissions, watch for the user's input, and warm up the agent.
+    /// Tests: hear the user through `rec` instead of the Mac's microphone, hands-free.
+    #[doc(hidden)]
+    pub fn listen_to(&self, rec: Arc<dyn glide_voice::Recognizer>, events: std::sync::mpsc::Receiver<glide_voice::VoiceEvent>) {
+        self.inner.update(|s| s.voice = Default::default());
+        voice::listen_to(&self.inner, rec, events);
+        voice::listen(&self.inner);
+    }
+
     pub fn start(&self) {
         let inner = self.inner.clone();
         let permissions = inner.desktop.permissions();

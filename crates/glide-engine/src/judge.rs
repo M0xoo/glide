@@ -1,0 +1,267 @@
+//! The small LLM between the user's voice and the agent: shown what has been said so far, it
+//! decides whether the first action in it can start now, before the user has finished.
+//!
+//! It is the agent provider's fastest model (Haiku with Claude), in a session of its own kept
+//! warm: starting one takes seconds, a question to a warm one about half a second. Questions
+//! come with every partial transcript. Two sessions take them, so a new one never waits behind
+//! the answer to an older one; only the newest waits (the words before it have moved on). The
+//! answer goes to [`crate::headstart`], which acts on it.
+
+use crate::inner::Inner;
+use glide_provider::{AgentEvent, Session, SessionSpec, ToolProfile};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+/// What it's told, once a session.
+pub const PROMPT: &str = include_str!("judge.txt");
+
+/// Questions before a session starts over, so its context stays small and its answers quick.
+const QUESTIONS_PER_SESSION: u32 = 30;
+/// The longest one answer may take: by then the words have moved on.
+const ANSWER_MAX: Duration = Duration::from_secs(4);
+/// The first answer of a session, which reads its instructions in (and may wait for its start).
+const PRIME_MAX: Duration = Duration::from_secs(20);
+/// After a session failed to start, the next try waits this long: not a new process per question.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// Its answer: the first action's words, and whether it only goes somewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Start {
+    pub said: String,
+    pub go: bool,
+}
+
+/// The question: what was said so far (`text`), and whether the user has gone `quiet` after it;
+/// which turn it's about, and its place among the questions asked (an answer to an older one,
+/// coming late, is passed over).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    pub text: String,
+    pub quiet: bool,
+    pub turn: u64,
+    pub seq: u64,
+}
+
+/// Sessions kept warm: a question never waits behind the answer to an older one.
+const SESSIONS: usize = 2;
+
+/// What the sessions are asked next.
+#[derive(Default)]
+struct Queue {
+    /// The newest question (older ones are about words that have moved on).
+    ask: Option<Ask>,
+    /// Asked to warm up this many times: each session does, once per time.
+    warm: u64,
+    started: bool,
+}
+
+/// Tests: what the model would answer.
+#[cfg(test)]
+pub type Fake = Box<dyn Fn(&Ask) -> Option<Start> + Send>;
+
+#[derive(Default)]
+pub struct Judge {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+    /// Tests: answers without a model.
+    #[cfg(test)]
+    pub fake: Mutex<Option<Fake>>,
+}
+
+/// Start its sessions now, so the first question doesn't wait for one.
+pub fn warm(inner: &Arc<Inner>) {
+    queue(inner, |q| q.warm += 1);
+    inner.judge.ready.notify_all();
+}
+
+/// Ask about `ask`; the answer comes to [`crate::headstart::decided`].
+pub fn ask(inner: &Arc<Inner>, ask: Ask) {
+    #[cfg(test)]
+    {
+        let fake = inner.judge.fake.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(f) = fake.as_ref() {
+            let answer = f(&ask);
+            drop(fake);
+            return crate::headstart::decided(inner, &ask, answer, 0);
+        }
+    }
+    queue(inner, |q| q.ask = Some(ask));
+    inner.judge.ready.notify_one();
+}
+
+/// The turn is over: a question about it still waiting is dropped.
+pub fn forget(inner: &Inner) {
+    inner.judge.queue.lock().unwrap_or_else(|p| p.into_inner()).ask = None;
+}
+
+/// Whether the provider has a model of its own for the judge: one that runs on this Mac is the
+/// agent's own, and questions a few times a second would slow the agent down.
+pub fn available(inner: &Inner) -> bool {
+    inner.provider().id() != "ollama"
+}
+
+fn queue(inner: &Arc<Inner>, f: impl FnOnce(&mut Queue)) {
+    let mut q = inner.judge.queue.lock().unwrap_or_else(|p| p.into_inner());
+    f(&mut q);
+    if !std::mem::replace(&mut q.started, true) {
+        for i in 0..SESSIONS {
+            let weak = Arc::downgrade(inner);
+            let _ = std::thread::Builder::new().name(format!("glide-judge-{i}")).spawn(move || run(&weak));
+        }
+    }
+}
+
+struct Open {
+    session: Box<dyn Session>,
+    events: Receiver<AgentEvent>,
+    /// The provider and model it runs on: another, after a change in settings, starts over.
+    on: (String, String),
+    asked: u32,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.session.kill();
+    }
+}
+
+enum Job {
+    Warm,
+    Ask(Ask),
+}
+
+/// One session's loop: the newest question, else a warm-up asked for.
+fn run(inner: &Weak<Inner>) {
+    let mut open: Option<Open> = None;
+    let mut warmed = 0;
+    let mut failed: Option<Instant> = None;
+    loop {
+        let Some(inner) = inner.upgrade() else { return };
+        if inner.is_closed() {
+            return;
+        }
+        let job = {
+            let q = inner.judge.queue.lock().unwrap_or_else(|p| p.into_inner());
+            let (mut q, _) = inner.judge.ready.wait_timeout_while(q, Duration::from_millis(500), |q| q.ask.is_none() && q.warm == warmed).unwrap_or_else(|p| p.into_inner());
+            match q.ask.take() {
+                Some(a) => Some(Job::Ask(a)),
+                None if q.warm != warmed => {
+                    warmed = q.warm;
+                    Some(Job::Warm)
+                }
+                None => None,
+            }
+        };
+        // Its provider has no model of its own for this now (switched to one on this Mac): the
+        // sessions close within one wait, asked or not.
+        if !available(&inner) {
+            open = None;
+            continue;
+        }
+        let Some(job) = job else { continue };
+        if open.is_none() && failed.is_some_and(|f| f.elapsed() < RETRY_AFTER) {
+            continue;
+        }
+        if let Err(e) = ensure(&inner, &mut open) {
+            failed = Some(Instant::now());
+            if let Some(t) = &inner.trace {
+                t.error(&format!("judge: {e}"));
+            }
+            continue;
+        }
+        failed = None;
+        let Job::Ask(ask) = job else { continue };
+        // Something already started this turn (or the turn is over): no need to ask.
+        if !crate::headstart::open_to_start(&inner) {
+            continue;
+        }
+        let started = Instant::now();
+        let answer = question(open.as_mut().expect("ensured"), &ask, ANSWER_MAX);
+        let ms = started.elapsed().as_millis() as u64;
+        match answer {
+            Ok(text) => {
+                if let Some(t) = &inner.trace {
+                    t.voice("judge", Some(&format!("{} → {}", ask.text, text.trim())), Some(ms));
+                }
+                crate::headstart::decided(&inner, &ask, parse(&text), ms)
+            }
+            // A failed answer ends the session: its late events would read as the next answer.
+            Err(e) => {
+                if let Some(t) = &inner.trace {
+                    t.error(&format!("judge: {e}"));
+                }
+                open = None;
+            }
+        }
+    }
+}
+
+/// A warm session on the provider's fastest model.
+fn ensure(inner: &Inner, open: &mut Option<Open>) -> Result<(), String> {
+    let provider = inner.provider();
+    let model = provider.models().first().map(|m| m.id.clone()).unwrap_or_else(|| provider.default_model());
+    let on = (provider.id().to_string(), model.clone());
+    if open.as_ref().is_some_and(|o| o.on != on || o.asked >= QUESTIONS_PER_SESSION || !o.session.is_alive()) {
+        *open = None;
+    }
+    if open.is_some() {
+        return Ok(());
+    }
+    let cwd = inner.support_dir.join("work").join("judge");
+    let _ = std::fs::create_dir_all(&cwd);
+    let spec = SessionSpec { system_prompt: PROMPT.into(), model, effort: None, profile: ToolProfile::Bare, hard: false, mcp: None, cwd };
+    let (session, events) = provider.start(spec)?;
+    let mut o = Open { session, events, on, asked: 0 };
+    // Its first answer is the slow one (the instructions are read in): not a real question's.
+    question(&mut o, &Ask { text: "Open".into(), quiet: false, turn: 0, seq: 0 }, PRIME_MAX)?;
+    *open = Some(o);
+    Ok(())
+}
+
+fn question(open: &mut Open, ask: &Ask, max: Duration) -> Result<String, String> {
+    open.asked += 1;
+    let q = format!("{}{}", if ask.quiet { "Heard so far, and they went quiet: " } else { "Heard so far: " }, serde_json::to_string(&ask.text).unwrap_or_default());
+    open.session.send(&q);
+    let asked = Instant::now();
+    let mut last = String::new();
+    loop {
+        let left = max.checked_sub(asked.elapsed()).ok_or("no answer in time")?;
+        match open.events.recv_timeout(left) {
+            Ok(AgentEvent::Text(t)) => last = t,
+            Ok(AgentEvent::TurnEnd { ok: true, text, .. }) => return Ok(if text.trim().is_empty() { last } else { text }),
+            Ok(AgentEvent::TurnEnd { ok: false, text, .. }) => return Err(if text.is_empty() { "the question failed".into() } else { text }),
+            Ok(AgentEvent::Error(e)) => return Err(e),
+            Ok(AgentEvent::Exited(_)) | Err(RecvTimeoutError::Disconnected) => return Err("the session stopped".into()),
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => return Err("no answer in time".into()),
+        }
+    }
+}
+
+/// `{"start": "Go to Gmail", "as": "go"}` or `{"start": null}`, maybe with words around it.
+pub fn parse(text: &str) -> Option<Start> {
+    let (from, to) = (text.find('{')?, text.rfind('}')?);
+    let v: serde_json::Value = serde_json::from_str(text.get(from..=to)?).ok()?;
+    let said = v.get("start")?.as_str()?.trim().to_string();
+    (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_can_tell_its_session_from_the_agents() {
+        assert!(PROMPT.starts_with(crate::JUDGE_PROMPT_START));
+    }
+
+    #[test]
+    fn reads_its_answers() {
+        assert_eq!(parse(r#"{"start": "Go to Gmail", "as": "go"}"#), Some(Start { said: "Go to Gmail".into(), go: true }));
+        assert_eq!(parse("```json\n{\"start\": \"Search for flights\", \"as\": \"do\"}\n```"), Some(Start { said: "Search for flights".into(), go: false }));
+        assert_eq!(parse(r#"{"start": null}"#), None);
+        assert_eq!(parse(r#"{"start": ""}"#), None);
+        assert_eq!(parse("I think so"), None);
+    }
+}

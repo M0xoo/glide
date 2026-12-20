@@ -175,6 +175,7 @@ impl World {
             "calculator" => Box::new(Calculator::default()),
             "finder" => Box::new(Finder::new(&self.files)),
             "google chrome" => Box::new(Game::new(1)),
+            "safari" => Box::new(crate::apps::safari::Safari::default()),
             _ => return None,
         };
         self.apps.push(app);
@@ -442,6 +443,13 @@ impl Desktop for SimDesktop {
             }),
             Action::OpenUrl { url } => {
                 self.open("Google Chrome");
+                if ["mail.google", "gmail"].iter().any(|s| url.contains(s)) {
+                    self.with(|w| {
+                        w.apps.retain(|a| a.name() != "Google Chrome");
+                        w.apps.push(Box::new(crate::apps::webmail::Webmail::load()));
+                        w.front = Some(w.apps.len() - 1);
+                    });
+                }
                 Ok(format!("opened {url}"))
             }
             Action::OpenApp { name } => {
@@ -490,7 +498,7 @@ impl Desktop for SimDesktop {
 
     /// The apps it can open, as on a Mac that has them installed.
     fn app_names(&self) -> Vec<String> {
-        ["Calculator", "Finder", "Google Chrome", "TextEdit"].iter().map(|s| s.to_string()).collect()
+        ["Calculator", "Finder", "Google Chrome", "Safari", "TextEdit"].iter().map(|s| s.to_string()).collect()
     }
 }
 

@@ -1,0 +1,260 @@
+g:Open Chrome
+g:go to my Gmail
+g:open a new tab
+g:scroll down
+g:switch to the notes app
+d:Close this tab.
+d:What's on my calendar today?
+s:type hello and goodbye
+d:Search for how to train and test a model
+g:open the Find My app
+g:Go to the Click and Collect page.
+d:close the Gmail tab and the Figma tab
+g:Open Notes and Calendar
+d:Search for how to open and close a file in Python
+g:go back
+o:never mind
+o:Good job.
+o:yeah
+o:go to the
+o:Don't open a new tab. | d:Use this one.
+g:Open Chrome | d:and search for flights to Lisbon
+g:go to Gmail | s:and reply to Sarah saying I'll open the office and close it later
+o:No, | g:go back to Slack.
+o:Okay, | d:close this tab.
+o:When you open it, | d:click on settings
+d:Find the top five posts about AI | d:then put them in a note
+g:Open, Safari. | d:And search for trains
+g:um open Spotify | d:and play some jazz
+g:go to youtube dot com | d:search for lofi beats
+g:Switch to Slack, | d:then message Dan.
+g:open Finder | g:and go to the Downloads folder
+d:Create a new folder on the desktop called taxes | d:and move the PDFs into it
+g:open mail | d:and find the email from Amazon | d:then reply to it
+s:Tell Sarah I'll open the door and wait for her
+s:reply saying open the link then call me
+s:Type dear team comma please find the report attached
+g:open Messages | s:and tell mom I'll call her tonight and bring dessert
+d:Play the new Taylor Swift album
+d:Post this on Twitter
+d:Close all the open tabs.
+d:Show me the open tabs
+g:go to the Posts tab on LinkedIn
+d:search for search engine optimization tips
+d:click the play button
+g:go to the Play Music page
+g:scroll down | d:and click the blue Download button
+g:scroll to the bottom | d:then click Submit
+o:uh, | g:open Safari
+g:open the terminal | d:and run the tests
+o:wait, | o:not that one | g:open the other Finder window
+d:what time is my meeting tomorrow
+g:go to github | d:open the glide repo | d:and look at the latest pull request
+g:open calendar | g:and then go to next week
+o:thanks
+o:that's perfect, thank you.
+o:actually no
+o:hmm let me think
+o:if it asks for a password,
+o:cancel that
+o:and then
+o:open the
+o:the one on the left
+d:Click the second link
+d:click on the search bar | s:and type pizza near me
+s:type pizza near me | d:and press enter
+s:write in the box that I'll be late and to start without me
+s:Reply to Jake saying sure, let's meet at six and grab food.
+g:open Photos | d:and delete the blurry ones
+d:Find all the PDFs from last week | d:and put them in a folder called Reports
+d:Summarize this page
+d:Summarize this page | d:then email it to Priya
+d:email the summary to my boss
+g:open a new window | g:and go to reddit
+d:Mute this tab.
+d:Play the next video | d:and skip the ads
+g:go to the next tab
+g:go to the previous tab | d:and refresh it
+d:refresh the page
+d:reload this | d:and wait for it to finish
+g:go home
+g:Go to the home page of Amazon.
+g:go to my downloads
+g:open the Documents folder | d:then find anything with invoice in the name
+d:Right click on the file | d:and rename it to budget
+d:Rename this file to final version
+d:Drag the screenshot to the trash
+d:Empty the trash.
+d:Take a screenshot of this window
+g:open System Settings | g:and go to Wi-Fi
+g:open the App Store | d:and update everything
+g:launch Xcode
+g:Launch the calculator | d:and work out 15 percent of 240
+d:What is 15 percent of 240?
+d:How do I close a window with the keyboard?
+d:Search for how to close and reopen a closed tab
+d:Look up the open source license for React
+d:look up the opening hours for the Apple Store in Berlin
+d:search for open and closed issues in the repo
+d:find the Click and Collect page | d:and bookmark it
+g:Open the Click and Collect app | d:then tap sign in
+g:open Figma | d:and duplicate the selected frame
+g:open VS Code | g:and go to the file called app dot ts
+d:save this as a PDF to my desktop
+d:Copy this paragraph | d:and paste it into a new note
+d:Copy the link | s:and send it to Alex saying check this out and tell me what you think
+d:send an email to Maria with the subject quarterly numbers
+s:Send a message to Maria saying I'm running late, start the meeting and I'll join when I can
+s:Say that I'll call back after lunch
+s:tell him no
+d:Remind me to call the dentist at four
+d:Set a timer for ten minutes
+d:Add a meeting with Tom on Friday at noon
+g:go to my calendar | d:and add lunch with Anna tomorrow
+d:cancel my three o'clock
+d:Delete this event
+o:Uh, | g:go to the Notes app, | d:um, create a new note | d:and call it groceries
+g:open notes | d:create a new note called Ideas
+s:Write buy milk and eggs then call the plumber
+s:note that I need to open a bank account and close the old one
+d:Create a note | s:and write open the garage before six
+g:Open the Find My app | d:and locate my iPhone
+g:Open the Find My app
+g:go to the Find tab
+d:Find the Find My app icon on the dock
+d:Click the Open button
+d:click Open | d:then wait for it to load
+d:click Close
+d:Close the Gmail and Figma tabs
+d:close the tab with the spreadsheet
+d:close every window except Chrome
+d:Quit Slack
+d:quit Chrome and Safari
+g:open Chrome and Safari
+g:Open Mail, Calendar, and Notes.
+g:open Slack | g:and Zoom
+g:open Zoom | d:and join the meeting at two
+d:Join the meeting | d:and turn off my camera
+d:turn on do not disturb
+g:open Teams | o:no, | g:open Zoom
+o:No no no, | g:go back
+o:Sorry, | d:I meant the other one.
+o:I mean | g:open Firefox
+o:not Chrome, | g:open Safari
+o:That's not it.
+o:Don't close it.
+o:don't click anything yet
+o:Do not send that.
+o:Hold on.
+o:okay
+o:Okay, great.
+o:yes please
+o:hey glide, | g:open Safari
+g:hey Glide open Safari
+g:please open Safari
+o:Please, | g:open Safari
+o:Please, | d:close this
+d:please close this tab
+d:Okay close this tab.
+d:Hey Glide search for cheap flights
+o:Hey Glide, | d:what's the weather like in Madrid
+d:Can you click the green button for me?
+d:Could you search for Italian restaurants nearby
+g:Can you open Chrome
+g:could you please go to my inbox
+d:Can you read this email to me?
+d:Read the first paragraph out loud
+g:Open the first email in my inbox | d:and summarize it
+g:open the first email
+g:open the first result
+d:click the first result
+d:Click the first result | d:and read it to me
+d:Click the menu icon | d:then choose Preferences
+g:go to preferences | d:and change the language to Spanish
+g:go to the pricing page | d:and tell me how much the pro plan costs
+d:How much does the pro plan cost?
+g:go to the Pricing section | g:then scroll down to the FAQ
+g:scroll down a little
+g:Scroll down | g:and keep going
+g:scroll to the top | d:and click on the logo
+g:Go back | g:and then go back again
+g:go back to the previous page | d:and click the other link
+g:go back to the Gmail tab
+g:Switch to Chrome.
+g:switch to the Safari window with the recipe
+g:switch to the other window
+g:Switch to Terminal | d:and run npm install
+g:open Terminal | d:cd into the glide folder | d:and run cargo build
+s:Type ls | d:and press enter
+s:Type git commit dash m fix the open tab bug
+s:type npm run build and then npm run test
+s:Enter my email address as jane at example dot com
+s:Fill in the name field with John Smith and the city with Boston
+d:Click the name field | s:and type John Smith | d:then click the city field | s:and type Boston
+d:Press command T
+d:hit escape | d:and then click the X
+d:Select all the text | d:and make it bold
+d:Click on the Post button
+d:click the Post button | d:then click Confirm
+d:Compose a new post
+g:go to the post
+g:go to the new post page | s:and write good morning everyone, today we open the new store and close at nine
+d:Draft a tweet about the launch
+d:Draft a reply to Jordan
+d:Reply to the last email | s:and say thanks, I'll review it and get back to you
+d:Reply to the last email | s:and say yes
+d:forward this email to Sam
+d:archive this email | g:and open the next one
+d:search my mail for invoices from October
+g:go to my sent folder | d:and search for the contract
+d:Find my flight confirmation
+g:go to Google Flights | d:search for round trip flights from New York to Tokyo in March | d:and sort by price
+d:search for the cheapest hotel near Shibuya
+d:Search Google for how to bake sourdough bread
+d:search for open table reservations for Saturday
+g:go to OpenTable
+d:Show me the top stories on Hacker News
+g:go to hacker news | d:and open the top story
+g:go to hacker news | d:open the top story
+g:open the Weather app | d:and tell me if it will rain tomorrow
+d:Will it rain tomorrow?
+d:Do I have anything on tomorrow morning
+d:what's my next meeting about
+d:Who emailed me today?
+d:Tell me what's in my downloads folder
+d:List the files on my desktop
+d:Show me the biggest files in my documents folder
+d:Zip the project folder | d:and attach it to a new email
+d:Move the screenshot to the documents folder
+d:Move all my screenshots into a folder called Screens
+d:Open the file called taxes 2025 dot pdf
+g:open the taxes folder
+g:open the folder called Taxes | d:and find the biggest file
+d:Download this PDF
+d:download the attachment | d:and open it in Preview
+d:Open this in Preview
+d:Open the link in the email
+d:open the link in a new tab
+g:open a new tab | g:and go to my bank
+g:Open a new tab, | g:go to Wikipedia, | d:and search for the Roman Empire
+g:open a private window
+g:open Chrome in incognito mode | d:and go to my router page
+d:Bookmark this page
+d:Add this to my reading list
+d:Open my bookmarks
+d:turn the brightness all the way up
+d:lock my screen
+d:Put the computer to sleep
+d:Turn on Bluetooth
+d:Connect to my AirPods
+d:Play my Discover Weekly playlist on Spotify
+g:open Spotify | d:play my workout playlist | d:and turn the volume up
+d:Play the song Open Arms by Journey
+d:Play the podcast about how to start and finish a book
+d:play something relaxing
+d:Pause the music | g:and go back to Chrome
+g:Switch to Slack | d:and read the last message in the design channel
+d:Reply to the last Slack message | s:with sounds good, I'll open the PR and ping you
+d:post a message in the general channel
+s:Post in general that the build is back up and the deploy will go out at five
+s:Post that lunch is here

@@ -10,7 +10,9 @@
 mod background;
 mod engine;
 mod foreground;
+mod headstart;
 mod inner;
+mod judge;
 mod learning;
 mod profile;
 mod prompts;
@@ -28,4 +30,6 @@ mod training;
 mod voice;
 
 pub use engine::Engine;
+/// How the head-start judge's instructions begin (tests tell its session from the agent's).
+pub const JUDGE_PROMPT_START: &str = "You sit between a person's voice";
 pub use settings::{Pace, Settings};

@@ -35,6 +35,11 @@ written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anoma
   to talk. Speech is recognized on your Mac; with Claude, by Claude Code's dictation too ([below](#who-hears-you)). Glide waits for you to finish your thought before
   acting: a pause after "open Safari and…" doesn't send half an instruction. While you talk,
   Glide holds its next action, so it never clicks something you're telling it not to.
+- **It starts while you're still talking.** Say "make a folder called Trips and then open TextEdit
+  and write…" and the folder is being made while you're still talking. A small, fast model
+  (Haiku with Claude) is asked, as you speak, whether the first thing you asked for is complete
+  and can start. Mid-task too. The agent still gets your whole request, once. See
+  [docs/chunking.md](docs/chunking.md).
 - **It hears you, not your Mac.** What the Mac plays (a video, music, a call) is cancelled out
   of the mic, and every word you say counts, the softly said ones too. The numbers behind it are
   in [docs/voice-measurements.md](docs/voice-measurements.md).

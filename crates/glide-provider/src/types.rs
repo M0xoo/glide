@@ -8,6 +8,8 @@ pub enum ToolProfile {
     Desk,
     /// Background: never touches the screen. Web lookups and Glide's MCP tools for reporting.
     WebOnly,
+    /// No tools at all: a quick question and its answer (fewer tokens a turn, a quicker answer).
+    Bare,
 }
 
 /// An MCP server the session should connect to (Glide's own tool server).

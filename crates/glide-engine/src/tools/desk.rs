@@ -173,7 +173,7 @@ pub(crate) fn run_checked(inner: &Inner, actions: &[Action]) -> Result<BatchRepo
     if let Some((what, risk)) = guard::deletion(actions) {
         let now = inner.now_ms();
         if !guard::covered(inner.read(|s| s.approved), now, risk) {
-            let verdict = talk::go_ahead(inner, what, None, risk);
+            let verdict = talk::go_ahead(inner, &what, None, risk);
             if verdict != glide_core::Verdict::Approved {
                 return Err(format!("Not done: Glide asked the user “{what}?” first. {}", verdict.for_agent()));
             }

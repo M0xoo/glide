@@ -850,7 +850,6 @@ mod tests {
         assert!(inner.read(|s| s.stage.driving), "the late open cleared the agent's driving");
     }
 
-    // review5 #1: a mid-task head start of the next utterance overwrites the held whole of the last one.
     #[test]
     fn a_held_rest_survives_the_next_utterances_head_start() {
         let (inner, session) = listening();
@@ -867,7 +866,6 @@ mod tests {
         assert!(notice.contains("reply to Sarah"), "the first request's whole was lost: {notice}");
     }
 
-    // review5 #2: an answer about the last turn's words starts something in the next turn.
     #[test]
     fn an_answer_about_the_last_turn_starts_nothing_in_this_one() {
         let (inner, session) = listening();
@@ -883,7 +881,6 @@ mod tests {
         assert!(got.is_empty() && inner.read(|s| s.head.is_none()), "turn N's answer started turn N+1: {got:?}");
     }
 
-    // review5 #4: the exact-match branch accepts a part with nothing said after it.
     #[test]
     fn an_older_answer_coming_late_is_passed_over() {
         let (inner, session) = listening();
@@ -909,9 +906,6 @@ mod tests {
         assert_eq!(still_said("Search for flights to Lisbon", asked, "Search for flights to Lisbon", false), None, "the second verb the judge saw is gone");
     }
 
-    // review6 #1: the Final of the same words, asked about after the quiet question, answers
-    // first and is refused (nothing said after it, not quiet); the quiet answer, older, is then
-    // passed over, and the short move never starts.
     #[test]
     fn a_quiet_answer_is_not_lost_to_the_final_of_the_same_words() {
         let (inner, _session) = listening();
@@ -926,8 +920,6 @@ mod tests {
         assert!(inner.read(|s| s.head.is_some()), "the quiet answer was passed over for a refused newer one");
     }
 
-    // review6 #2: two requests held as one rest are joined with a bare space: sent afresh (the
-    // session is gone), the first one's dictated words run into the second.
     #[test]
     fn a_combined_rest_keeps_its_requests_apart() {
         let (inner, session) = listening();
@@ -943,6 +935,20 @@ mod tests {
         let got = sent(&inner, &session);
         let afresh = got[before..].join("\n");
         assert!(!afresh.contains("I'm late Open my calendar"), "run together: {afresh}");
+    }
+
+    // The newer answer (no full stop yet) is refused; the older one, told the user went quiet,
+    // must still hold.
+    #[test]
+    fn a_refused_newer_start_leaves_the_older_quiet_answer() {
+        let (inner, _session) = listening();
+        inner.update(|s| s.transcript.guess("Go to Gmail"));
+        let turn = inner.read(|s| s.head_turn);
+        let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq };
+        decided(&inner, &ask("go to Gmail", false, 21), Some(crate::judge::Start { said: "go to Gmail".into(), go: true }), 500);
+        assert!(inner.read(|s| s.head.is_none()), "refused: nothing said after it, not quiet");
+        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 600);
+        assert!(inner.read(|s| s.head.is_some()), "the older quiet answer was passed over");
     }
 
     #[test]

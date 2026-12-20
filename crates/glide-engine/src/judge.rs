@@ -153,12 +153,13 @@ fn run(inner: &Weak<Inner>) {
                 None => None,
             }
         };
-        let Some(job) = job else { continue };
-        // Its provider has no model of its own for this now (switched to one on this Mac).
+        // Its provider has no model of its own for this now (switched to one on this Mac): the
+        // sessions close within one wait, asked or not.
         if !available(&inner) {
             open = None;
             continue;
         }
+        let Some(job) = job else { continue };
         if open.is_none() && failed.is_some_and(|f| f.elapsed() < RETRY_AFTER) {
             continue;
         }

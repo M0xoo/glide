@@ -93,8 +93,11 @@ pub struct Live {
     stream: String,
     stream_at: Vec<u64>,
     taken: usize,
-    /// A turn went out before Codex said all of it: its next words may be that one's.
-    behind: bool,
+    /// Turns that went out before Codex said all of them (as Apple heard them): its next words
+    /// may be theirs.
+    behind: String,
+    /// About how many of their words it hasn't said: where the next turn's likely start.
+    unsaid: usize,
     /// Codex ended a turn of its own, and when its last word came.
     done: bool,
     word_at: u64,
@@ -106,7 +109,7 @@ pub struct Live {
 
 impl Default for Live {
     fn default() -> Self {
-        Self { call: Call::Off, live: None, pending: None, kept: VecDeque::new(), last_talk: 0, heard: VecDeque::new(), stream: String::new(), stream_at: vec![], taken: 0, behind: false, done: false, word_at: 0, failures: 0, why_off: None, out: VecDeque::new() }
+        Self { call: Call::Off, live: None, pending: None, kept: VecDeque::new(), last_talk: 0, heard: VecDeque::new(), stream: String::new(), stream_at: vec![], taken: 0, behind: String::new(), unsaid: 0, done: false, word_at: 0, failures: 0, why_off: None, out: VecDeque::new() }
     }
 }
 
@@ -372,20 +375,27 @@ impl Live {
         let next = live.map(Turn::text).and_then(|t| first(&t));
         let next_at = live.and_then(|t| heard.iter().position(|(_, at)| *at > t.talk_at));
         let (start, n) = (first(apple), words(apple));
+        let last = tokens(apple).last().map(|w| bare(w));
         let before = heard.iter().take_while(|(_, at)| *at < since).count();
         let text = |i: usize, j: usize| heard[i..j].iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>().join(" ");
+        // Where the words owed to turns gone by end, as far as is known: after as many as Codex
+        // hadn't said, or after the ones that make their sentence.
+        let behind = !self.behind.is_empty();
+        let owed_end = behind.then(|| (1..=heard.len()).filter(|&i| same_sentence(&self.behind, &text(0, i))).min_by_key(|&i| i.abs_diff(self.unsaid)).unwrap_or(self.unsaid));
         let mut best = None;
         for i in heard.len().saturating_sub(2 * n + 8)..heard.len() {
             let on_start = Some(bare(&heard[i].0)) == start;
-            if i > 0 && !(on_start && (self.behind || i <= before)) {
+            let after_owed = Some(i) == owed_end;
+            if i > 0 && !(on_start && (behind || i <= before) || after_owed) {
                 continue;
             }
-            let ends = (i + 1..heard.len()).filter(|&j| next.is_some() && Some(bare(&heard[j].0)) == next || Some(j) == next_at);
+            let ends_on_last = |j: usize| Some(bare(&heard[j - 1].0)) == last;
+            let ends = (i + 1..heard.len()).filter(|&j| next.is_some() && Some(bare(&heard[j].0)) == next || Some(j) == next_at || ends_on_last(j));
             for j in ends.chain([heard.len()]) {
                 if !same_sentence(apple, &text(i, j)) {
                     continue;
                 }
-                let key = (!on_start, (j - i).abs_diff(n), j == heard.len(), i, heard.len() - j);
+                let key = (!on_start && !after_owed, (j - i).abs_diff(n), !ends_on_last(j), j == heard.len(), i, heard.len() - j);
                 if best.as_ref().is_none_or(|(k, _)| key < *k) {
                     best = Some((key, (i, j)));
                 }
@@ -402,7 +412,10 @@ impl Live {
         let heard = self.codex_words();
         let at = self.fit(apple, since, &heard);
         // Without its words, Codex may still say them: they'd come before the next turn's.
-        self.behind = at.is_none();
+        self.behind = match at {
+            Some(_) => String::new(),
+            None => format!("{} {apple}", self.behind).trim().to_string(),
+        };
         let used = match at {
             Some((_, j)) => j,
             None => {
@@ -413,13 +426,14 @@ impl Live {
         for _ in 0..used {
             self.take_word();
         }
+        self.unsaid = if at.is_some() { 0 } else { self.unsaid + words(apple).saturating_sub(used) };
         self.done = false;
     }
 
     /// Another call: nothing of this one counts.
     fn forget(&mut self) {
         self.heard.clear();
-        (self.stream, self.stream_at, self.taken, self.behind, self.done) = (String::new(), vec![], 0, false, false);
+        (self.stream, self.stream_at, self.taken, self.behind, self.unsaid, self.done) = (String::new(), vec![], 0, String::new(), 0, false);
     }
 
     /// Send the settling turn once both have said all they will.
@@ -436,7 +450,8 @@ impl Live {
         let short = words(&apple) < MIN_WORDS;
         // All of it: Codex says so, or it has gone quiet with as many words as Apple. With one
         // fewer ("Figma" for "fig my") its last word may still be coming: that waits longer.
-        let quiet = now.saturating_sub(self.word_at) >= SETTLED_MS;
+        // Codex is on to the next sentence, or has said nothing new for a while.
+        let quiet = j < heard.len() || now.saturating_sub(self.word_at) >= SETTLED_MS;
         let (codex_n, apple_n) = (words(&codex), words(&apple));
         let all = same && (self.done || quiet && (waited >= SETTLED_MS && codex_n >= apple_n || waited >= 2 * SETTLED_MS && codex_n + 1 >= apple_n));
         let on = matches!(self.call, Call::Dialing | Call::On);
@@ -453,7 +468,8 @@ impl Live {
                 self.take_word();
             }
             // A word short and Codex's turn not over: its last may yet come.
-            self.behind = !self.done && words(&codex) < words(&apple);
+            let short = if self.done { 0 } else { words(&apple).saturating_sub(words(&codex)) };
+            (self.behind, self.unsaid) = (if short > 0 { apple.clone() } else { String::new() }, short);
             self.emit(VoiceEvent::Source(format!("codex, {waited} ms")));
             // Apple's readings stay on as the others: one may have a name Glide knows.
             let mut alts = vec![apple];

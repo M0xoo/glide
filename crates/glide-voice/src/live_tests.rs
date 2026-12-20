@@ -528,3 +528,107 @@ fn a_podcasts_words_never_go_out_as_the_users_short_sentence() {
     d.extend(l.time(4_300));
     assert_eq!((sent(&d), source(&d)), (vec!["open the file".into()], "apple: Codex heard something else".into()));
 }
+
+/// A short turn ("Yes.") goes out on Apple's words at once; Codex's
+/// "Yes." comes after and stays in `heard`. The next turn starts with a word Apple and Codex spell
+/// differently ("OK" / "Okay,"): no `i > 0` starts on Apple's first word, so only `i = 0` is tried,
+/// and "Yes. Okay, open the big report." passes `same_sentence` (one word over, room 2). "Yes" goes
+/// out twice.
+#[test]
+fn a_short_turns_late_word_isnt_sent_again_when_the_next_starts_with_okay() {
+    let mut l = up();
+    let d = say(&mut l, 1, 1_000, "Yes.", &[]);
+    assert_eq!(sent(&d), ["Yes."]);
+    l.heard_by_codex("Yes.", 3_200);
+    l.codex_done("Yes.", 3_300);
+    let mut d = say(&mut l, 2, 5_000, "OK open the big report", &[" Okay, open the big report."]);
+    d.extend(l.codex_done("Okay, open the big report.", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Okay, open the big report."], "\"Yes.\" went out twice");
+}
+
+/// Same as above with the name Codex gets right and Apple mishears as the next turn's first word.
+#[test]
+fn a_short_turns_late_word_isnt_sent_again_before_a_name() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "Thanks.", &[]);
+    l.heard_by_codex("Thanks.", 3_200);
+    l.codex_done("Thanks.", 3_300);
+    let mut d = say(&mut l, 2, 5_000, "Sir Sean can you call me back", &[" Saoirse, can you call me back?"]);
+    d.extend(l.codex_done("Saoirse, can you call me back?", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Saoirse, can you call me back?"], "\"Thanks.\" went out twice");
+}
+
+/// Two requests run together: the user goes on 100 ms after turn 1 is
+/// cut, and Codex streams turn 2's words every 200 ms in the same Codex turn. Codex has all of turn
+/// 1 right ("Saoirse") and `fit` finds it (it ends where turn 2's "and" starts), but `quiet` needs
+/// 300 ms without any new word, and turn 2's keep coming: at 1 200 ms Apple's "Sir Sean" goes out.
+#[test]
+fn turn_ones_codex_words_go_out_while_codex_streams_the_next_turn() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "reply to Sir Sean on Slack"), 1_300);
+    l.answered();
+    let mut d = l.heard_by_codex("Reply to", 2_500);
+    d.extend(l.cut(3_000));
+    d.extend(l.heard_by_apple(fin(1, "reply to Sir Sean on Slack"), 3_050));
+    d.extend(l.heard_by_apple(ended(1), 3_060));
+    d.extend(l.heard_by_codex(" Saoirse on Slack", 3_080));
+    d.extend(l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_090));
+    d.extend(l.heard_by_apple(VoiceEvent::Level(0.05), 3_100));
+    d.extend(l.heard_by_apple(partial(2, "and tell her"), 3_250));
+    let mut now = 3_100;
+    for w in [" and", " tell", " her", " I'm", " running", " late"] {
+        now += 200;
+        d.extend(l.heard_by_codex(w, now));
+        d.extend(l.time(now + 100));
+    }
+    d.extend(l.time(4_300));
+    assert_eq!(sent(&d), ["Reply to Saoirse on Slack"], "{}", source(&d));
+}
+
+/// Codex is slow once (over 1 200 ms): turn 1 goes out
+/// on Apple's words and Codex's "Open the big report." comes after, left in `heard`. Turn 2 starts
+/// with the name Apple mishears, so only `i = 0` is tried: turn 1's four words plus turn 2's seven
+/// are too many for `same_sentence`, and Codex's "Saoirse" is thrown away for Apple's "Sir Sean".
+#[test]
+fn a_slow_turns_late_words_dont_cost_the_next_turn_its_name() {
+    let mut l = up();
+    let d = say(&mut l, 1, 1_000, "open the big report", &[]);
+    assert_eq!(sent(&d), [""; 0]);
+    assert_eq!(sent(&l.time(4_300)), ["open the big report"]);
+    l.heard_by_codex("Open the big report.", 4_500);
+    l.codex_done("Open the big report.", 4_600);
+    let mut d = say(&mut l, 2, 5_000, "Sir Sean can you call me back", &[" Saoirse, can you call me back?"]);
+    d.extend(l.codex_done("Saoirse, can you call me back?", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Saoirse, can you call me back?"], "{}", source(&d));
+}
+
+/// Turn 1's last word ("report") reaches Codex's stream after the user
+/// began turn 2 (Codex lags), so `next_at` ends a stretch just before it. Turn 2 starts with a name
+/// Apple hears differently, so no stretch ends on Apple's next first word: "open the big" and the
+/// whole stream (with "Saoirse") are both one word off, and the tie goes to the shorter one. Codex
+/// pauses 300 ms, the "Figma" rule (one word fewer, 600 ms) sends it: "report" is lost.
+#[test]
+fn turn_ones_last_word_isnt_cut_when_it_comes_after_turn_two_began() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "open the big report"), 1_300);
+    l.answered();
+    let mut d = l.heard_by_codex("Open the big", 2_300);
+    d.extend(l.cut(3_000));
+    d.extend(l.heard_by_apple(fin(1, "open the big report"), 3_050));
+    d.extend(l.heard_by_apple(ended(1), 3_060));
+    d.extend(l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_090));
+    d.extend(l.heard_by_apple(VoiceEvent::Level(0.05), 3_100));
+    d.extend(l.heard_by_codex(" report.", 3_300));
+    d.extend(l.heard_by_apple(partial(2, "Sir Sean needs it too"), 3_350));
+    d.extend(l.heard_by_codex(" Saoirse", 3_400));
+    d.extend(l.time(3_700));
+    d.extend(l.time(4_300));
+    assert_eq!(sent(&d), ["Open the big report."], "{}", source(&d));
+}

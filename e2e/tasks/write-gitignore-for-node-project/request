@@ -1,0 +1,1 @@
+My repo at {dir} has node_modules and .DS_Store in it, clean it up with a proper .gitignore

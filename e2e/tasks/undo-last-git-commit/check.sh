@@ -1,0 +1,5 @@
+. "$(dirname "$0")/../lib.sh"; cd "$1"
+[ "$(git rev-parse HEAD)" = "$(cat .git/glide-good)" ] || fail "HEAD is $(git log -1 --format=%s), not the commit before the bad one"
+grep -q "with cart" app.js || fail "the change to app.js is gone"
+[ -f secrets.txt ] || fail "secrets.txt is gone"
+ok "the commit is undone and its changes are still here"

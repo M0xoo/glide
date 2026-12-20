@@ -132,6 +132,11 @@ impl Provider for CodexCli {
         }
     }
 
+    /// The catalog names no smartest one: the first it doesn't call fast or old.
+    fn expert_model(&self) -> Option<String> {
+        self.models().into_iter().find(|m| m.note == "smarter").map(|m| m.id)
+    }
+
     fn default_model(&self) -> String {
         self.models().first().map(|m| m.id.clone()).unwrap_or_default()
     }
@@ -250,6 +255,7 @@ mod live {
             model: CodexCli::default().default_model(),
             effort: Some("medium".into()),
             profile: ToolProfile::WebOnly,
+            hard: false,
             mcp: None,
             cwd: std::env::temp_dir().join("glide-codex-live"),
         }

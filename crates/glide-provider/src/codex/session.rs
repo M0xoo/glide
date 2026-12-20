@@ -104,8 +104,9 @@ impl Shared {
 
     fn kill(&self) {
         self.killed.store(true, Ordering::Release);
-        self.stdin.lock().unwrap_or_else(|p| p.into_inner()).take();
+        // The process first: a message being written to one that isn't reading holds `stdin`.
         let _ = self.child.lock().unwrap_or_else(|p| p.into_inner()).kill();
+        self.stdin.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.alive.store(false, Ordering::Release);
         if let Some(c) = &self.catalog {
             let _ = std::fs::remove_file(c);

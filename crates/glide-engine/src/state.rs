@@ -23,6 +23,10 @@ pub struct State {
     pub stage: Stage,
     pub background: Vec<BgTask>,
     pub watching: Vec<glide_core::Watching>,
+    /// Questions experts are working on (`ask_expert`), for the panel.
+    pub experts: Vec<crate::background::Expert>,
+    /// The last few things the user asked of the agent: an expert hears them too.
+    pub requests: Vec<String>,
     pub gate: InterjectionGate,
     /// Notices for the agent, delivered with its next tool result.
     pub inbox: Vec<String>,
@@ -152,6 +156,7 @@ impl State {
             reply: self.reply.clone(),
             training: self.training.clone(),
             watching: self.watching.clone(),
+            thinking: self.experts.iter().map(|e| e.view.clone()).collect(),
         }
     }
 

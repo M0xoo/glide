@@ -108,6 +108,54 @@ fn pick(s: &Panel) -> El {
         .on_press(|_: &mut Panel| crate::picker::toggle())
 }
 
+/// Something Glide has going on the side, in the line: a mark, the time so far (a click on it
+/// opens `watch_tip`, which says what it is) and × to stop it.
+fn side_chip(key: &str, says: String, stop_label: &str, id: u64, mark: Option<El>, label: String, stop: impl Fn(&mut Panel) + 'static) -> El {
+    let time = row()
+        .key(format!("{key}-time"))
+        .role("button")
+        .label(says)
+        .h(22.0)
+        .gap(5.0)
+        .items_center()
+        .children(mark)
+        .child(text(label).font(font::LABEL).color(theme::accent()).font_features([(*b"tnum", 1)]))
+        .on_press(move |s: &mut Panel| s.watch_tip = if s.watch_tip == Some(id) { None } else { Some(id) });
+    let stop = row()
+        .key(format!("{key}-stop"))
+        .role("button")
+        .label(stop_label.to_string())
+        .size(14.0, 22.0)
+        .center()
+        .child(text("×").font(font::LABEL).color(theme::text_dim()))
+        .on_press(move |s: &mut Panel| {
+            s.watch_tip = None;
+            stop(s);
+        });
+    row()
+        .key(format!("{key}-chip"))
+        .h(22.0)
+        .pl(8.0)
+        .pr(4.0)
+        .gap(3.0)
+        .items_center()
+        .radius(11.0)
+        .fill(theme::accent().alpha(0.16))
+        .no_window_drag()
+        .child(time)
+        .child(stop)
+        .transition(rune::Transition::opacity())
+}
+
+/// A stronger model on a hard question (the agent's `ask_expert` tool): its name and the time
+/// so far. The newest when there are several; the tip lists them all.
+pub fn expert_chip(s: &Panel) -> Option<El> {
+    let t = s.snap.thinking.last()?;
+    let (id, others) = (t.id, s.snap.thinking.len() - 1);
+    let label = if others > 0 { format!("{} {} +{others}", t.model, t.clock()) } else { format!("{} {}", t.model, t.clock()) };
+    Some(side_chip("expert", t.sentence(), &format!("Stop {}", t.model), id, None, label, move |s| s.with_engine(|e| e.stop_expert(id))))
+}
+
 /// A watch running (the agent's `watch` tool): an eye and the time so far, in the line. The
 /// time shows what it waits for (`watch_tip`); × stops it. The newest watch when there are
 /// several; the tip lists them all.
@@ -121,48 +169,15 @@ pub fn watch_chip(s: &Panel) -> Option<El> {
         .border(1.5, theme::accent())
         .center()
         .child(el().size(3.0, 3.0).radius(1.5).fill(theme::accent()));
-    let time = row()
-        .key("watch-time")
-        .role("button")
-        .label(w.sentence())
-        .h(22.0)
-        .gap(5.0)
-        .items_center()
-        .child(eye)
-        .child(text(clock).font(font::LABEL).color(theme::accent()).font_features([(*b"tnum", 1)]))
-        .on_press(move |s: &mut Panel| s.watch_tip = if s.watch_tip == Some(id) { None } else { Some(id) });
-    let stop = row()
-        .key("watch-stop")
-        .role("button")
-        .label("Stop watching")
-        .size(14.0, 22.0)
-        .center()
-        .child(text("×").font(font::LABEL).color(theme::text_dim()))
-        .on_press(move |s: &mut Panel| {
-            s.watch_tip = None;
-            s.with_engine(|e| e.stop_watch(id));
-        });
-    Some(
-        row()
-            .key("watch-chip")
-            .h(22.0)
-            .pl(8.0)
-            .pr(4.0)
-            .gap(3.0)
-            .items_center()
-            .radius(11.0)
-            .fill(theme::accent().alpha(0.16))
-            .no_window_drag()
-            .child(time)
-            .child(stop)
-            .transition(rune::Transition::opacity()),
-    )
+    Some(side_chip("watch", w.sentence(), "Stop watching", id, Some(eye), clock, move |s| s.with_engine(|e| e.stop_watch(id))))
 }
 
-/// What the watches wait for, opened by a click on the chip's time: one quiet line each.
+/// What the watches wait for and the experts work on, opened by a click on a chip's time: one
+/// quiet line each.
 pub fn watch_tip(s: &Panel) -> Option<El> {
     let open = s.watch_tip?;
-    if !s.snap.watching.iter().any(|w| w.id == open) {
+    let lines: Vec<(u64, String)> = s.snap.thinking.iter().rev().map(|t| (t.id, t.sentence())).chain(s.snap.watching.iter().rev().map(|w| (w.id, w.sentence()))).collect();
+    if !lines.iter().any(|(id, _)| *id == open) {
         return None;
     }
     Some(
@@ -173,7 +188,7 @@ pub fn watch_tip(s: &Panel) -> Option<El> {
             .pt(10.0)
             .pb(2.0)
             .gap(3.0)
-            .children(s.snap.watching.iter().rev().map(|w| text(w.sentence()).font(font::DETAIL).color(theme::text_dim()).wrap().max_lines(2)))
+            .children(lines.into_iter().map(|(_, line)| text(line).font(font::DETAIL).color(theme::text_dim()).wrap().max_lines(2)))
             .transition(rune::Transition::opacity()),
     )
 }

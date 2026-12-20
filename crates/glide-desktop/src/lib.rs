@@ -26,6 +26,10 @@ pub trait Desktop: Send + Sync {
     fn request_permissions(&self);
     /// The frontmost app's window as a list of addressable elements.
     fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError>;
+    /// [`Desktop::observe`] for someone other than the agent: the ids it has stay good.
+    fn read_front(&self, _opts: &ObserveOptions) -> Result<Observation, DesktopError> {
+        Err(DesktopError::Failed("can't read the screen here".into()))
+    }
     /// The main display as a JPEG, at most `max_width` pixels wide.
     fn screenshot(&self, max_width: u32) -> Result<Screenshot, DesktopError>;
     /// `area` (global points, on one display) as a JPEG at most `max_width` pixels wide: what

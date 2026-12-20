@@ -59,6 +59,7 @@ impl Eye {
                 model: self.model.clone(),
                 effort: None,
                 profile: ToolProfile::WebOnly,
+                hard: false,
                 mcp: None,
                 cwd: cwd.to_path_buf(),
             };

@@ -79,8 +79,9 @@ impl Session for ClaudeSession {
     }
 
     fn kill(&self) {
-        self.stdin.lock().unwrap_or_else(|p| p.into_inner()).take();
+        // The process first: a message being written to one that isn't reading holds `stdin`.
         let _ = self.child.lock().unwrap_or_else(|p| p.into_inner()).kill();
+        self.stdin.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.alive.store(false, Ordering::Release);
     }
 
@@ -147,6 +148,20 @@ fn read_stdout(stdout: std::process::ChildStdout, tx: Sender<AgentEvent>, exit: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn killing_it_doesnt_wait_for_a_message_going_in() {
+        // Stop is pressed on the UI thread while a screenshot is being written to a CLI that
+        // is still starting.
+        let (s, _rx) = spawn("/bin/sleep", &["3".into()], &std::env::temp_dir()).unwrap();
+        let s: Arc<dyn Session> = Arc::from(s);
+        let writer = s.clone();
+        std::thread::spawn(move || writer.send_with_image("q", &"A".repeat(400_000)));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let since = std::time::Instant::now();
+        s.kill();
+        assert!(since.elapsed().as_millis() < 500, "{:?}", since.elapsed());
+    }
 
     #[test]
     fn a_picture_goes_after_the_words_as_an_image_block() {

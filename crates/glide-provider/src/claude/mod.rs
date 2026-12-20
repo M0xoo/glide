@@ -49,6 +49,13 @@ impl Provider for ClaudeCli {
         base.starts_with("claude-") || self.models().iter().any(|m| m.id == base)
     }
 
+    /// `opus`, `opus[1m]` and `claude-opus-5-5` are one model to ask (different versions of a
+    /// family too: neither is the other's expert).
+    fn same_model(&self, a: &str, b: &str) -> bool {
+        let family = |id: &str| self.models().into_iter().find(|m| id.contains(&m.id)).map(|m| m.id);
+        a == b || (family(a).is_some() && family(a) == family(b))
+    }
+
     /// Claude Code also takes these; the sheet doesn't offer them (slower for desk tasks).
     fn accepts_effort(&self, effort: &str) -> bool {
         matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")

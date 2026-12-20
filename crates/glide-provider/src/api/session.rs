@@ -176,7 +176,10 @@ pub fn start(ep: Endpoint, spec: SessionSpec) -> Result<Started, String> {
         alive: AtomicBool::new(true),
     });
     let (tx, rx) = channel();
-    let worker = Worker { ep, model: spec.model.clone(), shared: shared.clone(), tx, mcp, tools: web::tools(), history: vec![chat::system(&spec.system_prompt)] };
+    let worker = Worker { ep, model: spec.model.clone(), shared: shared.clone(), tx, mcp, // Claude, when it thinks, wants its thinking back with a tool's result, which the
+        // messages here don't carry: such a session answers from what it was given.
+        tools: if spec.hard && spec.model.starts_with("anthropic/") { vec![] } else { web::tools() },
+        history: vec![chat::system(&spec.system_prompt)] };
     std::thread::Builder::new()
         .name(format!("glide-api-{}", worker.ep.label.to_lowercase()))
         .spawn(move || worker.run())

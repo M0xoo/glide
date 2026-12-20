@@ -5,6 +5,7 @@ mod desk;
 mod early;
 mod eyes;
 mod guard;
+mod look;
 mod parse;
 mod plan;
 mod schema;
@@ -13,6 +14,7 @@ mod watch;
 pub(crate) use watch::stop as stop_watch;
 
 pub use desk::{open_app_now, picture_of, press_keys, screen_now};
+pub use look::{clear as clear_looks, start as look_for_expert, take as seen_for_expert, Looks, Seen};
 pub use early::{clear as clear_early, more as early_more, start as early_start, Early};
 
 use crate::inner::Inner;
@@ -32,7 +34,11 @@ impl Tools {
 
 impl ToolHandler for Tools {
     fn tools(&self) -> Vec<ToolDef> {
-        schema::all()
+        let mut tools = schema::all();
+        if self.inner.expert().is_none() {
+            tools.retain(|t| t.name != "ask_expert");
+        }
+        tools
     }
 
     fn call(&self, name: &str, args: &Value) -> ToolOutput {
@@ -41,7 +47,11 @@ impl ToolHandler for Tools {
         let out = match name {
             "observe" => desk::observe(inner, args),
             "screenshot" => desk::screenshot(inner),
-            "act" => desk::act(inner, args),
+            "act" => {
+                let out = desk::act(inner, args);
+                look::acted(inner);
+                out
+            }
             "plan" => plan::plan(inner, args),
             "switch_task" => plan::switch_task(inner, args),
             "finish_task" => plan::finish_task(inner, args),
@@ -51,6 +61,7 @@ impl ToolHandler for Tools {
             "ask_user" => talk::ask_user(inner, args),
             "ask_user_to_point" => talk::ask_user_to_point(inner, args),
             "spawn_background" => talk::spawn_background(inner, args),
+            "ask_expert" => talk::ask_expert(inner, args),
             "remember" => talk::remember(inner, args),
             "watch" => watch::watch(inner, args),
             "watch_frames" => watch::frames(inner, args),
@@ -59,8 +70,9 @@ impl ToolHandler for Tools {
         if let Some(t) = &inner.trace {
             t.tool(name, args, started.elapsed().as_millis() as u64, out.is_error, out.first_text());
         }
-        // Whatever the user said, and finished background work, rides along with any result.
-        let out = match inner.update(|s| s.take_notices()) {
+        // Whatever the user said, and finished background work, rides along with any result. Not
+        // once the user stopped it: that result goes to a turn cut off, and the notes with it.
+        let out = match inner.update(|s| if s.is_paused() { None } else { s.take_notices() }) {
             Some(notices) => out.prepend_text(notices),
             None => out,
         };

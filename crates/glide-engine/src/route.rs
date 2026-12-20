@@ -23,7 +23,8 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     }
     // "No, I said Figma": learned before anything else, so the next utterance has it.
     let learned = crate::learning::learn_from(inner, text);
-    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() });
+    // With an expert at work there's something to stop, though the agent itself is idle.
+    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() || !s.experts.is_empty() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
         Command::Resume => {
@@ -148,6 +149,8 @@ fn open_now(inner: &Arc<Inner>, said: &str, app: String, also: Option<String>) {
                 s.inbox.push(prompts::opened_for_user(&said, &app));
             }
         });
+        // An expert may have answered while the app opened.
+        crate::background::deliver_waiting(&inner);
         if done.is_err() {
             let was = inner.read(|s| s.phase.clone());
             to_agent(&inner, &said, was, also);
@@ -155,13 +158,21 @@ fn open_now(inner: &Arc<Inner>, said: &str, app: String, also: Option<String>) {
     });
 }
 
+/// How many of the user's latest messages an expert gets with a question.
+const REQUESTS_KEPT: usize = 4;
+
 /// Everything that isn't decided here goes to the agent: a new request, words after a pause,
 /// or words mid-task.
 fn to_agent(inner: &Arc<Inner>, text: &str, was: Phase, also: Option<String>) {
     // "keep going", "finish it": carry on until it's over, not a few steps and a question.
     // Anything else the user says is a new instruction, which ends that.
     let to_the_end = glide_core::to_the_end(text);
-    inner.update(|s| s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS));
+    inner.update(|s| {
+        s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
+        s.requests.push(text.to_string());
+        let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
+        s.requests.drain(..old);
+    });
     let text = &if to_the_end { format!("{text}\n\n{}", prompts::TO_THE_END) } else { text.to_string() };
     if !foreground::ensure(inner) {
         return;
@@ -187,7 +198,8 @@ fn to_agent(inner: &Arc<Inner>, text: &str, was: Phase, also: Option<String>) {
         Phase::Paused { .. } => {
             s.gate.reset();
             s.phase = Phase::Thinking;
-            Outgoing::AfterPause(with_also(text.to_string(), &also))
+            let notes = std::mem::take(&mut s.inbox);
+            Outgoing::AfterPause(with_also(with_notes(notes, text), &also))
         }
         _ => {
             s.gate.reset();
@@ -312,6 +324,11 @@ pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider:
     inner.session().unwrap_or(queued_for)
 }
 
+/// The user's screen to go with a message, if it can be read soon enough. Off the UI thread.
+pub(crate) fn screen_now_for(inner: &Arc<Inner>) -> Option<String> {
+    screen_within(inner, SCREEN_BUDGET, None)
+}
+
 /// The user's screen, if it can be read within `budget`: an app that hangs makes every
 /// accessibility call wait out its timeout, and the request must not wait on that. A read that
 /// ends later is dropped whole, its element ids too (the agent never saw them).
@@ -383,9 +400,9 @@ pub fn resume(inner: &Arc<Inner>) {
     });
     if resumed && foreground::ensure(inner) {
         if let Some(session) = inner.session() {
-            let to_the_end = inner.read(|s| s.to_the_end.is_some());
+            let (to_the_end, notes) = inner.update(|s| (s.to_the_end.is_some(), std::mem::take(&mut s.inbox)));
             send_with_screen(inner, session, None, move |screen| {
-                let resume = screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen));
+                let resume = with_notes(notes, &screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen)));
                 if to_the_end { format!("{resume}\n\n{}", prompts::TO_THE_END) } else { resume }
             });
         }

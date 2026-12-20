@@ -3,7 +3,7 @@
 //! or speakers. `cargo test -p glide-sim --test agent -- --ignored --test-threads=1`
 //! Results: target/sim/report.jsonl (one line per case), traces in target/sim/<case>/.
 //! `GLIDE_SIM_PROVIDER` (claude, codex, gemini, openai, openrouter, ollama) / `GLIDE_SIM_MODEL` /
-//! `GLIDE_SIM_EFFORT` pick the provider, model and effort.
+//! `GLIDE_SIM_EFFORT` pick the provider, model and effort; `GLIDE_SIM_EXPERT` the thinking model (or `off`).
 
 use glide_core::{Phase, Point, Verdict};
 use glide_engine::Engine;
@@ -46,6 +46,11 @@ impl Run {
             if let Ok(v) = std::env::var(var) {
                 settings[key] = json!(v);
             }
+        }
+        // `GLIDE_SIM_EXPERT` (a model id, or "off") sets the provider's thinking model.
+        if let Ok(v) = std::env::var("GLIDE_SIM_EXPERT") {
+            let provider = settings["provider"].as_str().unwrap_or("claude").to_string();
+            settings["experts"] = json!({ provider: v });
         }
         std::fs::write(dir.join("support/settings.json"), settings.to_string()).unwrap();
         // What Glide sent the agent and what came back (its cost too).
@@ -100,7 +105,10 @@ impl Run {
                     (v, _) => self.engine.answer(v),
                 }
             }
-            let idle = matches!(s.phase, Phase::Idle | Phase::Offline { .. } | Phase::Paused { .. });
+            // Idle with a background task still out (the expert thinking) isn't done: its answer
+            // starts the next turn.
+            let waiting = s.background.iter().any(|t| t.status == glide_core::BgStatus::Running);
+            let idle = matches!(s.phase, Phase::Idle | Phase::Offline { .. } | Phase::Paused { .. }) && !waiting;
             idle_since = if idle { idle_since.or(Some(Instant::now())) } else { None };
             if idle_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1_500)) {
                 return s.phase;
@@ -124,7 +132,7 @@ impl Run {
     fn measure(&self) -> Value {
         let ev = self.events();
         let Some(t0) = ev.iter().find(|e| e["kind"] == "submit").and_then(|e| e["t"].as_u64()) else { return json!({}) };
-        let tools: Vec<&Value> = ev.iter().filter(|e| e["kind"] == "tool" && e["t"].as_u64() >= Some(t0)).collect();
+        let tools: Vec<&Value> = ev.iter().filter(|e| e["kind"] == "tool" && e["name"] != "expert_answer" && e["t"].as_u64() >= Some(t0)).collect();
         let end = ev.iter().filter(|e| e["kind"] == "phase" && e["t"].as_u64() > Some(t0) && matches!(e["phase"].as_str(), Some("Idle" | "Waiting")))
             .filter_map(|e| e["t"].as_u64()).next_back().or_else(|| ev.last().and_then(|e| e["t"].as_u64())).unwrap_or(t0);
         let (mut prev, mut think, mut tool) = (t0, 0, 0);
@@ -135,11 +143,14 @@ impl Run {
             prev = t;
         }
         let first = tools.first().map(|e| e["t"].as_u64().unwrap_or(t0).saturating_sub(e["ms"].as_u64().unwrap_or(0)).saturating_sub(t0));
-        let cost: f64 = std::fs::read_to_string(self.dir.join("claude.jsonl")).unwrap_or_default().lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|v| v["type"] == "result")
-            .filter_map(|v| v["total_cost_usd"].as_f64())
-            .next_back().unwrap_or(0.0);
+        // Each session (the agent's, an expert's) reports its own running total.
+        let mut costs = std::collections::HashMap::<String, f64>::new();
+        for v in std::fs::read_to_string(self.dir.join("claude.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+            if let (Some("result"), Some(id), Some(c)) = (v["type"].as_str(), v["session_id"].as_str(), v["total_cost_usd"].as_f64()) {
+                costs.insert(id.to_string(), c);
+            }
+        }
+        let cost: f64 = costs.values().sum();
         // When the first action happened on screen (it may run before its `act` call arrives).
         let acted = ev.iter().find(|e| e["kind"] == "action" && e["t"].as_u64() >= Some(t0)).and_then(|e| e["t"].as_u64()).map(|t| t - t0);
         let early: u64 = ev.iter().filter(|e| e["kind"] == "early").filter_map(|e| e["ran"].as_u64()).sum();
@@ -461,4 +472,80 @@ fn the_agent_hears_what_was_opened_for_the_user() {
     let passed = sent.contains("Glide opened Calculator for them") && reply.to_lowercase().contains("calculator") && phase == Phase::Idle;
     run.record(passed, json!({ "reply": reply }));
     assert!(passed, "reply {reply:?}");
+}
+
+/// Problems with one right answer (worked out by exhaustive search), hard enough that a light
+/// model slips on some. `GLIDE_SIM_HARD=0,3` picks which.
+fn hard_problems() -> Vec<(usize, Value)> {
+    let all: Vec<Value> = serde_json::from_str(include_str!("hard.json")).unwrap();
+    let only: Option<Vec<usize>> = std::env::var("GLIDE_SIM_HARD").ok().map(|v| v.split(',').filter_map(|i| i.trim().parse().ok()).collect());
+    all.into_iter().enumerate().filter(|(i, _)| only.as_ref().is_none_or(|o| o.contains(i))).collect()
+}
+
+/// The last line of the document is `answer` (a currency sign or a unit is fine).
+fn ends_with_answer(doc: &str, answer: &str) -> bool {
+    let last = doc.trim_end().lines().last().unwrap_or_default();
+    last.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).next_back() == Some(answer)
+}
+
+fn expert_asked(run: &Run) -> usize {
+    run.events().iter().filter(|e| e["kind"] == "tool" && e["name"] == "ask_expert").count()
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn works_out_a_hard_question_in_a_document() {
+    let mut failed = vec![];
+    for (i, p) in hard_problems() {
+        let desk = SimDesktop::default();
+        desk.open_text(p["text"].as_str().unwrap());
+        let run = Run::start("hard", desk);
+        run.engine.submit("Work out the question in this document and write the answer, just the number, on a new line at the end of it.");
+        run.finish(no);
+        let doc = run.desk.state_of("TextEdit").unwrap_or_default();
+        let passed = ends_with_answer(&doc, p["answer"].as_str().unwrap());
+        run.record(passed, json!({ "problem": i, "kind": p["kind"], "answer": p["answer"], "wrote": doc.trim_end().lines().last(), "expert": expert_asked(&run) }));
+        if !passed {
+            failed.push(i);
+        }
+    }
+    assert!(failed.is_empty(), "wrong: {failed:?}");
+}
+
+/// The case the expert is for: something to think hard about, and things to do meanwhile.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn does_the_chores_while_a_hard_question_is_worked_out() {
+    const FOLDERS: [&str; 4] = ["Alpha", "Bravo", "Charlie", "Delta"];
+    let mut failed = vec![];
+    for (i, p) in hard_problems() {
+        let desk = SimDesktop::default();
+        desk.open_text(p["text"].as_str().unwrap());
+        let run = Run::start("hard-chores", desk);
+        let started = Instant::now();
+        run.engine.submit("Work out the question in this document and write the answer, just the number, on a new line at the end of it. Also, in Finder, make four folders in my Documents folder: Alpha, Bravo, Charlie and Delta.");
+        let (desk, over) = (run.desk.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let stop = over.clone();
+        let done = std::thread::spawn(move || {
+            while started.elapsed() < TASK_MAX && !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let files = desk.files();
+                if FOLDERS.iter().all(|f| files.is_folder(&format!("~/Documents/{f}"))) {
+                    return Some(started.elapsed().as_millis() as u64);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            None
+        });
+        run.finish(no);
+        over.store(true, std::sync::atomic::Ordering::Relaxed);
+        let chores = done.join().unwrap();
+        let doc = run.desk.state_of("TextEdit").unwrap_or_default();
+        let right = ends_with_answer(&doc, p["answer"].as_str().unwrap());
+        let passed = right && chores.is_some();
+        run.record(passed, json!({ "problem": i, "kind": p["kind"], "answer": p["answer"], "wrote": doc.trim_end().lines().last(), "right": right, "chores_ms": chores, "expert": expert_asked(&run) }));
+        if !passed {
+            failed.push(i);
+        }
+    }
+    assert!(failed.is_empty(), "wrong: {failed:?}");
 }

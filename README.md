@@ -170,6 +170,10 @@ Things to try:
   Lisbon"*.
 - *"Check hotel prices in Lisbon for 12–14 April"*: research tasks run in the background and the
   answer shows up in the panel.
+- *"Work out the cheapest order for these jobs and write it at the end, and make a folder for each"*:
+  the hard part goes to a stronger model (Opus, with Claude) while Glide gets on with the rest, and
+  its answer goes in when it comes. The panel shows it thinking; × stops it. Pick the model, or turn
+  it off, under **Hard questions** in the Model sheet.
 
 Settings and the panel's position live in `~/Library/Application Support/Glide/`. To use a
 different model, change `"model"` in `settings.json` (default `sonnet`).

@@ -85,6 +85,7 @@ impl Panel {
             .into();
         }
         let p = self.snap.permissions;
+        let beside = !self.snap.thinking.is_empty() || !self.snap.watching.is_empty();
         match &self.snap.phase {
             Phase::Offline { .. } if !self.snap.provider.fix.is_empty() => return self.snap.provider.fix.clone(),
             Phase::Offline { .. } => return format!("Can't start {}", self.snap.provider.label),
@@ -92,8 +93,11 @@ impl Panel {
             Phase::Paused { took_over: true } => "You have control",
             Phase::Paused { .. } => "Paused",
             Phase::Starting => "Starting…",
+            // Beside a chip there's room for less (and Stop and the dot say it too).
+            ph if ph.is_busy() && beside => "…",
             ph if ph.is_busy() => "Working…",
             _ if self.snap.stage.picked.is_some() => "Ask about it…",
+            _ if beside => "Ask…",
             _ => "Ask Glide…",
         }
         .into()
@@ -141,6 +145,7 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
         .pr(7.0)
         .py(7.0)
         .child(controls::status_dot(s))
+        .children(controls::expert_chip(s))
         .children(controls::watch_chip(s))
         .children(controls::picked_chip(s))
         .child(composer::view(s))

@@ -47,6 +47,33 @@ pub fn observation(o: &Observation) -> String {
     s
 }
 
+/// Everything written in the window, uncut, for a model that only reads it (no ids or
+/// places): a document's whole text, a table's cells. At most `max` characters.
+pub fn full_text(o: &Observation, max: usize) -> String {
+    let mut s = format!("App: {}", o.app);
+    if let Some(w) = &o.window {
+        let _ = write!(s, " — window “{w}”");
+    }
+    s.push('\n');
+    for n in &o.nodes {
+        let value = n.value.as_deref().map(str::trim).filter(|v| !v.is_empty() && *v != n.label.trim());
+        match (n.label.trim(), value) {
+            ("", None) => {}
+            ("", Some(v)) => { let _ = writeln!(s, "{}: {v}", n.role); }
+            (l, None) => { let _ = writeln!(s, "{}: {l}", n.role); }
+            (l, Some(v)) => { let _ = writeln!(s, "{} “{l}”: {v}", n.role); }
+        }
+    }
+    let long = s.chars().count() > max;
+    if long {
+        s = s.chars().take(max).collect();
+    }
+    if long || o.truncated {
+        s.push_str("\n(cut here: the window holds more)");
+    }
+    s
+}
+
 /// The elements the user picked, by id: in an area, every one whose middle is in it (the first
 /// `MAX_PICKED`); on a spot, the smallest that holds it. `None` when there are none.
 pub fn picked(o: &Observation, pick: &Pick) -> Option<String> {
@@ -99,6 +126,17 @@ mod tests {
         let spot = Pick::Point(glide_core::Point { x: 170.0, y: 110.0 });
         assert_eq!(picked(&o, &spot).as_deref(), Some("Picked elements: [3]"), "the smallest under it, not the window");
         assert_eq!(picked(&o, &Pick::Area(Rect::new(1000.0, 1000.0, 5.0, 5.0))), None);
+    }
+
+    #[test]
+    fn full_text_keeps_a_long_document_whole() {
+        let long = "word ".repeat(400);
+        let o = Observation { app: "TextEdit".into(), window: Some("Plan".into()), nodes: vec![n(1, "Button", "Save", None), n(2, "TextArea", "", Some(&long)), n(3, "Group", "", None)], ..Default::default() };
+        let t = full_text(&o, 10_000);
+        assert!(t.starts_with("App: TextEdit — window “Plan”\nButton: Save\nTextArea: word word"), "{t}");
+        assert!(t.contains(long.trim()) && !t.contains("Group"));
+        let cut = full_text(&o, 100);
+        assert!(cut.ends_with("(cut here: the window holds more)") && cut.chars().count() < 140);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 use crate::panel::widgets::button;
 use crate::theme::{self, font};
 use glide_engine::{Engine, Settings};
-use glide_provider::{Access, ModelInfo, Provider};
+use glide_provider::{Access, ModelInfo, Provider, NO_EXPERT};
 use rune::{col, el, row, text, text_input, Cx, El, OverlayHandle, Shadow, SystemMaterial, TextEdit, TextStyle};
 use std::sync::OnceLock;
 
@@ -47,6 +47,9 @@ pub struct Row {
     /// for with the one it resolves to: worked out off the main thread with the check.
     default_model: String,
     resolved: Option<(String, String)>,
+    /// For the provider in use: the model hard questions go to, and its effort. `None`: nobody
+    /// to ask, or turned off.
+    expert: Option<(String, Option<String>)>,
 }
 
 impl Row {
@@ -68,6 +71,7 @@ impl Row {
             check: 0,
             default_model: String::new(),
             resolved: None,
+            expert: None,
         }
     }
 
@@ -79,7 +83,10 @@ impl Row {
         // when it has none.
         let env_key = api && (glide_provider::keys::in_env(p.id()) || (h.installed && !has_key));
         let resolved = (current.provider == p.id()).then(|| (current.model.clone(), glide_provider::resolve_model(p, &current.model)));
-        Self { checked: true, ready: h.installed, detail: h.detail, models: p.models(), has_key, env_key, running: h.version.is_some(), default_model: p.default_model(), resolved, ..Self::quick(p) }
+        let expert = resolved.as_ref().and_then(|(_, model)| {
+            glide_provider::resolve_expert(p, current.experts.get(p.id()).map(String::as_str), model)
+        });
+        Self { checked: true, ready: h.installed, detail: h.detail, models: p.models(), has_key, env_key, running: h.version.is_some(), default_model: p.default_model(), resolved, expert, ..Self::quick(p) }
     }
 
     /// The word or two under its name.
@@ -118,13 +125,15 @@ pub struct Sheet {
     pub note: Option<(String, String)>,
     /// Bumped by every check, so an older, slower one can't overwrite a newer result.
     checks: u64,
+    /// The list on the right is who hard questions go to, not the agent's models.
+    pub expert_open: bool,
 }
 
 impl Sheet {
     pub fn new(engine: Option<Engine>) -> Self {
         let current = engine.as_ref().map(Engine::settings).unwrap_or_default();
         let rows = glide_provider::registry().iter().map(|p| Row::quick(&**p)).collect();
-        Self { engine, rows, open: current.provider.clone(), current, key: TextEdit::new(""), custom: TextEdit::new(""), note: None, checks: 0 }
+        Self { engine, rows, open: current.provider.clone(), current, key: TextEdit::new(""), custom: TextEdit::new(""), note: None, checks: 0, expert_open: false }
     }
 
     fn row(&self) -> Option<&Row> {
@@ -172,6 +181,15 @@ impl Sheet {
     fn choose_effort(&mut self, effort: &str) {
         let effort = effort.to_string();
         self.apply(move |s| s.effort = Some(effort));
+    }
+
+    /// Who hard questions go to on the provider in use: a model, or [`NO_EXPERT`].
+    fn choose_expert(&mut self, model: &str) {
+        let model = model.to_string();
+        self.expert_open = false;
+        self.apply(move |s| {
+            s.experts.insert(s.provider.clone(), model);
+        });
     }
 
     /// Change only what the sheet owns, on the settings as they are now: the mic switch or the
@@ -278,6 +296,7 @@ pub fn show() {
         s.current = s.engine.as_ref().map(Engine::settings).unwrap_or_default();
         s.open = s.current.provider.clone();
         s.note = None;
+        s.expert_open = false;
         s.key.clear();
         for p in glide_provider::registry() {
             s.recheck(p.id());
@@ -356,6 +375,7 @@ fn providers(s: &Sheet) -> El {
                 .on_press(move |s: &mut Sheet| {
                     s.open = id.clone();
                     s.note = None;
+                    s.expert_open = false;
                     s.key.clear();
                 })
         })
@@ -370,6 +390,9 @@ fn detail(s: &Sheet) -> El {
         return c.child(text("Checking…").font(font::DETAIL).color(theme::text_faint()).mx(8.0).my(6.0));
     }
     let in_use = s.model_in_use(r);
+    if r.ready && s.expert_open && in_use.is_some() {
+        return c.children(expert_list(r, in_use.as_deref().unwrap_or_default()));
+    }
     // Models: only when the provider can run them; otherwise what it needs.
     if r.ready {
         let mut models = r.models.clone();
@@ -385,6 +408,9 @@ fn detail(s: &Sheet) -> El {
         // Effort belongs to the session that's running: shown for the provider in use.
         if !r.efforts.is_empty() && in_use.is_some() {
             c = c.child(section("Effort")).child(efforts(r, s.effort_in_use(r)));
+        }
+        if in_use.is_some() {
+            c = c.child(expert_row(r));
         }
     }
     // Not ready: what it needs comes first. Ready: models first, then how it runs.
@@ -403,8 +429,12 @@ fn detail(s: &Sheet) -> El {
 
 fn model_row(m: &ModelInfo, ticked: bool) -> El {
     let id = m.id.clone();
+    pick_row("model", m, ticked, move |s| s.choose(&id))
+}
+
+fn pick_row(key: &str, m: &ModelInfo, ticked: bool, on_press: impl Fn(&mut Sheet) + 'static) -> El {
     row()
-        .key(format!("model-{}", m.id))
+        .key(format!("{key}-{}", m.id))
         .role("button")
         .label(format!("{} {}", m.label, m.note))
         .focusable(true)
@@ -419,7 +449,7 @@ fn model_row(m: &ModelInfo, ticked: bool) -> El {
         .child(text(m.label.clone()).font(font::LABEL).color(if ticked { theme::accent() } else { theme::text() }).shrink().max_lines(1))
         .child(el().grow(1.0))
         .child(text(m.note.clone()).font(SMALL).color(theme::text_faint()))
-        .on_press(move |s: &mut Sheet| s.choose(&id))
+        .on_press(move |s: &mut Sheet| on_press(s))
 }
 
 fn section(label: &str) -> El {
@@ -448,6 +478,67 @@ fn efforts(r: &Row, current: Option<String>) -> El {
         })
         .collect();
     row().key("efforts").mx(8.0).padding(2.0).gap(2.0).radius(8.0).fill(theme::well()).children(parts)
+}
+
+/// “Hard questions  Opus ›”: opens the list of who they can go to.
+fn expert_row(r: &Row) -> El {
+    let who = match &r.expert {
+        None => "Off".to_string(),
+        Some((id, effort)) => {
+            let label = r.models.iter().find(|m| &m.id == id).map_or(id.as_str(), |m| m.label.as_str());
+            match effort {
+                Some(e) => format!("{label}, {e} effort"),
+                None => label.to_string(),
+            }
+        }
+    };
+    row()
+        .key("expert")
+        .role("button")
+        .label(format!("Hard questions: {who}"))
+        .focusable(true)
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(8.0)
+        .py(6.0)
+        .mt(6.0)
+        .radius(8.0)
+        .hover_fill(theme::well_hover())
+        .child(text("Hard questions").font(font::LABEL).color(theme::text()))
+        .child(el().grow(1.0))
+        .child(text(who).font(SMALL).color(theme::text_dim()).shrink().max_lines(1))
+        .child(text("›").font(font::LABEL).color(theme::text_faint()))
+        .on_press(|s: &mut Sheet| s.expert_open = true)
+}
+
+/// Every model but the agent's own (`in_use`): that one would be no help.
+fn expert_list(r: &Row, in_use: &str) -> Vec<El> {
+    let current = r.expert.as_ref().map_or(NO_EXPERT, |(id, _)| id.as_str());
+    let back = row()
+        .key("expert-back")
+        .role("button")
+        .label("Back to models")
+        .focusable(true)
+        .items_center()
+        .gap(6.0)
+        .px(8.0)
+        .py(6.0)
+        .radius(8.0)
+        .hover_fill(theme::well_hover())
+        .child(text("‹").font(font::LABEL).color(theme::text_faint()))
+        .child(text("Hard questions go to").font(font::LABEL).color(theme::text()))
+        .on_press(|s: &mut Sheet| s.expert_open = false);
+    let off = ModelInfo::new(NO_EXPERT, "Off", "");
+    let rows: Vec<El> = r.models.iter().filter(|m| m.id != in_use).chain([&off]).map(|m| {
+        let id = m.id.clone();
+        pick_row("expert", m, current == m.id, move |s| s.choose_expert(&id))
+    }).collect();
+    vec![
+        back,
+        col().key("experts").w_full().max_h(220.0).min_h(0.0).scroll(rune::ScrollSpec::default()).scroll_edge_fade(16.0).children(rows),
+        note("When part of a request takes careful reasoning, Glide asks this model and keeps working while it thinks."),
+    ]
 }
 
 fn custom_model(s: &Sheet) -> El {
@@ -536,6 +627,7 @@ pub fn preview_rows() -> Vec<Row> {
         check: 0,
         default_model: String::new(),
         resolved: None,
+        expert: None,
     };
     vec![
         row("claude", "Claude", Access::Subscription, true, "Runs on your Claude subscription through Claude Code.", vec![m("haiku", "Haiku", "fastest"), m("sonnet", "Sonnet", "balanced"), m("opus", "Opus", "smartest")], &["low", "medium", "high"], false),
@@ -552,5 +644,13 @@ pub fn preview(open: &str, provider: &str, model: &str) -> Sheet {
     s.rows = preview_rows();
     s.open = open.into();
     s.current = Settings { provider: provider.into(), model: model.into(), ..Settings::default() };
+    for r in &mut s.rows {
+        let (expert, effort) = match r.id.as_str() {
+            "claude" => ("opus", Some("medium")),
+            "openrouter" => ("anthropic/claude-sonnet-5.5", Some("medium")),
+            _ => continue,
+        };
+        r.expert = Some((expert.into(), effort.map(String::from)));
+    }
     s
 }

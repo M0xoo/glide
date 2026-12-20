@@ -1,0 +1,42 @@
+[
+ {
+  "kind": "route",
+  "text": "Driving minutes between stops.\nFrom Office: Bakery 16, Florist 32, Printer 46, Museum 19, Garage 38, Library 29, Clinic 20, Market 27, School 11\nFrom Bakery: Florist 32, Printer 24, Museum 36, Garage 39, Library 43, Clinic 8, Market 40, School 13\nFrom Florist: Printer 36, Museum 38, Garage 21, Library 33, Clinic 33, Market 37, School 7\nFrom Printer: Museum 17, Garage 6, Library 10, Clinic 32, Market 13, School 35\nFrom Museum: Garage 6, Library 15, Clinic 45, Market 47, School 16\nFrom Garage: Library 20, Clinic 34, Market 29, School 41\nFrom Library: Clinic 8, Market 7, School 27\nFrom Clinic: Market 15, School 31\nFrom Market: School 37\nStart at the Office, visit every other stop exactly once and come back to the Office.\nQuestion: what is the shortest possible total driving time in minutes?",
+  "answer": "114"
+ },
+ {
+  "kind": "route",
+  "text": "Driving minutes between stops.\nFrom Office: Bakery 14, Florist 21, Printer 45, Museum 13, Garage 20, Library 17, Clinic 43, Market 43, School 17\nFrom Bakery: Florist 7, Printer 34, Museum 47, Garage 23, Library 41, Clinic 22, Market 39, School 31\nFrom Florist: Printer 17, Museum 28, Garage 9, Library 33, Clinic 25, Market 42, School 25\nFrom Printer: Museum 11, Garage 26, Library 9, Clinic 32, Market 9, School 47\nFrom Museum: Garage 44, Library 42, Clinic 18, Market 26, School 38\nFrom Garage: Library 7, Clinic 17, Market 45, School 15\nFrom Library: Clinic 13, Market 27, School 23\nFrom Clinic: Market 22, School 23\nFrom Market: School 48\nStart at the Office, visit every other stop exactly once and come back to the Office.\nQuestion: what is the shortest possible total driving time in minutes?",
+  "answer": "136"
+ },
+ {
+  "kind": "route",
+  "text": "Driving minutes between stops.\nFrom Office: Bakery 24, Florist 11, Printer 43, Museum 30, Garage 18, Library 45, Clinic 32, Market 19, School 29\nFrom Bakery: Florist 7, Printer 25, Museum 39, Garage 23, Library 35, Clinic 7, Market 8, School 42\nFrom Florist: Printer 33, Museum 28, Garage 34, Library 7, Clinic 38, Market 43, School 29\nFrom Printer: Museum 14, Garage 6, Library 12, Clinic 46, Market 29, School 42\nFrom Museum: Garage 20, Library 11, Clinic 33, Market 48, School 24\nFrom Garage: Library 37, Clinic 28, Market 17, School 48\nFrom Library: Clinic 9, Market 45, School 26\nFrom Clinic: Market 19, School 42\nFrom Market: School 11\nStart at the Office, visit every other stop exactly once and come back to the Office.\nQuestion: what is the shortest possible total driving time in minutes?",
+  "answer": "115"
+ },
+ {
+  "kind": "jobs",
+  "text": "One machine, one job at a time, starting at hour 0, no breaks.\nJob A: takes 4 h, due at hour 75, late fee 7 dollars per hour late\nJob B: takes 8 h, due at hour 38, late fee 7 dollars per hour late\nJob C: takes 8 h, due at hour 8, late fee 8 dollars per hour late\nJob D: takes 12 h, due at hour 9, late fee 1 dollars per hour late\nJob E: takes 6 h, due at hour 55, late fee 6 dollars per hour late\nJob F: takes 9 h, due at hour 62, late fee 9 dollars per hour late\nJob G: takes 5 h, due at hour 16, late fee 8 dollars per hour late\nJob H: takes 9 h, due at hour 26, late fee 2 dollars per hour late\nJob I: takes 10 h, due at hour 37, late fee 6 dollars per hour late\nJob J: takes 4 h, due at hour 37, late fee 1 dollars per hour late\nJob K: takes 10 h, due at hour 13, late fee 3 dollars per hour late\nQuestion: what is the smallest possible total of late fees in dollars?",
+  "answer": "221"
+ },
+ {
+  "kind": "jobs",
+  "text": "One machine, one job at a time, starting at hour 0, no breaks.\nJob A: takes 4 h, due at hour 25, late fee 1 dollars per hour late\nJob B: takes 5 h, due at hour 11, late fee 5 dollars per hour late\nJob C: takes 2 h, due at hour 28, late fee 5 dollars per hour late\nJob D: takes 11 h, due at hour 46, late fee 7 dollars per hour late\nJob E: takes 9 h, due at hour 19, late fee 4 dollars per hour late\nJob F: takes 4 h, due at hour 43, late fee 3 dollars per hour late\nJob G: takes 3 h, due at hour 51, late fee 2 dollars per hour late\nJob H: takes 12 h, due at hour 54, late fee 9 dollars per hour late\nJob I: takes 7 h, due at hour 35, late fee 1 dollars per hour late\nJob J: takes 3 h, due at hour 53, late fee 6 dollars per hour late\nJob K: takes 5 h, due at hour 11, late fee 6 dollars per hour late\nQuestion: what is the smallest possible total of late fees in dollars?",
+  "answer": "53"
+ },
+ {
+  "kind": "jobs",
+  "text": "One machine, one job at a time, starting at hour 0, no breaks.\nJob A: takes 6 h, due at hour 25, late fee 7 dollars per hour late\nJob B: takes 3 h, due at hour 36, late fee 1 dollars per hour late\nJob C: takes 2 h, due at hour 8, late fee 9 dollars per hour late\nJob D: takes 11 h, due at hour 22, late fee 7 dollars per hour late\nJob E: takes 6 h, due at hour 47, late fee 6 dollars per hour late\nJob F: takes 8 h, due at hour 37, late fee 1 dollars per hour late\nJob G: takes 8 h, due at hour 9, late fee 4 dollars per hour late\nJob H: takes 10 h, due at hour 14, late fee 1 dollars per hour late\nJob I: takes 7 h, due at hour 13, late fee 6 dollars per hour late\nJob J: takes 4 h, due at hour 53, late fee 3 dollars per hour late\nJob K: takes 5 h, due at hour 39, late fee 4 dollars per hour late\nQuestion: what is the smallest possible total of late fees in dollars?",
+  "answer": "198"
+ },
+ {
+  "kind": "staff",
+  "text": "Hours each person needs for each job. Every person does exactly one job.\nAna: Design 21, Backend 37, Testing 37, Docs 29, Support 41, Launch 24, Ops 41\nBen: Design 43, Backend 22, Testing 43, Docs 44, Support 26, Launch 11, Ops 11\nChloe: Design 34, Backend 48, Testing 38, Docs 15, Support 20, Launch 25, Ops 25\nDev: Design 13, Backend 38, Testing 37, Docs 39, Support 13, Launch 32, Ops 45\nEli: Design 42, Backend 18, Testing 34, Docs 12, Support 20, Launch 16, Ops 18\nFay: Design 12, Backend 40, Testing 21, Docs 46, Support 32, Launch 36, Ops 42\nGus: Design 20, Backend 22, Testing 13, Docs 41, Support 26, Launch 15, Ops 23\nQuestion: what is the smallest possible total of hours?",
+  "answer": "106"
+ },
+ {
+  "kind": "staff",
+  "text": "Hours each person needs for each job. Every person does exactly one job.\nAna: Design 19, Backend 26, Testing 12, Docs 39, Support 22, Launch 18, Ops 33\nBen: Design 16, Backend 25, Testing 28, Docs 14, Support 31, Launch 49, Ops 22\nChloe: Design 46, Backend 38, Testing 14, Docs 47, Support 12, Launch 48, Ops 27\nDev: Design 30, Backend 37, Testing 23, Docs 22, Support 18, Launch 48, Ops 44\nEli: Design 47, Backend 14, Testing 31, Docs 32, Support 27, Launch 22, Ops 36\nFay: Design 30, Backend 43, Testing 20, Docs 28, Support 28, Launch 22, Ops 38\nGus: Design 14, Backend 32, Testing 45, Docs 13, Support 37, Launch 27, Ops 43\nQuestion: what is the smallest possible total of hours?",
+  "answer": "118"
+ }
+]

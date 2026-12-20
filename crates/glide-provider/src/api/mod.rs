@@ -71,7 +71,7 @@ impl ApiProvider {
             Kind::OpenAi => {
                 let key = self.key().ok_or_else(|| self.sign_in_hint())?;
                 headers.push(("Authorization".into(), format!("Bearer {key}")));
-                extra = key_api_extra(self.kind, model, spec.effort.as_deref());
+                extra = key_api_extra(self.kind, model, spec.effort.as_deref(), spec.hard);
                 ("https://api.openai.com/v1/chat/completions".into(), Wire::OpenAi, (4, 8), explain_openai, None)
             }
             Kind::OpenRouter => {
@@ -80,14 +80,14 @@ impl ApiProvider {
                 headers.push(("HTTP-Referer".into(), "https://github.com/M0xoo/glide".into()));
                 headers.push(("X-Title".into(), "Glide".into()));
                 // Claude models think only when asked; asking makes them slower, not better at clicking.
-                extra = key_api_extra(self.kind, model, spec.effort.as_deref());
+                extra = key_api_extra(self.kind, model, spec.effort.as_deref(), spec.hard);
                 ("https://openrouter.ai/api/v1/chat/completions".into(), Wire::OpenAi, (4, 8), explain_openrouter, None)
             }
             Kind::Ollama => {
                 let base = ollama_base();
                 extra.insert("options".into(), ollama_options());
                 // Thinking first makes every step several times slower; Glide's steps are small.
-                if ollama_capabilities(model).iter().any(|c| c == "thinking") && std::env::var("GLIDE_OLLAMA_THINK").map_or(true, |v| v == "0") {
+                if !spec.hard && ollama_capabilities(model).iter().any(|c| c == "thinking") && std::env::var("GLIDE_OLLAMA_THINK").map_or(true, |v| v == "0") {
                     extra.insert("think".into(), json!(false));
                 }
                 extra.insert("keep_alive".into(), json!("30m"));
@@ -102,7 +102,7 @@ impl ApiProvider {
 
 /// Request fields for OpenAI and OpenRouter: reasoning effort where the model takes it, and
 /// prompt caching where it must be asked for.
-fn key_api_extra(kind: Kind, model: &str, effort: Option<&str>) -> Map<String, Value> {
+fn key_api_extra(kind: Kind, model: &str, effort: Option<&str>, hard: bool) -> Map<String, Value> {
     let mut extra = Map::new();
     match kind {
         Kind::OpenAi => {
@@ -112,7 +112,7 @@ fn key_api_extra(kind: Kind, model: &str, effort: Option<&str>) -> Map<String, V
         }
         Kind::OpenRouter => {
             // Claude models think only when asked; asking makes them slower, not better at clicking.
-            if let (Some(e), false) = (effort, model.starts_with("anthropic/")) {
+            if let (Some(e), true) = (effort, hard || !model.starts_with("anthropic/")) {
                 extra.insert("reasoning".into(), json!({ "effort": e }));
             }
             // Claude models cache a prompt's start only when asked (OpenRouter's prompt caching

@@ -163,6 +163,7 @@ fn spec(base: &str, mcp: bool) -> SessionSpec {
         model: "gpt-test".into(),
         effort: None,
         profile: ToolProfile::Desk,
+        hard: false,
         mcp: mcp.then(|| McpEndpoint { name: "glide".into(), url: format!("{base}/mcp"), token: "mcp-token".into() }),
         cwd: std::env::temp_dir(),
     }
@@ -653,13 +654,13 @@ fn only_a_bad_key_is_a_key_problem() {
 
 #[test]
 fn openrouter_asks_claude_models_to_cache_and_leaves_their_thinking_off() {
-    let claude = key_api_extra(Kind::OpenRouter, "anthropic/claude-haiku-5.5", Some("low"));
+    let claude = key_api_extra(Kind::OpenRouter, "anthropic/claude-haiku-5.5", Some("low"), false);
     assert_eq!(claude.get("cache_control"), Some(&json!({"type":"ephemeral"})));
     assert!(claude.get("reasoning").is_none());
-    let gpt = key_api_extra(Kind::OpenRouter, "openai/gpt-6-luna", Some("low"));
+    let gpt = key_api_extra(Kind::OpenRouter, "openai/gpt-6-luna", Some("low"), false);
     assert_eq!((gpt.get("cache_control"), gpt.get("reasoning")), (None, Some(&json!({"effort":"low"}))));
-    assert_eq!(key_api_extra(Kind::OpenAi, "gpt-6-luna", Some("low")).get("reasoning_effort"), Some(&json!("low")));
-    assert!(key_api_extra(Kind::OpenAi, "gpt-4.1-mini", Some("low")).is_empty());
+    assert_eq!(key_api_extra(Kind::OpenAi, "gpt-6-luna", Some("low"), false).get("reasoning_effort"), Some(&json!("low")));
+    assert!(key_api_extra(Kind::OpenAi, "gpt-4.1-mini", Some("low"), false).is_empty());
 }
 
 #[test]
@@ -700,4 +701,12 @@ fn a_tool_call_written_as_text_is_asked_for_again() {
     let m = seen.chats[1]["messages"].as_array().unwrap();
     assert_eq!(m[m.len() - 2]["content"], "look {\"why\":\"check\"}");
     assert!(m[m.len() - 1]["content"].as_str().unwrap().contains("wrote a tool call as text"));
+}
+
+#[test]
+fn a_hard_question_makes_claude_think_on_openrouter() {
+    // Kept from thinking for speed as the agent; as the expert that's all it's for.
+    let model = "anthropic/claude-sonnet-5.5";
+    assert!(key_api_extra(Kind::OpenRouter, model, Some("medium"), false).get("reasoning").is_none());
+    assert_eq!(key_api_extra(Kind::OpenRouter, model, Some("medium"), true)["reasoning"], json!({ "effort": "medium" }));
 }

@@ -25,6 +25,9 @@ pub struct SessionSpec {
     pub model: String,
     pub effort: Option<String>,
     pub profile: ToolProfile,
+    /// For hard questions (`ask_expert`): the model must think first, where this provider
+    /// otherwise keeps a model from it for speed.
+    pub hard: bool,
     pub mcp: Option<McpEndpoint>,
     pub cwd: PathBuf,
 }
@@ -136,6 +139,16 @@ pub trait Provider: Send + Sync {
     fn default_effort(&self) -> Option<&'static str> {
         self.efforts().first().copied()
     }
+    /// The model for hard questions (`ask_expert`) when settings name none: the one
+    /// [`Provider::models`] calls smartest. `None`: no model stands out, so there's nobody to
+    /// ask (see [`resolve_expert`]).
+    fn expert_model(&self) -> Option<String> {
+        self.models().into_iter().find(|m| m.note == "smartest").map(|m| m.id)
+    }
+    /// Whether two ids name the same model (an alias and a full name).
+    fn same_model(&self, a: &str, b: &str) -> bool {
+        a == b
+    }
     fn health(&self) -> Health;
     /// What to tell the user when the provider says they're signed out or their key is bad.
     fn sign_in_hint(&self) -> String;
@@ -188,9 +201,46 @@ pub fn resolve_effort(p: &dyn Provider, wanted: Option<&str>) -> Option<String> 
     }
 }
 
+/// Settings' word for no expert at all.
+pub const NO_EXPERT: &str = "off";
+
+/// The model and effort hard questions go to, for an agent running on `model`: `wanted`
+/// (settings), else the provider's smartest. `None` when settings turned it off or that is the
+/// agent's own model. Asking the same model to think harder isn't worth the wait. Measured:
+/// GPT-6-Luna got 1 hard problem of 4 at high, xhigh and max effort alike, in 1 to 4½ minutes.
+pub fn resolve_expert(p: &dyn Provider, wanted: Option<&str>, model: &str) -> Option<(String, Option<String>)> {
+    let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+    if wanted == Some(NO_EXPERT) {
+        return None;
+    }
+    let expert = wanted.filter(|w| p.accepts_model(w)).map(String::from).or_else(|| p.expert_model()).filter(|e| !p.same_model(e, model))?;
+    // Measured (25 problems with one right answer): Opus at medium got them all, as at high, in
+    // less time. Where there's no medium, the most the provider offers.
+    let efforts = p.efforts();
+    let effort = efforts.iter().find(|e| **e == "medium").or(efforts.last());
+    Some((expert, effort.map(|e| e.to_string())))
+}
+
 #[cfg(test)]
 mod resolve_tests {
     use super::*;
+
+    #[test]
+    fn hard_questions_go_to_a_smarter_model_or_nobody() {
+        let claude = crate::by_id("claude").unwrap();
+        let ask = |wanted: Option<&str>, model: &str| resolve_expert(&*claude, wanted, model);
+        let on = |m: &str, e: &str| Some((m.to_string(), Some(e.to_string())));
+        assert_eq!(ask(None, "sonnet"), on("opus", "medium"));
+        assert_eq!(ask(Some("sonnet"), "haiku"), on("sonnet", "medium"), "the one picked");
+        assert_eq!(ask(Some("gpt-6-luna"), "sonnet"), on("opus", "medium"), "another provider's model");
+        assert_eq!(ask(Some("off"), "sonnet"), None);
+        assert_eq!(ask(None, "opus"), None, "nobody smarter than the agent");
+        assert_eq!(ask(None, "claude-opus-5-5"), None, "by its full name too");
+        assert_eq!(ask(None, "opus[1m]"), None);
+        assert_eq!(ask(Some("sonnet"), "sonnet"), None);
+        let gemini = crate::by_id("gemini").unwrap();
+        assert_eq!(resolve_expert(&*gemini, None, "flash"), on("pro", "high"), "no medium there");
+    }
 
     #[test]
     fn a_switch_drops_the_last_providers_model_and_effort() {

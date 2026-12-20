@@ -101,7 +101,9 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     }
     // "open Chrome": opened now, without a round trip to the model; it hears about it with the
     // next request. Not mid-task or paused: there, it may be part of what the agent is doing.
-    if was == Phase::Idle {
+    // While the agent is still starting too (a slower provider, or right at launch): opening
+    // an app doesn't need it.
+    if matches!(was, Phase::Idle | Phase::Starting) {
         if let Some(app) = app_to_open(inner, text) {
             return open_now(inner, text, app, also);
         }
@@ -303,7 +305,10 @@ fn send_with_screen(
 
 /// The session to send to now: the one a message was queued for may have been replaced while
 /// it waited (a model change restarts it), and a message sent to the old one is lost.
+/// A restart under way (the old session already killed, the new one not stored yet) is waited
+/// for. Called off the UI thread.
 pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
+    foreground::wait_for_start();
     inner.session().unwrap_or(queued_for)
 }
 

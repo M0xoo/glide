@@ -5,15 +5,27 @@ use crate::inner::{Foreground, Inner};
 use crate::prompts;
 use glide_core::quiet;
 use glide_core::{FeedKind, Phase, ProviderView};
-use glide_provider::{AgentEvent, SessionSpec, ToolProfile};
+use glide_provider::{Access, AgentEvent, SessionSpec, ToolProfile};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// One start or restart at a time. Two at once (the user picks a model, then an effort, in the
+/// Model sheet) could otherwise finish in either order and leave the agent on the older choice.
+static STARTING: Mutex<()> = Mutex::new(());
 
 /// Start the foreground session if there isn't a live one. Returns whether one is running.
 pub fn ensure(inner: &Arc<Inner>) -> bool {
+    // The usual case, on the UI thread: a live session, nothing to wait for.
+    if inner.session().is_some() {
+        return true;
+    }
+    let _one = STARTING.lock().unwrap_or_else(|p| p.into_inner());
+    ensure_locked(inner)
+}
+
+fn ensure_locked(inner: &Arc<Inner>) -> bool {
     if inner.session().is_some() {
         return true;
     }
@@ -30,11 +42,62 @@ pub fn ensure(inner: &Arc<Inner>) -> bool {
 }
 
 /// (Re)start the session, e.g. after the model changed.
+/// Restarts run one after another, each reading the settings as they are when it starts, so the
+/// last one runs on the latest choice.
 pub fn restart(inner: &Arc<Inner>) {
-    if let Some(old) = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take() {
+    let _one = STARTING.lock().unwrap_or_else(|p| p.into_inner());
+    end_session(inner);
+    ensure_locked(inner);
+}
+
+/// Kill the session in use, ending the task it was on.
+fn end_session(inner: &Arc<Inner>) {
+    let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some(old) = old {
         old.session.kill();
+        // A task the old session was on ends here: its turn end never comes (the pump drops
+        // a replaced session's events), so the panel would stay on "working" with nothing
+        // running. End it the way Stop does, and say why.
+        // Paused too: "go on" would reach a session that never saw the task.
+        let busy = inner.read(|s| s.phase.is_busy() || matches!(s.phase, Phase::Paused { .. }));
+        if busy {
+            inner.update(|s| {
+                s.close_review(glide_core::Verdict::Denied);
+                s.feed.push(FeedKind::Notice, "Stopped: the model changed. Ask again to go on.".to_string());
+                if matches!(s.phase, Phase::Paused { .. }) {
+                    s.phase = Phase::Idle; // `turn_end` keeps a pause.
+                }
+            });
+            turn_end(inner, false, true, String::new());
+        }
     }
-    ensure(inner);
+}
+
+/// Wait for a start or restart under way to finish, so what's sent next goes to the session it
+/// starts and not to the one it replaced.
+pub(crate) fn wait_for_start() {
+    drop(STARTING.lock().unwrap_or_else(|p| p.into_inner()));
+}
+
+/// A few words for the panel on what gets the agent going again: set up (installed, signed in,
+/// key, server), or, `signed_out`, sign in again.
+fn fix_for(p: &dyn glide_provider::Provider, signed_out: bool) -> String {
+    match (p.access(), signed_out) {
+        (Access::Subscription, true) => format!("Sign in to {}", p.label()),
+        (Access::Subscription, false) => format!("Set up {}", p.label()),
+        (Access::ApiKey { .. }, true) => format!("Check your {} key", p.label()),
+        (Access::ApiKey { .. }, false) => format!("Add your {} key", p.label()),
+        (Access::Local, _) => format!("Start {}", p.label()),
+    }
+}
+
+/// [`fix_for`] at start, from what the check found: a local server that answers but has no
+/// model needs one pulled, not starting.
+fn fix_at_start(p: &dyn glide_provider::Provider, health: &glide_provider::Health) -> String {
+    match p.access() {
+        Access::Local if health.version.is_some() => format!("Pull a model for {}", p.label()),
+        _ => fix_for(p, false),
+    }
 }
 
 fn start(inner: &Arc<Inner>) -> Result<(), String> {
@@ -43,6 +106,8 @@ fn start(inner: &Arc<Inner>) -> Result<(), String> {
     inner.update(|s| {
         s.provider = ProviderView {
             label: provider.label().into(),
+            // Only says something when setup is what's missing; other failures leave it empty.
+            fix: if health.installed { String::new() } else { fix_at_start(&*provider, &health) },
             model: model.clone(),
             ready: health.installed,
             detail: health.detail.clone(),
@@ -118,10 +183,11 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
         }
         AgentEvent::Error(e) => {
             let provider = inner.provider();
-            let signed_out = provider.is_sign_in_problem(&e).then(|| provider.sign_in_hint());
+            let signed_out = provider.is_sign_in_problem(&e).then(|| (provider.sign_in_hint(), fix_for(&*provider, true)));
             inner.update(|s| {
-                if let Some(reason) = signed_out {
+                if let Some((reason, fix)) = signed_out {
                     s.phase = Phase::Offline { reason };
+                    s.provider.fix = fix;
                 }
                 s.feed.push(FeedKind::Error, e);
             });
@@ -220,6 +286,44 @@ mod tests {
         inner.update(|s| s.gate.note("actually, only the first three months"));
         super::turn_end(&inner, true, false, String::new());
         assert_eq!(inner.update(|s| s.gate.check_action()), Ok(()), "the fix goes ahead");
+    }
+
+    #[test]
+    fn a_model_change_mid_task_ends_the_task() {
+        // The killed session's turn end never comes: without this the panel stayed on
+        // "working", Stop showing, with nothing running.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        inner.update(|s| {
+            s.phase = glide_core::Phase::Acting;
+            s.stage.driving = true;
+        });
+        super::end_session(&inner);
+        assert!(inner.session().is_none());
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+        assert!(!inner.read(|s| s.stage.driving));
+        assert!(inner.read(|s| s.feed.items().iter().any(|i| i.text.contains("model changed"))));
+    }
+
+    #[test]
+    fn a_model_change_ends_a_paused_task() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        inner.update(|s| s.phase = glide_core::Phase::Paused { took_over: false });
+        super::end_session(&inner);
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+    }
+
+    #[test]
+    fn a_model_change_when_idle_says_nothing() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        inner.update(|s| s.phase = glide_core::Phase::Idle);
+        super::end_session(&inner);
+        assert!(inner.read(|s| s.feed.items().is_empty()));
     }
 
     #[test]

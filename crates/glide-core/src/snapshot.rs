@@ -43,6 +43,9 @@ impl Permissions {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProviderView {
     pub label: String,
+    /// What the panel says when the provider can't run because of setup: "Sign in to Claude",
+    /// "Add your OpenAI key", "Start Ollama". Empty when something else stopped it.
+    pub fix: String,
     pub model: String,
     pub ready: bool,
     pub detail: String,

@@ -15,9 +15,11 @@ talking, and it does it on your screen: it opens apps, clicks, types and reads, 
 see every move. You can cut in at any time ("no, the other one"), take the mouse back, or let it
 keep going while you do something else.
 
-It runs on the **Claude subscription you already have**, through the `claude` CLI. There's no
-API key and no extra account. It's a native app written in Rust, with a GPU-rendered UI built
-on [Rune](https://github.com/anomalyco/rune).
+It runs on a **subscription you already have**: Claude through the `claude` CLI (the default),
+ChatGPT through the `codex` CLI, or Google through the `gemini` CLI. No API key and no extra
+account. You can also bring an OpenAI or OpenRouter key, or run a model on your Mac with
+[Ollama](https://ollama.com). Pick one in the menu bar under **Model…**. It's a native app
+written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anomalyco/rune).
 
 > **Status:** early and moving fast. It works end to end on macOS, but expect rough edges.
 
@@ -73,10 +75,22 @@ on [Rune](https://github.com/anomalyco/rune).
 
 - **macOS 26 or later on Apple silicon.** Voice input uses Apple's on-device SpeechAnalyzer,
   which is new in macOS 26.
-- **[Claude Code](https://docs.anthropic.com/en/docs/claude-code), signed in to your
-  subscription.** Run `claude` once in a terminal and sign in. Glide looks for it in
-  `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`, then on your
-  `PATH`. Set `GLIDE_CLAUDE_BIN=/path/to/claude` to point it elsewhere.
+- **A model to run on.** One of these (switch any time in the menu bar under **Model…**):
+  - **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** signed in to your
+    subscription (the default): run `claude` once in a terminal and sign in.
+  - **[Codex CLI](https://github.com/openai/codex)** signed in to your ChatGPT plan: `codex login`.
+  - **[Gemini CLI](https://github.com/google-gemini/gemini-cli)**: `npm install -g @google/gemini-cli`,
+    then run `gemini` once to sign in.
+  - **An OpenAI or OpenRouter API key**, pasted into the Model sheet. It's kept in your
+    Keychain, never in Glide's settings file.
+  - **[Ollama](https://ollama.com)** on this Mac: `brew install ollama`, `ollama serve`, and
+    `ollama pull` a model that takes pictures and calls tools. Nothing leaves your Mac; small
+    models are slower and much less reliable at driving apps than the hosted ones.
+
+  Glide looks for each CLI in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on
+  your `PATH`. `GLIDE_CLAUDE_BIN`, `GLIDE_CODEX_BIN` and `GLIDE_GEMINI_BIN` point it elsewhere.
+  Whichever you pick, the agent only gets Glide's own tools and web lookups: never a shell or
+  your files.
 - To build from source: a recent stable **[Rust](https://rustup.rs)** toolchain.
 - To build from source: **Xcode** (not only the Command Line Tools) for the Swift speech helper. Without it,
   Glide still builds and works; voice input just reports itself unavailable.
@@ -85,8 +99,7 @@ on [Rune](https://github.com/anomalyco/rune).
 
 **[Download Glide.dmg](https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg)**, open
 it and drag Glide to Applications. It's signed with a Developer ID and notarized by Apple, so it
-opens without warnings. You still need [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-installed and signed in, and the permissions below. Every version is on the
+opens without warnings. You still need a model to run on (above), and the permissions below. Every version is on the
 [releases page](https://github.com/M0xoo/glide/releases), and the download site is
 [mokh.xyz/glide](https://mokh.xyz/glide/).
 
@@ -169,8 +182,8 @@ app (Rune UI) ─── panel · on-screen stage · Dock and menu bar
    │
 glide-engine ──── the conductor: task stack, routing what you say, review gates,
    │              takeover, voice turn-taking, background tasks
-   ├── glide-provider   the model, through the `claude` CLI (stream-json); one trait, so
-   │                    other CLIs can be added
+   ├── glide-provider   the model: Claude Code, Codex and Gemini CLIs, or OpenAI-compatible
+   │                    APIs (OpenAI, OpenRouter, Ollama) with Glide running the loop
    ├── glide-mcp        the tools Glide gives the model (observe, act, ask, confirm, …)
    ├── glide-desktop    macOS: accessibility tree, input events, screenshots, input watch
    └── glide-voice      streaming speech-to-text (a small Swift helper around SpeechAnalyzer)

@@ -31,7 +31,7 @@ fn base(p: &mut Panel) {
     // The panel low on the screen, its card above (the *_top scenes park it at the top).
     crate::dock::set_side(crate::dock::Side::Bottom);
     p.snap.permissions = Permissions { accessibility: true, screen_recording: true };
-    p.snap.provider = ProviderView { label: "Claude".into(), model: "sonnet".into(), ready: true, detail: String::new() };
+    p.snap.provider = ProviderView { label: "Claude".into(), fix: "Sign in to Claude".into(), model: "sonnet".into(), ready: true, detail: String::new() };
 }
 
 pub fn idle(p: &mut Panel) {
@@ -262,11 +262,11 @@ pub fn settings_claude(s: &mut crate::settings::Sheet) {
 }
 
 pub fn settings_codex(s: &mut crate::settings::Sheet) {
-    *s = crate::settings::preview("codex", "codex", "gpt");
+    *s = crate::settings::preview("codex", "codex", "gpt-6-luna");
 }
 
 pub fn settings_openrouter(s: &mut crate::settings::Sheet) {
-    *s = crate::settings::preview("openrouter", "openrouter", "google/gemini-flash");
+    *s = crate::settings::preview("openrouter", "openrouter", "anthropic/claude-haiku-5.5");
 }
 
 pub fn settings_openai(s: &mut crate::settings::Sheet) {
@@ -274,9 +274,15 @@ pub fn settings_openai(s: &mut crate::settings::Sheet) {
 }
 
 pub fn settings_ollama(s: &mut crate::settings::Sheet) {
-    *s = crate::settings::preview("ollama", "ollama", "qwen3-vl:4b");
+    *s = crate::settings::preview("ollama", "ollama", "nemotron-3.5-bolt:e4b");
 }
 
 pub fn settings_gemini(s: &mut crate::settings::Sheet) {
     *s = crate::settings::preview("gemini", "claude", "sonnet");
+}
+
+pub fn offline(p: &mut Panel) {
+    base(p);
+    p.snap.provider = ProviderView { label: "Ollama".into(), fix: "Start Ollama".into(), model: "nemotron-3.5-bolt:e4b".into(), ready: false, detail: String::new() };
+    p.snap.phase = Phase::Offline { reason: "Ollama isn't running.".into() };
 }

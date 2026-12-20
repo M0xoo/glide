@@ -42,8 +42,25 @@ impl Provider for ClaudeCli {
         &["low", "medium", "high"]
     }
 
+    /// Full model names (`claude-opus-5-5`) and the long-context form (`opus[1m]`) go to Claude
+    /// Code as written, as before there was a list.
+    fn accepts_model(&self, id: &str) -> bool {
+        let base = id.strip_suffix("[1m]").unwrap_or(id);
+        base.starts_with("claude-") || self.models().iter().any(|m| m.id == base)
+    }
+
+    /// Claude Code also takes these; the sheet doesn't offer them (slower for desk tasks).
+    fn accepts_effort(&self, effort: &str) -> bool {
+        matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+    }
+
     fn sign_in_hint(&self) -> String {
         "Sign in to Claude Code: run `claude` in Terminal, log in, then try again.".into()
+    }
+
+    fn is_sign_in_problem(&self, error: &str) -> bool {
+        let e = error.to_lowercase();
+        ["not logged in", "/login", "invalid api key", "authentication", "oauth token"].iter().any(|k| e.contains(k))
     }
 
     fn tool_note(&self, tool: &str) -> Option<&'static str> {
@@ -76,5 +93,21 @@ impl Provider for ClaudeCli {
 
     fn start(&self, spec: SessionSpec) -> Result<Started, String> {
         session::spawn(&self.binary, &args::build(&spec), &spec.cwd)
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::ClaudeCli;
+    use crate::{resolve_effort, resolve_model};
+
+    #[test]
+    fn full_names_long_context_and_high_efforts_go_through() {
+        let p = ClaudeCli::default();
+        assert_eq!(resolve_model(&p, "claude-opus-5-5"), "claude-opus-5-5");
+        assert_eq!(resolve_model(&p, "opus[1m]"), "opus[1m]");
+        assert_eq!(resolve_model(&p, "gpt-6-luna"), "sonnet");
+        assert_eq!(resolve_effort(&p, Some("max")).as_deref(), Some("max"));
+        assert_eq!(resolve_effort(&p, Some("minimal")).as_deref(), Some("low"));
     }
 }

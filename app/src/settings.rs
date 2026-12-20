@@ -35,6 +35,18 @@ pub struct Row {
     pub efforts: Vec<String>,
     pub any_model: bool,
     pub has_key: bool,
+    /// The key comes from the environment (`OPENAI_API_KEY`, `GLIDE_KEY_…`), not the Keychain.
+    pub env_key: bool,
+    /// A local server that answers (it may still have no model).
+    pub running: bool,
+    /// The agent on this provider went offline with a sign-in error.
+    pub signed_out: bool,
+    /// Which check this row came from ([`Sheet::recheck`]).
+    check: u64,
+    /// The provider's default model, and (for the provider in use) the model settings asked
+    /// for with the one it resolves to: worked out off the main thread with the check.
+    default_model: String,
+    resolved: Option<(String, String)>,
 }
 
 impl Row {
@@ -50,13 +62,24 @@ impl Row {
             efforts: p.efforts().iter().map(|e| e.to_string()).collect(),
             any_model: p.accepts_any_model(),
             has_key: false,
+            env_key: false,
+            running: false,
+            signed_out: false,
+            check: 0,
+            default_model: String::new(),
+            resolved: None,
         }
     }
 
-    fn checked(p: &dyn Provider) -> Self {
+    fn checked(p: &dyn Provider, current: &Settings) -> Self {
         let h = p.health();
-        let has_key = matches!(p.access(), Access::ApiKey { .. }) && glide_provider::keys::has(p.id());
-        Self { checked: true, ready: h.installed, detail: h.detail, models: p.models(), has_key, ..Self::quick(p) }
+        let api = matches!(p.access(), Access::ApiKey { .. });
+        let has_key = api && glide_provider::keys::in_keychain(p.id());
+        // `GLIDE_KEY_<ID>` wins over the Keychain; `OPENAI_API_KEY` and the like only stand in
+        // when it has none.
+        let env_key = api && (glide_provider::keys::in_env(p.id()) || (h.installed && !has_key));
+        let resolved = (current.provider == p.id()).then(|| (current.model.clone(), glide_provider::resolve_model(p, &current.model)));
+        Self { checked: true, ready: h.installed, detail: h.detail, models: p.models(), has_key, env_key, running: h.version.is_some(), default_model: p.default_model(), resolved, ..Self::quick(p) }
     }
 
     /// The word or two under its name.
@@ -65,12 +88,16 @@ impl Row {
             return "Checking…".into();
         }
         match (self.access, self.ready) {
-            (Access::Subscription, true) => "Signed in".into(),
+            // Installed is all a CLI's check can tell; a sign-out shows once the agent hits it.
+            (Access::Subscription, true) if self.signed_out => "Signed out".into(),
+            (Access::Subscription, true) => "Ready".into(),
             (Access::Subscription, false) => "Not set up".into(),
+            (Access::ApiKey { .. }, true) if self.env_key => "Key from environment".into(),
             (Access::ApiKey { .. }, true) => "Key saved".into(),
             (Access::ApiKey { .. }, false) => "Needs a key".into(),
             (Access::Local, true) if self.models.len() == 1 => "1 model".into(),
             (Access::Local, true) => format!("{} models", self.models.len()),
+            (Access::Local, false) if self.running => "No models".into(),
             (Access::Local, false) => "Not running".into(),
         }
     }
@@ -87,14 +114,17 @@ pub struct Sheet {
     /// A model id typed in, for providers that take any (OpenRouter, Ollama).
     pub custom: TextEdit,
     /// The outcome of the last key save, shown under the field.
-    pub note: Option<String>,
+    /// A word on the last key change, and the provider it was for: shown only on that one.
+    pub note: Option<(String, String)>,
+    /// Bumped by every check, so an older, slower one can't overwrite a newer result.
+    checks: u64,
 }
 
 impl Sheet {
     pub fn new(engine: Option<Engine>) -> Self {
         let current = engine.as_ref().map(Engine::settings).unwrap_or_default();
         let rows = glide_provider::registry().iter().map(|p| Row::quick(&**p)).collect();
-        Self { engine, rows, open: current.provider.clone(), current, key: TextEdit::new(""), custom: TextEdit::new(""), note: None }
+        Self { engine, rows, open: current.provider.clone(), current, key: TextEdit::new(""), custom: TextEdit::new(""), note: None, checks: 0 }
     }
 
     fn row(&self) -> Option<&Row> {
@@ -108,10 +138,19 @@ impl Sheet {
             return None;
         }
         let wanted = self.current.model.trim();
-        if !wanted.is_empty() && (row.any_model || row.models.iter().any(|m| m.id == wanted)) {
+        if row.models.iter().any(|m| m.id == wanted) {
             return Some(wanted.to_string());
         }
-        glide_provider::by_id(&row.id).map(|p| p.default_model()).filter(|m| !m.is_empty())
+        if let Some((asked, resolved)) = &row.resolved {
+            if asked == wanted {
+                return Some(resolved.clone());
+            }
+        }
+        // Just typed into the field and not checked yet: what was picked.
+        if row.any_model && !wanted.is_empty() {
+            return Some(wanted.to_string());
+        }
+        Some(row.default_model.clone()).filter(|m| !m.is_empty())
     }
 
     fn effort_in_use(&self, row: &Row) -> Option<String> {
@@ -123,51 +162,70 @@ impl Sheet {
     fn choose(&mut self, model: &str) {
         let Some(row) = self.row().cloned() else { return };
         let Some(p) = glide_provider::by_id(&row.id) else { return };
-        let mut s = self.current.clone();
-        s.provider = row.id.clone();
-        s.model = model.to_string();
-        s.effort = glide_provider::resolve_effort(&*p, s.effort.as_deref());
-        self.apply(s);
+        let model = model.to_string();
+        self.apply(move |s| {
+            s.switch_to(&row.id, &model, p.default_effort());
+            s.effort = glide_provider::resolve_effort(&*p, s.effort.as_deref());
+        });
     }
 
     fn choose_effort(&mut self, effort: &str) {
-        let mut s = self.current.clone();
-        s.effort = Some(effort.to_string());
-        self.apply(s);
+        let effort = effort.to_string();
+        self.apply(move |s| s.effort = Some(effort));
     }
 
-    fn apply(&mut self, s: Settings) {
+    /// Change only what the sheet owns, on the settings as they are now: the mic switch or the
+    /// pace may have changed since the sheet opened.
+    fn apply(&mut self, change: impl FnOnce(&mut Settings)) {
+        let mut s = self.engine.as_ref().map(Engine::settings).unwrap_or_else(|| self.current.clone());
+        change(&mut s);
         self.current = s.clone();
+        let id = s.provider.clone();
         if let Some(e) = &self.engine {
             e.set_settings(s);
+        }
+        if self.engine.is_some() {
+            self.recheck(&id);
         }
     }
 
     fn save_key(&mut self) {
-        let Some(row) = self.row().cloned() else { return };
         let key = self.key.text.trim().to_string();
-        if key.is_empty() {
-            return;
-        }
-        self.note = Some(match glide_provider::keys::set(&row.id, &key) {
-            Ok(()) => "Saved in your Keychain.".into(),
-            Err(e) => e,
-        });
-        self.key.clear();
-        self.recheck(&row.id);
-        // A new key for the provider in use: start the agent again with it.
-        if self.current.provider == row.id {
-            if let Some(e) = &self.engine {
-                e.restart_agent();
-            }
+        if !key.is_empty() {
+            self.key.clear();
+            self.write_key(key, "Saved in your Keychain.");
         }
     }
 
     fn remove_key(&mut self) {
+        self.write_key(String::new(), "Key removed.");
+    }
+
+    /// Save (or, empty, remove) the open provider's key off the main thread: the Keychain may be
+    /// locked and wait on its dialog. Once it's written, the row is checked again and the agent,
+    /// if it runs on this provider, starts again with the new key (or without one).
+    fn write_key(&mut self, key: String, done: &'static str) {
         let Some(row) = self.row().cloned() else { return };
-        let _ = glide_provider::keys::set(&row.id, "");
-        self.note = Some("Key removed.".into());
-        self.recheck(&row.id);
+        self.note = Some((row.id.clone(), "Saving…".into()));
+        let in_use = self.current.provider == row.id;
+        let engine = self.engine.clone();
+        std::thread::spawn(move || {
+            let result = glide_provider::keys::set(&row.id, &key);
+            let ok = result.is_ok();
+            if ok && in_use {
+                if let Some(e) = &engine {
+                    e.restart_agent();
+                }
+            }
+            if let Some(h) = SHEET.get() {
+                h.update(move |s, _| {
+                    s.note = Some((row.id.clone(), result.map(|()| done.to_string()).unwrap_or_else(|e| e)));
+                    if ok {
+                        s.recheck(&row.id);
+                    }
+                });
+            }
+        });
     }
 
     fn use_custom(&mut self) {
@@ -178,20 +236,34 @@ impl Sheet {
         }
     }
 
-    /// Check one provider again, off the main thread.
-    fn recheck(&self, id: &str) {
+    /// Check one provider again, off the main thread. Only the newest check of a row lands.
+    fn recheck(&mut self, id: &str) {
+        self.checks += 1;
+        let check = self.checks;
+        if let Some(r) = self.rows.iter_mut().find(|r| r.id == id) {
+            r.check = check;
+        }
         let id = id.to_string();
+        let signed_out = self.signed_out_of(&id);
+        let current = self.current.clone();
         std::thread::spawn(move || {
             let Some(p) = glide_provider::by_id(&id) else { return };
-            let row = Row::checked(&*p);
+            let row = Row { signed_out, check, ..Row::checked(&*p, &current) };
             if let Some(h) = SHEET.get() {
                 h.update(move |s, _| {
-                    if let Some(r) = s.rows.iter_mut().find(|r| r.id == row.id) {
+                    if let Some(r) = s.rows.iter_mut().find(|r| r.id == row.id && r.check == row.check) {
                         *r = row;
                     }
                 });
             }
         });
+    }
+
+    /// The agent runs on `id` and went offline because it's signed out.
+    fn signed_out_of(&self, id: &str) -> bool {
+        let Some(e) = &self.engine else { return false };
+        let snap = e.snapshot();
+        self.current.provider == id && matches!(snap.phase, glide_core::Phase::Offline { .. }) && snap.provider.fix.starts_with("Sign in")
     }
 }
 
@@ -310,7 +382,8 @@ fn detail(s: &Sheet) -> El {
         if r.any_model {
             c = c.child(custom_model(s));
         }
-        if !r.efforts.is_empty() {
+        // Effort belongs to the session that's running: shown for the provider in use.
+        if !r.efforts.is_empty() && in_use.is_some() {
             c = c.child(section("Effort")).child(efforts(r, s.effort_in_use(r)));
         }
     }
@@ -408,7 +481,8 @@ fn key_field(s: &Sheet, r: &Row, get_key_url: &str) -> El {
     if r.has_key {
         links = links.child(link("remove-key", "Remove key", |s: &mut Sheet| s.remove_key()));
     }
-    if let Some(n) = &s.note {
+    let env_note = r.env_key.then(|| "Using the key from your environment.".to_string());
+    if let Some(n) = s.note.as_ref().filter(|(id, _)| *id == r.id).map(|(_, n)| n).or(env_note.as_ref()) {
         links = links.child(el().grow(1.0)).child(text(n.clone()).font(SMALL).color(theme::text_dim()));
     }
     col()
@@ -434,7 +508,7 @@ fn note(detail: &str) -> El {
     if detail.trim().is_empty() {
         return el();
     }
-    col().key("note").mx(8.0).my(6.0).px(10.0).py(7.0).radius(8.0).fill(theme::well()).child(text(detail.to_string()).font(SMALL).color(theme::text_dim()).wrap().max_lines(4))
+    col().key("note").mx(8.0).my(6.0).px(10.0).py(7.0).radius(8.0).fill(theme::well()).child(text(detail.replace('`', "")).font(SMALL).color(theme::text_dim()).wrap().max_lines(4))
 }
 
 fn capitalized(s: &str) -> String {
@@ -456,14 +530,20 @@ pub fn preview_rows() -> Vec<Row> {
         efforts: efforts.iter().map(|e| e.to_string()).collect(),
         any_model: any,
         has_key: ready && matches!(access, Access::ApiKey { .. }),
+        env_key: false,
+        running: false,
+        signed_out: false,
+        check: 0,
+        default_model: String::new(),
+        resolved: None,
     };
     vec![
         row("claude", "Claude", Access::Subscription, true, "Runs on your Claude subscription through Claude Code.", vec![m("haiku", "Haiku", "fastest"), m("sonnet", "Sonnet", "balanced"), m("opus", "Opus", "smartest")], &["low", "medium", "high"], false),
-        row("codex", "Codex", Access::Subscription, true, "Runs on your ChatGPT plan through the Codex CLI.", vec![m("gpt-mini", "GPT mini", "fastest"), m("gpt", "GPT", "balanced")], &["low", "medium", "high"], false),
-        row("gemini", "Gemini", Access::Subscription, false, "Gemini CLI isn't installed. Install it with `npm install -g @google/gemini-cli`, run `gemini` once to sign in, then reopen this.", vec![], &[], false),
-        row("openai", "OpenAI", Access::ApiKey { get_key_url: "https://platform.openai.com/api-keys" }, false, "Pay as you go with an OpenAI API key.", vec![], &[], false),
-        row("openrouter", "OpenRouter", Access::ApiKey { get_key_url: "https://openrouter.ai/keys" }, true, "Any model on OpenRouter, on your OpenRouter key.", vec![m("google/gemini-flash", "Gemini Flash", "fastest"), m("openai/gpt", "GPT", "balanced"), m("anthropic/claude-sonnet", "Claude Sonnet", "smartest")], &[], true),
-        row("ollama", "Ollama", Access::Local, true, "Models on this Mac. Nothing leaves it.", vec![m("qwen3-vl:4b", "qwen3-vl:4b", "3.3 GB"), m("gemma3:12b", "gemma3:12b", "8.1 GB")], &[], true),
+        row("codex", "Codex", Access::Subscription, true, "Runs on your ChatGPT plan through the Codex CLI.", vec![m("gpt-6-luna", "GPT-6 Luna", "fastest"), m("gpt-5.6-luna", "GPT-5.6 Luna", "smarter")], &["medium", "high", "xhigh", "max"], false),
+        row("gemini", "Gemini", Access::Subscription, false, "Gemini CLI isn't installed. Install it with `npm install -g @google/gemini-cli`, run `gemini` once to sign in, then reopen Glide.", vec![], &[], false),
+        row("openai", "OpenAI", Access::ApiKey { get_key_url: "https://platform.openai.com/api-keys" }, false, "Add your OpenAI API key to use it.", vec![], &[], false),
+        row("openrouter", "OpenRouter", Access::ApiKey { get_key_url: "https://openrouter.ai/keys" }, true, "Runs on your OpenRouter API key.", vec![m("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", "fastest"), m("openai/gpt-6-luna", "GPT-6 Luna", "fast"), m("google/gemini-3.8-flash", "Gemini 3.8 Flash", "balanced"), m("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5", "smartest")], &[], true),
+        row("ollama", "Ollama", Access::Local, true, "Runs on this Mac: 2 models pulled.", vec![m("nemotron-3.5-bolt:e4b", "nemotron-3.5-bolt:e4b", "7.2 GB"), m("qwen3-vl:8b-instruct", "qwen3-vl:8b-instruct", "6.2 GB")], &[], true),
     ]
 }
 

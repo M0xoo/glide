@@ -86,7 +86,8 @@ impl Panel {
         }
         let p = self.snap.permissions;
         match &self.snap.phase {
-            Phase::Offline { .. } => return format!("Sign in to {}", self.snap.provider.label),
+            Phase::Offline { .. } if !self.snap.provider.fix.is_empty() => return self.snap.provider.fix.clone(),
+            Phase::Offline { .. } => return format!("Can't start {}", self.snap.provider.label),
             _ if !p.all_granted() => "Needs permissions",
             Phase::Paused { took_over: true } => "You have control",
             Phase::Paused { .. } => "Paused",

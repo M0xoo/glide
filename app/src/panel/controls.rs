@@ -1,5 +1,6 @@
 //! The status dot and the few buttons the line ever shows: Stop while working, Continue when
-//! paused, the answers to an open question, Grant during setup, Send when there's text, else
+//! paused, the answers to an open question, Grant during setup, Set up when the agent can't run,
+//! Send when there's text, else
 //! the mic (hands-free voice; holding Right ⌥ talks without it).
 
 use super::widgets::{button, dot};
@@ -48,6 +49,8 @@ fn main_button(s: &Panel) -> Vec<El> {
     let has_voice = !matches!(voice.state, VoiceState::Unavailable(_));
     match &s.snap.phase {
         Phase::Paused { .. } => vec![button("continue", "Continue", true, |s: &mut Panel| s.with_engine(|e| e.resume()))],
+        // The agent can't run (signed out, no key, Ollama not running): the Model sheet fixes it.
+        Phase::Offline { .. } if !typed => vec![button("set-up", "Set up", true, |_: &mut Panel| crate::settings::show())],
         // Waiting on the user's answer: the card has the buttons; the line is for typing or talking.
         p if p.is_busy() && !typed && s.snap.review.is_none() => vec![button("stop", "Stop", false, |s: &mut Panel| s.with_engine(|e| e.stop()))],
         _ if typed || !has_voice => vec![send(s)],

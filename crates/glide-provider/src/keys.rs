@@ -26,20 +26,43 @@ pub fn get(provider: &str) -> Option<String> {
     if let Ok(k) = std::env::var(env_var(provider)) {
         return Some(k).filter(|k| !k.trim().is_empty());
     }
-    let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(hit) = cache.as_ref().and_then(|c| c.get(provider)) {
+    from_keychain(provider)
+}
+
+/// Whether `GLIDE_KEY_<ID>` sets the key (it wins over the Keychain).
+pub fn in_env(provider: &str) -> bool {
+    std::env::var(env_var(provider)).is_ok_and(|k| !k.trim().is_empty())
+}
+
+/// Whether the Keychain holds a key for `provider` (one from the environment doesn't count:
+/// the Model sheet can't remove that).
+pub fn in_keychain(provider: &str) -> bool {
+    from_keychain(provider).is_some()
+}
+
+fn from_keychain(provider: &str) -> Option<String> {
+    if let Some(hit) = CACHE.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|c| c.get(provider)) {
         return hit.clone();
     }
-    let found = Command::new(SECURITY)
-        .args(["find-generic-password", "-s", SERVICE, "-a", provider, "-w"])
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|k| !k.is_empty());
-    cache.get_or_insert_with(HashMap::new).insert(provider.to_string(), found.clone());
+    // Not under the lock: a locked Keychain can keep `security` waiting on its unlock dialog.
+    let out = Command::new(SECURITY).args(["find-generic-password", "-s", SERVICE, "-a", provider, "-w"]).stderr(Stdio::null()).output().ok()?;
+    let found = if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|k| !k.is_empty())
+    } else if out.status.code() == Some(ITEM_NOT_FOUND) {
+        None
+    } else {
+        // Locked, or access refused: say "no key" now, but ask again next time.
+        return None;
+    };
+    remember(provider, found.clone());
     found
+}
+
+/// `security`'s exit code when there's no such item (errSecItemNotFound).
+const ITEM_NOT_FOUND: i32 = 44;
+
+fn remember(provider: &str, key: Option<String>) {
+    CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).insert(provider.to_string(), key);
 }
 
 /// Whether `provider` has a key, without reading it into a string the caller keeps.
@@ -50,9 +73,12 @@ pub fn has(provider: &str) -> bool {
 /// Save (or, with an empty `key`, remove) the key for `provider`.
 pub fn set(provider: &str, key: &str) -> Result<(), String> {
     let key = key.trim();
-    CACHE.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(HashMap::new).remove(provider);
     if key.is_empty() {
-        let _ = Command::new(SECURITY).args(["delete-generic-password", "-s", SERVICE, "-a", provider]).output();
+        let out = Command::new(SECURITY).args(["delete-generic-password", "-s", SERVICE, "-a", provider]).output().map_err(|e| format!("Couldn't reach the Keychain: {e}"))?;
+        if !out.status.success() && out.status.code() != Some(ITEM_NOT_FOUND) {
+            return Err(format!("The Keychain kept the key: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        remember(provider, None);
         return Ok(());
     }
     if key.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
@@ -75,6 +101,7 @@ pub fn set(provider: &str, key: &str) -> Result<(), String> {
     if !out.status.success() || err.contains("error") {
         return Err(format!("The Keychain refused the key: {}", err.trim()));
     }
+    remember(provider, Some(key.to_string()));
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 //! User settings, persisted as JSON in Glide's support folder.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// How visibly Glide moves: the pause before each action that shows where it will land.
@@ -51,6 +52,33 @@ pub struct Settings {
     /// End a turn soon after a pause that sounds finished (Smart Turn), instead of waiting the
     /// learned pause. Off: the model is still asked, and what it says only traced.
     pub smart_turn: bool,
+    /// The model and effort last used on each other provider, so switching back to one picks
+    /// up where it was (Claude on low effort after a spell on Codex at medium).
+    pub remembered: BTreeMap<String, Choice>,
+}
+
+/// A provider's model and effort, as last picked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+impl Settings {
+    /// Switch to `provider`'s `model`: the provider left is remembered, and the effort is the
+    /// one last used on `provider` (its default the first time).
+    pub fn switch_to(&mut self, provider: &str, model: &str, default_effort: Option<&str>) {
+        if self.provider != provider {
+            let left = Choice { model: std::mem::take(&mut self.model), effort: self.effort.take() };
+            self.remembered.insert(std::mem::replace(&mut self.provider, provider.to_string()), left);
+            self.effort = match self.remembered.get(provider) {
+                Some(c) => c.effort.clone(),
+                None => default_effort.map(String::from),
+            };
+        }
+        self.model = model.to_string();
+    }
 }
 
 impl Default for Settings {
@@ -63,6 +91,7 @@ impl Default for Settings {
             confirm_countdown_ms: 4000,
             voice: true,
             smart_turn: false,
+            remembered: BTreeMap::new(),
         }
     }
 }
@@ -93,6 +122,21 @@ pub fn support_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_provider_keeps_its_own_model_and_effort() {
+        let mut s = Settings::default();
+        assert_eq!((s.provider.as_str(), s.effort.as_deref()), ("claude", Some("low")));
+        s.switch_to("codex", "gpt-6-luna", Some("medium"));
+        assert_eq!((s.model.as_str(), s.effort.as_deref()), ("gpt-6-luna", Some("medium")));
+        s.effort = Some("high".into());
+        s.switch_to("claude", "opus", Some("low"));
+        assert_eq!((s.model.as_str(), s.effort.as_deref()), ("opus", Some("low")), "Claude's own effort, not Codex's");
+        s.switch_to("codex", "gpt-6-luna", Some("medium"));
+        assert_eq!(s.effort.as_deref(), Some("high"), "Codex as it was left");
+        s.switch_to("codex", "gpt-5.6-luna", Some("medium"));
+        assert_eq!((s.model.as_str(), s.effort.as_deref()), ("gpt-5.6-luna", Some("high")), "same provider: only the model changes");
+    }
 
     #[test]
     fn round_trips_and_fills_missing_fields() {

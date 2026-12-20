@@ -118,9 +118,15 @@ pub trait Provider: Send + Sync {
     fn models(&self) -> Vec<ModelInfo>;
     fn default_model(&self) -> String;
     /// Whether a model id that isn't in [`Provider::models`] may still be asked for (a router
-    /// with hundreds of models, a local server the user pulls models into).
+    /// with hundreds of models, a local server the user pulls models into): the Model sheet then
+    /// offers a field for one.
     fn accepts_any_model(&self) -> bool {
         false
+    }
+    /// Whether this provider can run `id`. Settings may still name the last provider's model
+    /// (Claude's "sonnet" after a switch to Ollama); that must not reach this one.
+    fn accepts_model(&self, id: &str) -> bool {
+        self.models().iter().any(|m| m.id == id)
     }
     /// Reasoning efforts this provider understands, lowest first (empty: no such setting).
     fn efforts(&self) -> &'static [&'static str] {
@@ -136,7 +142,7 @@ pub trait Provider: Send + Sync {
     /// Whether an error from this provider means sign-in (or the key) is the problem.
     fn is_sign_in_problem(&self, error: &str) -> bool {
         let e = error.to_lowercase();
-        ["not logged in", "/login", "invalid api key", "incorrect api key", "authentication", "unauthorized", "oauth token", "sign in", "log in"]
+        ["not logged in", "/login", "invalid api key", "incorrect api key", "authentication", "unauthorized", "oauth token"]
             .iter()
             .any(|k| e.contains(k))
     }
@@ -144,6 +150,11 @@ pub trait Provider: Send + Sync {
     /// search); `None` for tools the feed shouldn't mention.
     fn tool_note(&self, _tool: &str) -> Option<&'static str> {
         None
+    }
+    /// Whether this provider takes `effort`: one of `efforts`, or (overridden) others it knows
+    /// but doesn't offer in the Model sheet.
+    fn accepts_effort(&self, effort: &str) -> bool {
+        self.efforts().contains(&effort)
     }
     fn start(&self, spec: SessionSpec) -> Result<Started, String>;
 }
@@ -153,18 +164,42 @@ pub trait Provider: Send + Sync {
 /// provider's model right after a switch).
 pub fn resolve_model(p: &dyn Provider, wanted: &str) -> String {
     let wanted = wanted.trim();
-    if !wanted.is_empty() && (p.accepts_any_model() || p.models().iter().any(|m| m.id == wanted)) {
-        wanted.to_string()
-    } else {
-        p.default_model()
+    if wanted.is_empty() || p.accepts_model(wanted) {
+        return if wanted.is_empty() { p.default_model() } else { wanted.to_string() };
+    }
+    let fallback = p.default_model();
+    eprintln!("glide: {} has no model {wanted:?}; using {fallback}", p.label());
+    fallback
+}
+
+/// The effort a session should use: `None` when settings ask for none or the provider has no
+/// such setting, the provider's default for one it doesn't know (the last provider's).
+pub fn resolve_effort(p: &dyn Provider, wanted: Option<&str>) -> Option<String> {
+    match wanted {
+        None => None,
+        Some(w) if p.accepts_effort(w) => Some(w.to_string()),
+        Some(w) => {
+            let fallback = p.default_effort().map(String::from);
+            if !p.efforts().is_empty() {
+                eprintln!("glide: {} has no effort {w:?}; using {}", p.label(), fallback.as_deref().unwrap_or("none"));
+            }
+            fallback
+        }
     }
 }
 
-/// The effort a session should use: `None` for providers without one, the provider's default
-/// for one it doesn't know.
-pub fn resolve_effort(p: &dyn Provider, wanted: Option<&str>) -> Option<String> {
-    match wanted {
-        Some(w) if p.efforts().contains(&w) => Some(w.to_string()),
-        _ => p.default_effort().map(String::from),
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+
+    #[test]
+    fn a_switch_drops_the_last_providers_model_and_effort() {
+        let claude = crate::by_id("claude").unwrap();
+        assert_eq!(resolve_model(&*claude, "sonnet"), "sonnet");
+        assert_eq!(resolve_model(&*claude, "gpt-6-luna"), claude.default_model());
+        assert_eq!(resolve_model(&*claude, ""), claude.default_model());
+        assert_eq!(resolve_effort(&*claude, Some("high")).as_deref(), Some("high"));
+        assert_eq!(resolve_effort(&*claude, Some("xhigh-unknown")).as_deref(), claude.default_effort());
+        assert_eq!(resolve_effort(&*claude, None), None);
     }
 }

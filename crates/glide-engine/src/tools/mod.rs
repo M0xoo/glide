@@ -5,7 +5,7 @@ mod guard;
 mod parse;
 mod plan;
 mod schema;
-mod talk;
+pub(crate) mod talk;
 mod watch;
 
 pub use desk::{picture_of, press_keys, screen_now};

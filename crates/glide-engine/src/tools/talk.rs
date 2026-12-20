@@ -64,8 +64,13 @@ pub fn confirm(inner: &Inner, args: &Value) -> ToolOutput {
     ToolOutput::text(go_ahead(inner, action, args["details"].as_str(), risk).for_agent())
 }
 
+/// The open confirmation's countdown was held (the user's hands moved meanwhile).
+fn held(inner: &Inner) -> bool {
+    inner.read(|s| s.review.as_ref().is_some_and(|r| matches!(r.review.kind, ReviewKind::Confirm { auto_approve_at_ms: None, .. })))
+}
+
 /// Ask the user before `action` and wait: "normal" risk goes ahead after the countdown unless
-/// they cancel; "high" waits for an explicit yes.
+/// they cancel or put their hands on the mouse or keys (then it waits for a click); "high" waits for an explicit yes.
 pub fn go_ahead(inner: &Inner, action: &str, details: Option<&str>, risk: Risk) -> Verdict {
     let countdown = Duration::from_millis(inner.settings().confirm_countdown_ms);
     let auto_approve_at_ms = (risk == Risk::Normal).then(|| inner.now_ms() + countdown.as_millis() as u64);
@@ -73,6 +78,8 @@ pub fn go_ahead(inner: &Inner, action: &str, details: Option<&str>, risk: Risk) 
     wait_for_user(inner, kind, action, details, |rx| match risk {
         Risk::Normal => match rx.recv_timeout(countdown) {
             Ok(v) => v,
+            // The user took the mouse or keys meanwhile: it waits for their click.
+            Err(RecvTimeoutError::Timeout) if held(inner) => rx.recv_timeout(HIGH_RISK_WAIT).unwrap_or(Verdict::TimedOut),
             Err(RecvTimeoutError::Timeout) => Verdict::Approved,
             Err(RecvTimeoutError::Disconnected) => Verdict::Denied,
         },

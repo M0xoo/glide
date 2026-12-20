@@ -46,6 +46,8 @@ pub struct State {
     /// Voice input as shown, the words so far, and how the mic was opened.
     pub voice: VoiceView,
     pub transcript: Transcript,
+    /// Who heard the words about to be sent ([`glide_voice::VoiceEvent::Source`]).
+    pub heard_by: Option<String>,
     /// The recognizer's utterance the transcript belongs to.
     pub utt: Option<u64>,
     /// Hands-free: a turn that ended and is settling its last words before it's sent, while
@@ -224,6 +226,8 @@ pub struct Heard {
     pub alts: Vec<String>,
     /// What Glide corrected, as (heard, meant).
     pub fixes: Vec<(String, String)>,
+    /// Who heard it, when it isn't simply Apple ("claude, 57 ms").
+    pub by: Option<String>,
     /// The text it became (what goes to the router).
     pub text: String,
     /// When (engine clock).

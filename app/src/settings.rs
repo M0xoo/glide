@@ -538,7 +538,7 @@ pub fn preview_rows() -> Vec<Row> {
         resolved: None,
     };
     vec![
-        row("claude", "Claude", Access::Subscription, true, "Runs on your Claude subscription through Claude Code.", vec![m("haiku", "Haiku", "fastest"), m("sonnet", "Sonnet", "balanced"), m("opus", "Opus", "smartest")], &["low", "medium", "high"], false),
+        row("claude", "Claude", Access::Subscription, true, "Runs on your Claude subscription through Claude Code, which also hears what you say: while you talk, the sound goes to Anthropic to be written down.", vec![m("haiku", "Haiku", "fastest"), m("sonnet", "Sonnet", "balanced"), m("opus", "Opus", "smartest")], &["low", "medium", "high"], false),
         row("codex", "Codex", Access::Subscription, true, "Runs on your ChatGPT plan through the Codex CLI.", vec![m("gpt-6-luna", "GPT-6 Luna", "fastest"), m("gpt-5.6-luna", "GPT-5.6 Luna", "smarter")], &["medium", "high", "xhigh", "max"], false),
         row("gemini", "Gemini", Access::Subscription, false, "Gemini CLI isn't installed. Install it with `npm install -g @google/gemini-cli`, run `gemini` once to sign in, then reopen Glide.", vec![], &[], false),
         row("openai", "OpenAI", Access::ApiKey { get_key_url: "https://platform.openai.com/api-keys" }, false, "Add your OpenAI API key to use it.", vec![], &[], false),

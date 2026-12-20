@@ -30,6 +30,8 @@ const SUMMARY_CHARS: usize = 12_000;
 const ALERT_CHARS: usize = 1_500;
 /// How the agent waits for a watch: not by waiting or looking (that's what the watch is for).
 const WAIT_FOR_IT: &str = "Don't wait, sleep or take screenshots for it: do other work, or end your turn now (tell the user what you're watching for) and the result comes to you as a new message.";
+/// How long the watched window's corners show when a watch starts.
+const MARK_MS: u64 = 3_000;
 /// Watches whose frames are kept on disk (the older ones' are deleted).
 const KEEP_WATCHES: usize = 5;
 
@@ -169,6 +171,12 @@ pub fn watch(inner: &Arc<Inner>, args: &Value) -> ToolOutput {
             let _ = ready.send(result.as_ref().map(|_| String::new()).map_err(Clone::clone));
         }
         inner.watches.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+        inner.update(|s| {
+            s.watching.retain(|w| w.id != id);
+            if s.stage.watched.as_ref().is_some_and(|w| w.id == id) {
+                s.stage.watched = None;
+            }
+        });
         let started = inner.read(|s| s.background.iter().any(|t| t.id == id));
         match result {
             Ok(out) => {
@@ -239,7 +247,7 @@ struct Run<'a> {
 }
 
 impl glide_watch::Watcher for &mut Run<'_> {
-    fn ready(&mut self, app: &str, title: &str) {
+    fn ready(&mut self, app: &str, title: &str, frame: glide_watch::Frame) {
         let what = name(app, title);
         let mut start = self.start.lock().unwrap_or_else(|p| p.into_inner());
         if *start == Start::Abandoned {
@@ -248,9 +256,17 @@ impl glide_watch::Watcher for &mut Run<'_> {
         *start = Start::Started;
         // Listed before the agent hears back, so a watch that ends at once still reports.
         let id = self.id;
+        let now = self.inner.now_ms();
+        let watching = glide_core::Watching { id, app: app.to_string(), what: waits_for(self.plan), started_ms: now, elapsed_s: 0 };
         self.inner.update(|s| {
             s.background.push(BgTask { id, title: format!("Watching {what}"), status: BgStatus::Running, result: None, delivered: false });
             s.feed.push(FeedKind::Notice, format!("Watching {what}"));
+            s.watching.push(watching);
+            // Its corners, for a moment: which window it is.
+            if frame.w > 0.0 && frame.h > 0.0 {
+                let rect = Rect::new(frame.x, frame.y, frame.w, frame.h);
+                s.stage.watched = Some(glide_core::Annotation { id, rect, label: String::new(), until_ms: now + MARK_MS });
+            }
         });
         if let Some(r) = self.ready.take() {
             let _ = r.send(Ok(what));
@@ -319,6 +335,28 @@ fn name(app: &str, title: &str) -> String {
     }
 }
 
+/// What a watch waits for, as the rest of “Watching Chrome …” (the panel's tooltip).
+fn waits_for(plan: &Plan) -> String {
+    let u = &plan.until;
+    let first = |v: &[String]| v.first().map(|s| s.trim().trim_end_matches('.').to_string());
+    let more = |n: usize| if n > 1 { format!(" (or {} more)", n - 1) } else { String::new() };
+    let n = u.looks.len() + u.text.len() + u.gone.len() + u.said.len() + usize::from(u.still_ms.is_some());
+    let what = if let Some(l) = first(&u.looks) {
+        format!("for {l}")
+    } else if let Some(t) = first(&u.text) {
+        format!("for “{t}” to show")
+    } else if let Some(g) = first(&u.gone) {
+        format!("for “{g}” to go")
+    } else if let Some(w) = first(&u.said) {
+        format!("for someone to say “{w}”")
+    } else if let Some(ms) = u.still_ms {
+        format!("for it to hold still {} s", ms / 1000)
+    } else {
+        return "to sum it up".into();
+    };
+    format!("{what}{}", more(n))
+}
+
 /// What the agent is told when a watch ends.
 fn report(id: u64, plan: &Plan, out: &glide_watch::Outcome, ran: &[String]) -> String {
     let long = glide_watch::digest::clock(out.stats.ms);
@@ -368,7 +406,7 @@ fn record(inner: &Inner, id: u64, out: &glide_watch::Outcome) {
     );
 }
 
-fn stop(inner: &Inner, id: u64) -> ToolOutput {
+pub(crate) fn stop(inner: &Inner, id: u64) -> ToolOutput {
     match inner.watches.lock().unwrap_or_else(|p| p.into_inner()).get(&id) {
         Some(w) => {
             w.stop.store(true, Ordering::Relaxed);
@@ -444,6 +482,11 @@ mod tests {
         assert_eq!(p.max, Duration::from_secs(90));
         assert_eq!(plan(&json!({"duration_s": 99_999})).unwrap().max, Duration::from_secs(MAX_S));
         assert_eq!(plan(&json!({"until": {"text": ["a", "", "b"], "still_s": 5}})).unwrap().until.still_ms, Some(5_000));
+        let says = |v: Value| waits_for(&plan(&v).unwrap());
+        assert_eq!(says(json!({"until": {"looks": "the champion to die."}})), "for the champion to die");
+        assert_eq!(says(json!({"until": {"text": ["Final", "Full time"]}})), "for “Final” to show (or 1 more)");
+        assert_eq!(says(json!({"until": {"said": "goal"}})), "for someone to say “goal”");
+        assert_eq!(says(json!({"duration_s": 60})), "to sum it up");
         let looks = plan(&json!({"until": {"looks": "a kill in the kill feed"}})).unwrap();
         assert_eq!(looks.until.looks, vec!["a kill in the kill feed".to_string()]);
         assert!(!looks.summary && looks.max == Duration::from_secs(DEFAULT_UNTIL_S), "a look is a condition: an alert");

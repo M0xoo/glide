@@ -22,6 +22,7 @@ pub struct State {
     pub review: Option<PendingReview>,
     pub stage: Stage,
     pub background: Vec<BgTask>,
+    pub watching: Vec<glide_core::Watching>,
     pub gate: InterjectionGate,
     /// Notices for the agent, delivered with its next tool result.
     pub inbox: Vec<String>,
@@ -150,6 +151,7 @@ impl State {
             panel: self.panel,
             reply: self.reply.clone(),
             training: self.training.clone(),
+            watching: self.watching.clone(),
         }
     }
 

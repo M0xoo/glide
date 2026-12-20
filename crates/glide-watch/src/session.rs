@@ -112,8 +112,8 @@ pub struct Seen {
 
 /// Told what a watch sees as it goes.
 pub trait Watcher {
-    /// The capture started on this window.
-    fn ready(&mut self, _app: &str, _title: &str) {}
+    /// The capture started on this window, which was at `frame` (screen points).
+    fn ready(&mut self, _app: &str, _title: &str, _frame: Frame) {}
     /// The condition held: run what the agent asked for then.
     fn hit(&mut self, hit: &Hit, seen: &Seen) -> Next;
 }
@@ -340,7 +340,7 @@ fn follow(events: &mpsc::Receiver<Event>, spec: &Spec, stop: &AtomicBool, child:
             None => (None, Cause::Said),
             Some(event) => match event {
             Event::Ready { app, title, window, x, y, w, h, audio } => {
-                watcher.ready(&app, &title);
+                watcher.ready(&app, &title, Frame { x, y, w, h });
                 (out.app, out.title, out.stats.audio) = (app, title, audio);
                 (seen.window, seen.frame) = (window, Frame { x, y, w, h });
                 (None, Cause::Said)

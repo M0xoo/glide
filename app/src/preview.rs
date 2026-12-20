@@ -14,10 +14,10 @@ pub fn requested() -> Option<String> {
 
 pub fn run(which: &str) {
     if which == "stage" {
-        rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting), ("picked", scenes::stage_picked), ("picking", scenes::stage_picking), ("pick_hint", scenes::stage_pick_hint), ("pick_asked", scenes::stage_pick_asked), ("cursor", scenes::stage_cursor)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
+        rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting), ("picked", scenes::stage_picked), ("picking", scenes::stage_picking), ("pick_hint", scenes::stage_pick_hint), ("pick_asked", scenes::stage_pick_asked), ("cursor", scenes::stage_cursor), ("watching", scenes::stage_watching)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
     } else {
         rune::run(AppSpec {
-            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("answer", scenes::answer), ("long_answer", scenes::long_answer), ("update", scenes::update), ("paused", scenes::paused), ("setup", scenes::setup), ("answer_top", scenes::answer_top), ("ask_top", scenes::ask_top), ("picked", scenes::picked), ("training", scenes::training)],
+            scenes: &[("idle", scenes::idle), ("working", scenes::working), ("typing", scenes::typing), ("working_voice", scenes::working_voice), ("listening", scenes::listening), ("speaking", scenes::speaking), ("talking", scenes::talking), ("review", scenes::review), ("ask", scenes::ask), ("answer", scenes::answer), ("long_answer", scenes::long_answer), ("update", scenes::update), ("paused", scenes::paused), ("setup", scenes::setup), ("answer_top", scenes::answer_top), ("ask_top", scenes::ask_top), ("picked", scenes::picked), ("training", scenes::training), ("watching", scenes::watching), ("watching_tip", scenes::watching_tip)],
             ..AppSpec::new("panel", (360.0, 520.0), || Panel::new(None), panel_view)
         });
     }

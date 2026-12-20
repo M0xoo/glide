@@ -8,6 +8,7 @@ mod plan;
 mod schema;
 pub(crate) mod talk;
 mod watch;
+pub(crate) use watch::stop as stop_watch;
 
 pub use desk::{picture_of, press_keys, screen_now};
 

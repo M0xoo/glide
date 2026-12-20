@@ -26,11 +26,13 @@ pub struct Panel {
     pub focused: bool,
     /// The user is picking something on screen (`crate::picker`); mirrored for the button.
     pub picking: bool,
+    /// The watch whose tip is open (a click on its chip's time).
+    pub watch_tip: Option<u64>,
 }
 
 impl Panel {
     pub fn new(engine: Option<Engine>) -> Self {
-        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false }
+        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false, watch_tip: None }
     }
 
     /// Run `f` against the engine if there is one.
@@ -138,6 +140,7 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
         .pr(7.0)
         .py(7.0)
         .child(controls::status_dot(s))
+        .children(controls::watch_chip(s))
         .children(controls::picked_chip(s))
         .child(composer::view(s))
         .children(controls::view(s));
@@ -145,11 +148,15 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
     // parked near the top of the screen (crate::dock).
     let below = crate::dock::card_below();
     let (above, under) = if below { (None, card(s, below)) } else { (card(s, below), None) };
+    let tip = controls::watch_tip(s);
+    let (tip_above, tip_under) = if below { (None, tip) } else { (tip, None) };
     col()
         .key("panel")
         .w_full()
         .children(above)
+        .children(tip_above)
         .child(line)
+        .children(tip_under)
         .children(under)
         .radius(size::PANEL_RADIUS)
         .continuous_corners()

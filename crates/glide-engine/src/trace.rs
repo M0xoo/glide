@@ -71,6 +71,11 @@ impl Trace {
         self.write(json!({ "kind": "keys", "stage": stage, "panel_has_keys": panel_has_keys, "on_glide": on_glide, "who": whereabouts }));
     }
 
+    /// An `act` call's actions run as the model wrote them: how many, and why it stopped early.
+    pub fn early(&self, ran: usize, held: Option<&str>) {
+        self.write(json!({ "kind": "early", "ran": ran, "held": held }));
+    }
+
     pub fn error(&self, message: &str) {
         self.write(json!({ "kind": "error", "message": message }));
     }

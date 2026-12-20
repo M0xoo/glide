@@ -82,6 +82,11 @@ pub trait Desktop: Send + Sync {
         std::thread::sleep(max);
         max
     }
+    /// Names of the apps installed, for opening one at once ("open Chrome"). None known: every
+    /// request goes to the agent.
+    fn app_names(&self) -> Vec<String> {
+        vec![]
+    }
     /// The app in front and its window's title, cheaply (no tree walk).
     fn front(&self) -> Option<(String, Option<String>)> {
         None

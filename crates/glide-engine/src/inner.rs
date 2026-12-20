@@ -29,6 +29,11 @@ pub struct Inner {
     pub learned: Mutex<glide_core::learn::Learned>,
     /// How names the recognizer doesn't know come out of it (`heard-names.tsv`).
     pub heard_names: Mutex<glide_core::soundalike::Heard>,
+    /// An `act` call being run as the model writes it.
+    pub early: Mutex<Option<crate::tools::Early>>,
+    /// The app and window in front when the model last saw the screen (a tool result, a
+    /// request): an action written since is stale if they changed.
+    pub seen_front: Mutex<Option<(String, Option<String>)>>,
     /// Set by [`crate::Engine::shutdown`]: the background loops end.
     pub closed: std::sync::atomic::AtomicBool,
     /// Running watches (`watch` tool), by id: set one's flag to stop it.
@@ -98,6 +103,8 @@ impl Inner {
             outbox: Mutex::new(None),
             learned: Mutex::new(learned),
             heard_names: Mutex::new(heard_names),
+            early: Mutex::default(),
+            seen_front: Mutex::default(),
             closed: std::sync::atomic::AtomicBool::new(false),
             watches: Mutex::default(),
             clock: Instant::now(),

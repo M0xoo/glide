@@ -8,5 +8,7 @@ pub mod apps;
 pub mod desktop;
 pub mod files;
 pub mod render;
+pub mod speaker;
 
 pub use desktop::{Latency, SimDesktop};
+pub use speaker::Speaker;

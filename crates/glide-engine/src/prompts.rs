@@ -118,6 +118,21 @@ pub fn opened_for_user(said: &str, app: &str) -> String {
     format!("[Meanwhile] The user said “{said}” and Glide opened {app} for them (done; nothing more to do for it).")
 }
 
+/// The first part of what the user is still saying.
+pub fn head_start(part: &str) -> String {
+    format!("{part}\n\n(They are still talking: this is only the first part of their request, and the rest follows in a moment. Do just this part now, in one `act` if you can, then stop: no other tool, nothing to tell them.)")
+}
+
+/// The whole of a request whose first part the agent already has.
+pub fn whole_request(whole: &str, part: &str) -> String {
+    format!("{whole}\n\n(Their whole request. You already have its first part, “{part}”: don't do that again, go on with the rest. If these words say it differently, go by these.)")
+}
+
+/// An app Glide opened, on the first words of what the user then went on to say (`heard`), while the user was still saying the request that comes with this.
+pub fn opened_as_they_spoke(app: &str, heard: &str) -> String {
+    format!("[Meanwhile] Glide opened {app} as soon as it heard “{heard}”, while they were still saying this. Go by their whole request: {app} may be all that part needed, or not what they meant.")
+}
+
 /// What's in front when a request comes in.
 pub fn in_front(app: &str, window: Option<&str>) -> String {
     match window {

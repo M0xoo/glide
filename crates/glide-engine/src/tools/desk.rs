@@ -209,6 +209,18 @@ pub fn open_app_now(inner: &Inner, app: &str) -> Result<String, String> {
     if report.failed || !report.ran_any { Err(text) } else { Ok(text) }
 }
 
+/// [`open_app_now`] while the user goes on talking: it's what they just asked for, so it doesn't
+/// wait for them to finish.
+pub fn open_app_talking(inner: &Inner, app: &str) -> Result<String, String> {
+    if inner.read(|s| s.is_paused()) {
+        return Err("Paused by the user.".into());
+    }
+    inner.update(|s| s.stage.driving = true);
+    let report = run_batch(inner, &[Action::OpenApp { name: app.to_string() }], 0, State::is_paused);
+    let text = report.lines.join("\n");
+    if report.failed || !report.ran_any { Err(text) } else { Ok(text) }
+}
+
 /// Runs actions the way `act` does: not while the user has taken over, deletions asked about
 /// first, held while the user is talking or just said something. Puts the phase back as it
 /// was, so a watch's script run while the agent is idle leaves it idle.

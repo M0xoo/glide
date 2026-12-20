@@ -51,9 +51,10 @@ pub fn restart(inner: &Arc<Inner>) {
 }
 
 /// Kill the session in use, ending the task it was on.
-fn end_session(inner: &Arc<Inner>) {
+pub(crate) fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
-    inner.update(|s| (s.stopping, s.turn_on) = (false, false)); // Its end won't come any more.
+    // Its end won't come any more, and the next session never saw what this one was given.
+    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None));
     if let Some(old) = old {
         old.session.kill();
         // A task the old session was on ends here: its turn end never comes (the pump drops
@@ -157,7 +158,7 @@ fn pump(inner: &Arc<Inner>, events: &Receiver<AgentEvent>, generation: u64) {
     }
 }
 
-fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
+pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
     match ev {
         // `model` stays the one picked in settings (the provider may report a dated id for it).
         AgentEvent::Ready { .. } => inner.update(|s| s.provider.ready = true),
@@ -215,11 +216,16 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
+                // The first part went to the session that's gone: the next gets the whole.
+                if crate::headstart::under_way(s) {
+                    s.head = None;
+                }
                 if !matches!(s.phase, Phase::Offline { .. }) {
                     s.phase = Phase::Idle;
                     s.feed.push(FeedKind::Notice, "The agent session ended; it restarts with your next request.");
                 }
             });
+            crate::route::send_rest(inner);
         }
     }
 }
@@ -251,12 +257,20 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         // the inbox for the next tool result, and there was none: it goes out now, with any
         // other notes, rather than when the user next speaks.
         let waiting = s.inbox.iter().any(|n| n.starts_with(prompts::BACKGROUND_NOTICE));
+        // The whole of a request it had the first part of goes next, and the notes with it.
+        if s.rest.is_some() && s.phase == Phase::Idle {
+            return Err(());
+        }
         if s.phase != Phase::Idle || !waiting || session.is_none() {
-            return None;
+            return Ok(None);
         }
         s.phase = Phase::Thinking;
-        Some(std::mem::take(&mut s.inbox).join("\n"))
+        Ok(Some(std::mem::take(&mut s.inbox).join("\n")))
     });
+    let Ok(results) = results else {
+        crate::route::send_rest(inner);
+        return;
+    };
     if let (Some(message), Some(session)) = (results, session) {
         let sender = inner.clone();
         inner.queue_send(move || crate::route::current_session(&sender, session).send(&message));

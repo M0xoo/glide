@@ -12,7 +12,7 @@ pub(crate) mod talk;
 mod watch;
 pub(crate) use watch::stop as stop_watch;
 
-pub use desk::{open_app_now, picture_of, press_keys, screen_now};
+pub use desk::{open_app_now, open_app_talking, picture_of, press_keys, screen_now};
 pub use early::{clear as clear_early, more as early_more, start as early_start, Early};
 
 use crate::inner::Inner;

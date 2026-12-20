@@ -107,6 +107,37 @@ fn a_softly_said_ending_reaches_the_agent() {
     assert!(ok, "words were lost or the request was split: {texts:?}");
 }
 
+/// "Open Calculator and…": the app opens while the user is still saying the rest, and the agent
+/// still gets every word, once, with a note that the app is open.
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn the_app_opens_while_the_rest_is_said() {
+    const SAID: &str = "Open Calculator and work out twelve times twelve, then copy the result.";
+    let clip = glide_e2e::fixtures::speech("head-calc", "Samantha", SAID);
+    let said_ms = glide_e2e::fixtures::duration_ms(&clip);
+    let g = GlideApp::launch("head-start", &[("GLIDE_VOICE_INJECT", format!("{}@1.0", clip.display())), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
+    let done = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
+    assert!(done.is_some(), "the recording never finished playing");
+    wait_for(Duration::from_secs(10), || (!g.requests().is_empty()).then_some(()));
+    std::thread::sleep(Duration::from_secs(3));
+    let start = g.voice_events().iter().find(|e| e.kind() == "injecting").map(|e| e.t()).unwrap_or(0);
+    let trace: Vec<serde_json::Value> =
+        std::fs::read_to_string(g.dir().join("trace.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let opened = trace.iter().find(|e| e["kind"] == "tool" && e["name"] == "open_app_now").and_then(|e| e["t"].as_u64());
+    let open_ms = opened.map(|t| t as i64 - start as i64);
+    let sent = g.sent_to_claude();
+    let sent_ms = sent.first().map(|(t, _)| *t as i64 - start as i64);
+    let raw = std::fs::read_to_string(g.dir().join("claude.jsonl")).unwrap_or_default();
+    let texts: Vec<String> = sent.into_iter().map(|(_, t)| t).collect();
+    let w = wer("Open Calculator and work out 12 times 12, then copy the result.", &texts.join(" ").replace("workout", "work out"));
+    let told = raw.contains("Glide opened Calculator as soon as it heard");
+    // Opened before the user finished talking, every word sent once, and the agent told.
+    let ok = open_ms.is_some_and(|ms| ms < said_ms as i64) && texts.len() == 1 && w <= 0.15 && told;
+    record("app: the app opens while the rest is said", ok, json!({ "sent": texts, "wer": w, "said_ms": said_ms, "open_ms": open_ms, "sent_ms": sent_ms, "told": told }));
+    println!("head start: said {said_ms} ms, Calculator open at {open_ms:?} ms, sent at {sent_ms:?} ms: {texts:?} wer {w:.2} told {told}");
+    assert!(ok, "opened at {open_ms:?} of {said_ms} ms; sent {texts:?}; told {told}");
+}
+
 #[test]
 #[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
 fn a_pause_mid_request_keeps_it_whole() {

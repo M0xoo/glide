@@ -462,3 +462,104 @@ fn the_agent_hears_what_was_opened_for_the_user() {
     run.record(passed, json!({ "reply": reply }));
     assert!(passed, "reply {reply:?}");
 }
+
+/// Engine clock: now, as the trace writes it.
+fn trace_now(run: &Run) -> u64 {
+    run.events().last().and_then(|e| e["t"].as_u64()).unwrap_or(0)
+}
+
+/// Says `words` to Glide at a normal pace and waits until it's done. Times are from the moment
+/// the user starts talking: `app_up_ms` (the app named is in front), `done_ms`, and `talk_ms`
+/// (how long they talked). `GLIDE_HEAD_START=0` for the numbers without head starts.
+fn spoken(case: &str, desk: SimDesktop, words: &str, app: Option<&str>, good: impl Fn(&Run) -> (bool, Value)) {
+    let run = Run::start(case, desk);
+    let (speaker, events) = glide_sim::Speaker::new();
+    run.engine.listen_to(speaker.clone(), events);
+    run.until(Duration::from_secs(5), |s| s.voice.hands_free).expect("not listening");
+    // The agent just started: as in real use, the user talks to one that has been up a while.
+    std::thread::sleep(Duration::from_secs(6));
+    let started = Instant::now();
+    let up = std::sync::Mutex::new(None);
+    let (mut phase, mut done) = (Phase::Idle, 0);
+    std::thread::scope(|sc| {
+        let talk = sc.spawn(|| speaker.say(words));
+        if let Some(app) = app {
+            while started.elapsed() < TASK_MAX {
+                if run.desk.front_app().as_deref() == Some(app) {
+                    *up.lock().unwrap() = Some(started.elapsed().as_millis() as u64);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // Sent once: every word the user said goes to the agent or is done by Glide.
+        while !run.events().iter().any(|e| e["kind"] == "submit") && started.elapsed() < TASK_MAX {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        phase = run.finish(no);
+        done = started.elapsed().as_millis() as u64 - 1_500;
+        talk.join().unwrap();
+    });
+    let (ok, mut m) = good(&run);
+    let head: Vec<Value> = run.events().iter().filter(|e| e["kind"] == "voice" && e["event"] == "head").map(|e| e["text"].clone()).collect();
+    let talk_ms = (words.split_whitespace().filter(|w| *w != "…").count() as f64 / 2.6 * 1000.0) as u64 + 1000 * words.matches('…').count() as u64;
+    m.as_object_mut().unwrap().extend(
+        json!({ "app_up_ms": *up.lock().unwrap(), "done_ms": done, "talk_ms": talk_ms, "head": head, "ended": trace_now(&run) }).as_object().unwrap().clone(),
+    );
+    let passed = ok && phase == Phase::Idle;
+    run.record(passed, m.clone());
+    assert!(passed, "{phase:?} {m}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_open_an_app() {
+    spoken("say-open", SimDesktop::default(), "Open Calculator.", Some("Calculator"), |_| (true, json!({})));
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_open_then_write() {
+    spoken("say-open-write", SimDesktop::default(), "Open TextEdit and write buy oat milk and eggs for the weekend", Some("TextEdit"), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default();
+        (t.to_lowercase().contains("buy oat milk and eggs for the weekend") && t.to_lowercase().matches("oat milk").count() == 1, json!({ "text": t }))
+    });
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_open_pause_then_sum() {
+    spoken("say-pause-sum", SimDesktop::default(), "Open Calculator and … … work out 128 times 46", Some("Calculator"), |r| {
+        let t = r.desk.state_of("Calculator").unwrap_or_default();
+        (t.replace(',', "").contains("5888"), json!({ "shows": t }))
+    });
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_go_somewhere_then_act() {
+    spoken("say-folder", SimDesktop::default(), "Go to the Documents folder and create a new folder in there called Invoices 2026 please", None, |r| {
+        let files = r.desk.files();
+        let made = files.is_folder("~/Documents/Invoices 2026");
+        (made, json!({ "made": made }))
+    });
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_go_to_a_site_then_read() {
+    let words = "Go to my Gmail and open the email from Sarah about lunch and tell me what time she wants to meet";
+    spoken("say-gmail", SimDesktop::default(), words, Some("Google Chrome"), |r| {
+        let (reply, open) = (r.reply(), r.desk.state_of("Google Chrome").unwrap_or_default());
+        (reply.contains("12:45") && open.contains("Lunch"), json!({ "reply": reply, "open": open }))
+    });
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_change_of_mind() {
+    spoken("say-change", SimDesktop::default(), "Open Calculator, no, sorry, open TextEdit and write good morning Sarah", Some("TextEdit"), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default();
+        (t.to_lowercase().contains("good morning sarah"), json!({ "text": t }))
+    });
+}

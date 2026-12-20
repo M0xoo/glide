@@ -14,12 +14,13 @@
 //! Quiet by design: the words show only in the panel's own input as they come; nothing is
 //! echoed on the stage, and there's no "listening…/sent" chatter. The panel's dot is the meter.
 
+use crate::headstart;
 use crate::inner::Inner;
 use crate::route;
 use crate::state::{PendingPause, State, Talk};
 use glide_core::{FeedKind, VoiceState};
 use glide_voice::apple::AppleSpeech;
-use glide_voice::{Mic, VoiceEvent};
+use glide_voice::{Mic, Recognizer, VoiceEvent};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,15 +51,18 @@ pub fn start(inner: &Arc<Inner>) {
         return;
     }
     match AppleSpeech::spawn() {
-        Ok((rec, events)) => {
-            let _ = inner.voice.set(Arc::new(rec));
-            let pump = inner.clone();
-            std::thread::Builder::new().name("glide-voice-events".into()).spawn(move || run(&pump, &events)).expect("spawn voice pump");
-            let ticker = inner.clone();
-            std::thread::Builder::new().name("glide-voice-endpoint".into()).spawn(move || endpoint(&ticker)).expect("spawn voice endpoint");
-        }
+        Ok((rec, events)) => listen_to(inner, Arc::new(rec), events),
         Err(e) => inner.update(|s| s.voice.state = VoiceState::Unavailable(e)),
     }
+}
+
+/// Hear the user through `rec`, whose events arrive on `events`.
+pub(crate) fn listen_to(inner: &Arc<Inner>, rec: Arc<dyn Recognizer>, events: Receiver<VoiceEvent>) {
+    let _ = inner.voice.set(rec);
+    let pump = inner.clone();
+    std::thread::Builder::new().name("glide-voice-events".into()).spawn(move || run(&pump, &events)).expect("spawn voice pump");
+    let ticker = inner.clone();
+    std::thread::Builder::new().name("glide-voice-endpoint".into()).spawn(move || endpoint(&ticker)).expect("spawn voice endpoint");
 }
 
 /// The push-to-talk key went down or up.
@@ -201,7 +205,7 @@ pub(crate) fn turns_in_flight(s: &State) -> u8 {
 /// Hold a screen action while the user talks, so their words land first (up to a few seconds).
 pub fn wait_until_quiet(inner: &Inner) {
     let started = std::time::Instant::now();
-    while inner.read(|s| user_talking(s, inner.now_ms())) && started.elapsed() < MAX_HOLD {
+    while inner.read(|s| user_talking(s, inner.now_ms()) && !headstart::under_way(s)) && started.elapsed() < MAX_HOLD {
         std::thread::sleep(Duration::from_millis(40));
     }
 }
@@ -270,12 +274,18 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
         }
         VoiceEvent::Listening { u } => inner.update(|s| s.utt = Some(u)),
         // Words of the live utterance show as they come; a closed turn's last words join it.
-        VoiceEvent::Partial { u, text, .. } => inner.update(|s| {
+        VoiceEvent::Partial { u, text, .. } => {
+            inner.update(|s| {
             let before = word_count(&s.transcript.text());
             words(s, u, &text, false);
             still_talking(s, u, before, now);
-        }),
-        VoiceEvent::Final { u, text, alts, .. } => inner.update(|s| settled(s, u, &text, &alts)),
+            });
+            headstart::on_words(inner);
+        }
+        VoiceEvent::Final { u, text, alts, .. } => {
+            inner.update(|s| settled(s, u, &text, &alts));
+            headstart::on_words(inner);
+        }
         // What the end-of-turn model said about the pause it was asked about. Traced whether or
         // not it's used (Settings::smart_turn), to measure it on the user's own speech.
         VoiceEvent::Turn { p } => {
@@ -305,6 +315,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
                 s.voice.level = 0.0;
                 after_utterance(s)
             });
+            headstart::over(inner);
             if again {
                 restart(inner);
             }
@@ -325,11 +336,15 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             s.voice.mic_blocked |= permission;
             s.feed.push(FeedKind::Error, message);
             });
+            headstart::over(inner);
         }
-        VoiceEvent::Exited => inner.update(|s| {
-            s.talk = Talk::Idle;
-            s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
-        }),
+        VoiceEvent::Exited => {
+            inner.update(|s| {
+                s.talk = Talk::Idle;
+                s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
+            });
+            headstart::over(inner);
+        }
         VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
     }
 }
@@ -503,9 +518,11 @@ fn turn_settled(inner: &Arc<Inner>) {
     if !crate::training::heard(inner, &readings) {
         let text = understood(inner, &readings, arrows);
         if worth_sending(&text, true, arrows) {
+            headstart::ready(inner);
             route::submit(inner, &text);
         }
     }
+    headstart::over(inner);
     // Cleared only now, so an action held for the speaker resumes once the words are noted.
     inner.update(|s| s.closing = Default::default());
 }
@@ -522,9 +539,11 @@ fn finished(inner: &Arc<Inner>) {
     if !crate::training::heard(inner, &readings) {
         let text = understood(inner, &readings, arrows);
         if worth_sending(&text, hands_free, arrows) {
+            headstart::ready(inner);
             route::submit(inner, &text);
         }
     }
+    headstart::over(inner);
     let again = inner.update(|s| {
         s.voice.text.clear();
         s.voice.level = 0.0;
@@ -541,13 +560,27 @@ fn finished(inner: &Arc<Inner>) {
 /// joined back. Mid-game, a short reading that isn't a direction gives way to one of the
 /// others that is ("Dow now" → "Down.").
 fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> String {
-    let Some(first) = readings.first().filter(|t| !t.trim().is_empty()) else { return String::new() };
+    let (text, heard) = corrected(inner, readings, arrows_in_play, true);
+    if heard.is_some() {
+        inner.update_quiet(|s| {
+            s.heard = heard;
+            false
+        });
+    }
+    text
+}
+
+/// [`understood`], noting nothing; `traced`: what it corrected goes in the trace (not for words
+/// still being said, read again with every partial).
+pub(crate) fn corrected(inner: &Inner, readings: &[String], arrows_in_play: bool, traced: bool) -> (String, Option<crate::state::Heard>) {
+    let trace = inner.trace.as_ref().filter(|_| traced);
+    let Some(first) = readings.first().filter(|t| !t.trim().is_empty()) else { return (String::new(), None) };
     if arrows_in_play {
         if let Some(arrow) = arrow_reading(readings) {
-            if let Some(t) = &inner.trace {
+            if let Some(t) = trace {
                 t.voice("understood", Some(&format!("{first} → {arrow}")), Some(1));
             }
-            return arrow.clone();
+            return (arrow.clone(), None);
         }
     }
     let apps = glide_desktop::apps::app_names();
@@ -560,18 +593,14 @@ fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> Strin
     // Names heard ahead of time (glide_core::soundalike): after the user's own, which win.
     vocab.add_learned(inner.heard_names.lock().unwrap_or_else(|p| p.into_inner()).pairs());
     let fixed = glide_core::vocab::correct(readings, &vocab);
-    if let Some(t) = &inner.trace {
+    if let Some(t) = trace {
         if fixed.text != *first {
             t.voice("understood", Some(&format!("{first} → {}", fixed.text)), Some(fixed.from as u64));
         }
     }
     let text = glide_core::join_names(&fixed.text, &apps);
     let heard = crate::state::Heard { first: first.clone(), alts: readings[1..].to_vec(), fixes: fixed.fixes, text: text.clone(), at_ms: inner.now_ms() };
-    inner.update_quiet(|s| {
-        s.heard = Some(heard);
-        false
-    });
-    text
+    (text, Some(heard))
 }
 
 /// Mid-game, the recognizer's other reading that is a direction, when its first is a few words
@@ -725,6 +754,7 @@ fn endpoint(inner: &Arc<Inner>) {
             }
             crate::learning::save_pauses(inner.support_dir.clone(), text);
         }
+        headstart::on_quiet(inner, now);
         let cut = heard;
         if let Some((text, quiet_ms)) = cut {
             if let Some(t) = &inner.trace {

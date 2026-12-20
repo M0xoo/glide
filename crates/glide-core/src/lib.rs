@@ -3,6 +3,7 @@
 
 pub mod arrows;
 pub mod background;
+pub mod chunk;
 pub mod feed;
 pub mod gate;
 pub mod geometry;

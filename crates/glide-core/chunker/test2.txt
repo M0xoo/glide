@@ -1,0 +1,220 @@
+g:Open Obsidian | d:and create a note called weekly review
+g:go to linear dot app | d:then assign the top ticket to me
+g:Launch Arc, | d:close all the other windows
+g:Open Maps. | d:Find a coffee shop near the office.
+g:switch to Discord | d:and mute the server
+g:Go to the Stripe dashboard | d:and then export last month's payments
+g:open Reminders | s:and add a reminder saying call the vet before noon
+g:open Pages | g:and open Numbers | d:then create a blank sheet
+g:go to ebay | d:search for vintage film cameras
+g:open the Downloads folder | d:find the newest PDF
+g:open Notion | d:duplicate the meeting template
+g:go to netflix dot com | d:play the show I was watching
+g:Open Slack, | d:send a message to the design channel
+g:Switch to Zoom. | d:Leave the meeting.
+g:go to Jira | g:then go to the sprint board | d:and move my ticket to done
+g:open Safari | d:search for trains to Edinburgh
+g:Open Mail | d:and archive everything older than a month
+g:go to the Twitch homepage, | d:click on the top stream
+g:open the Photos app | d:and make an album called Summer
+g:go to the Trello board | d:and add a card called fix login bug
+g:open Terminal | d:and then run the linter
+g:Open Activity Monitor | d:and tell me what is using the most memory
+g:go to the Etsy cart | d:and remove the lamp
+g:switch to Chrome | d:and reload the staging site
+g:go to stack overflow | d:search for rust lifetime errors
+g:open Keynote. | d:Start the presentation from the beginning.
+g:open the Desktop folder, | d:select everything | d:and drag it into a new folder
+g:go to my Google Drive | d:then upload the zip from my desktop
+g:Open Calculator | d:add up 1450 and 380
+g:go to the Contacts app | s:and note that Dana's new number ends in 4471
+g:launch Postman | d:send the request again
+g:Go to Spotify | d:and turn on shuffle
+g:open the Wikipedia page for Mount Fuji | d:and read me the first paragraph
+g:open Preview | d:and rotate the page left
+g:Go to my Amazon orders | d:and find the headphones I bought in May
+g:open Safari | g:then go to the Guardian | d:and read the top headline
+g:go to sheets dot google dot com | d:and make a new spreadsheet
+g:open Messages | s:and text Leo that I'm outside and will wait in the car
+g:Open VLC. | d:Play the movie on my desktop.
+g:Switch to the Finder window | d:and select the blue folder
+g:open Notes | d:then delete the one called old drafts
+g:go to craigslist, | d:search for a used bike | d:and sort by newest
+g:open Slack | d:and set my status to away
+g:open the Maps app | d:search for gas stations | d:then pick the closest one
+g:Go to the BBC | d:find the weather page
+g:open Pages. | d:And create a new letter.
+g:open Evernote | d:and clip this article
+g:go to my LinkedIn | d:and accept the connection from Nadia
+g:open Chrome, | g:go to docs dot google dot com | d:and open the proposal
+g:switch to the Figma window | d:and zoom to fit
+g:go to the Apple support page | d:and start a chat
+g:Open the Weather app | d:and then check tomorrow's forecast
+g:go to the Gmail drafts folder | d:and send the one to Carlos
+g:Open Terminal | s:and type brew update
+g:go to Airbnb | d:and search for cabins in Vermont for two people
+g:open Safari | d:then go to my bank's website | d:and log in
+g:launch iMovie | d:import the clips from the trip folder
+g:go to the next tab | d:and close it
+g:Go to the Settings page | d:and then change my profile picture
+g:Open Books, | d:find the one about sleep | d:and read it to me
+g:open Chess dot com | d:start a new game with a friend
+g:Go to Photos | d:and delete the duplicates
+g:open GarageBand | d:record a new audio track
+g:go to the Zoom web page | d:and schedule a meeting for Monday
+g:go to the Reddit homepage | g:and then go to the r slash rust page
+g:Open Calendar | d:and delete the dentist appointment
+g:switch to Mail | g:then open the unread folder
+g:go to the YouTube channel for Kurzgesagt | d:play the latest video
+g:open System Settings | d:turn on night shift
+g:open the Shortcuts app | d:run the morning routine
+g:Go to the Uber Eats page | d:and reorder my last meal
+g:open Firefox | d:and clear the cache
+g:go to the CNN website | d:and search for election results
+g:launch Docker | d:and restart the database container
+g:open Mail | s:and reply to Helen saying thanks for the update and let's talk Tuesday
+g:Go to Dropbox, | d:share the folder called Designs with Marco
+g:open a new tab | d:and search for the nearest pharmacy
+g:Open the Home app | d:and turn off the living room lights
+g:go to the GitHub notifications page | d:then open the first review request
+g:Open Safari, | g:then go to Pinterest | d:and search for kitchen ideas
+g:go to the Music app | d:and play something by Radiohead
+g:switch to Calendar | d:and tell me what's tomorrow
+g:Open Sublime Text | d:and create a new file called notes dot md
+g:open Podcasts | d:and play the latest episode of Radiolab
+g:go to the Walmart site | d:search for a desk lamp | d:and add the cheapest one to the cart
+g:open Mail. | d:Then archive the newsletters.
+g:go to the Dock settings | d:and make the icons smaller
+g:open Terminal, | d:ssh into the staging server
+g:go to Medium | d:and bookmark the article about sleep
+g:Open Freeform | d:and start a new board
+g:go to the Facebook page | s:and post that the shop will be closed on Monday
+g:open the Wallet app | d:show me my boarding pass
+g:Open Safari | g:and go to the New York Times | d:and then click on the crossword
+g:go to my Instagram | d:and like the last photo
+g:Switch to Slack | d:and read me the unread messages
+g:open Maps | g:and go to Lisbon | d:then show the route to the airport
+g:Go to the Downloads folder | d:and delete the installer files
+g:open Visual Studio Code | d:and search the project for TODO
+g:open a new window. | g:And go to the Amazon homepage.
+g:go to Gmail | d:and star the email from my landlord
+g:Open Font Book | d:and install the downloaded font
+g:go to the Apple Music page | d:and pause the song
+g:open the tab I closed
+g:open Safari, | o:no, Chrome
+g:go to the site where you search for flights
+g:Go to the page that says log in
+g:launch Mail and Messages
+g:Open the Delete Account page
+g:go to the Send Money page
+g:open the folder where I save my screenshots
+g:go to the section that lets you close your account
+g:Open the Reminders app. | o:Or no, the Calendar.
+g:open the app that plays music
+g:go to the Find a Store page
+g:open Photos and Preview
+g:Go to the page that says reply all
+g:open the Play Store listing for Duolingo
+g:go to the Search settings
+g:open the email I got from Sarah yesterday
+g:open Pages, | o:wait, Numbers
+g:go to the tab with the open issues
+g:open the Click here to continue page
+g:open the folder named Draft and Send
+g:go to the Search History page
+g:Open the Delete Later folder
+g:go to the post I was reading
+g:switch to the window that is playing a video
+g:open the second tab, | o:no, the third
+g:go to the Type and Fonts section
+g:open the file where I wrote the meeting notes
+g:go to the page about how to cancel your plan
+g:Open Calendar and Reminders.
+g:go to the site with the red logo
+g:open the window I just closed
+g:go to the Create Account page
+g:open Slack, | o:never mind
+g:open Terminal. | o:Actually, let me do it myself.
+g:go to the part of the page that says Close
+g:open the Copy and Paste preferences
+g:go to the Move to Trash menu
+g:open the Print Preview screen
+g:go to the Save and Exit tab
+g:open the Mail rules page, | o:um, not that one
+g:open the Quit and Reopen settings
+g:go to the Share and Download page
+g:Open Safari and Chrome side by side
+g:go to the site you use to book trains
+g:open the page for the Play button tutorial
+g:open Notion, | o:sorry, Notes
+g:go to the Pay Now page
+g:open the latest download
+g:go to the Update and Restart page
+g:open the last tab I was on
+g:Open the Add to Cart page
+g:Scroll down to the part that says Terms | o:I think
+g:go to the Join Meeting page
+g:go to the Reply section
+d:Write me a short poem about Mondays
+s:Type thanks so much for the quick turnaround, I'll open the file and review it tonight
+o:Hmm, | d:what did I have open yesterday?
+d:Where did I save the budget spreadsheet?
+d:Which apps are running right now?
+s:Tell Marcus that I'll go to the store and pick up the keys
+s:Reply to the landlord saying please open the gate and leave the package inside
+d:What does this error message mean?
+d:Explain this page in simple words
+d:Delete the three oldest files in this folder
+d:Click the little gear in the top right corner
+d:Fill out this form with my work address
+d:turn this list into a table
+d:search for how to go back to a previous commit in git
+d:look for cheap flights, | d:then email me the best three
+o:Oh, that's so cool.
+o:Honestly I'm not sure
+o:thanks Glide, that was quick
+o:Not yet.
+o:No, | d:click the other button
+o:Wait, | d:undo that
+o:When the page finishes loading, | d:click Accept
+o:If there's a popup, | d:close it
+o:Uh, | d:what was I doing
+d:Undo that
+d:Click on the blue link at the bottom
+d:Drag the slider all the way to the right
+d:Add milk, eggs and bread to my shopping list
+d:pin this tab
+d:Duplicate this tab | d:and move it to a new window
+d:Compare the prices on these two pages
+d:Take a note of this address
+d:Show me the last five things I downloaded
+d:Create a calendar event called team lunch for Thursday at one
+d:Make this text bigger
+d:Put the cursor in the first box | s:and write my full name
+s:write that the meeting moved to three and everyone should bring their laptops
+s:Say good morning team, let's open the sprint review and close out the old tickets
+d:find the invoice from last March, | d:then email it to accounting
+d:Order the same pizza as last time
+d:Check if the site is down
+d:turn off the wifi for a minute
+d:Check my unread messages | d:and tell me who they are from
+d:Give me a quick summary of today's news
+o:Perfect.
+g:Open the Notes app on the left, | d:and write down the idea
+o:and um
+d:Please read the text on the screen
+o:Let me see
+d:Stop the download | o:actually leave it
+d:Go ahead and send it
+d:Add a title to this document | d:and make it bold
+g:go to the Bandcamp page for Khruangbin | d:and buy the vinyl
+g:Open Mail | d:and then flag the message from the accountant
+g:open Messages, | g:go to the thread with Priya | s:and send ok see you at seven
+g:Switch to Terminal. | d:Kill the process on port 3000.
+g:go to the Hulu site | d:resume my show
+g:open Sketch | d:and export the logo as an SVG
+g:go to wikipedia | g:and then go to the page for Ada Lovelace | d:and summarize it
+d:Which tab was the recipe in?
+s:Type see you all at the offsite and bring a jacket
+o:Right, | d:that's the one
+d:Delete the draft I started this morning

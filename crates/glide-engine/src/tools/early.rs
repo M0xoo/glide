@@ -144,7 +144,7 @@ fn not_now(inner: &Inner, action: &Action, first: bool) -> Option<String> {
             Some("the user took over")
         } else if s.gate.has_pending() {
             Some("the user said something")
-        } else if crate::voice::user_talking(s, now) {
+        } else if crate::voice::user_talking(s, now) && !crate::headstart::under_way(s) {
             Some("the user is talking")
         } else if s.review.is_some() {
             Some("a question is open")

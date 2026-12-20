@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 glide-core = { workspace = true }
 glide-desktop = { workspace = true }
+glide-voice = { workspace = true }
 jpeg-encoder = "0.6"
 
 [dev-dependencies]

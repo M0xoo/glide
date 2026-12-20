@@ -142,6 +142,7 @@ dependencies = [
  "glide-core",
  "glide-desktop",
  "glide-engine",
+ "glide-voice",
  "jpeg-encoder",
  "serde_json",
 ]

@@ -64,6 +64,9 @@ A turn now goes to the agent once, when it ends, as in 0.5.0.
   far (`SpeechAnalyzer.finalize(through: nil)`), so they settle while the turn is still open
   instead of after it closes.
 
+Its successor, which starts on the first action only once the user has begun the next one and
+still sends the request whole, is in [chunking.md](chunking.md).
+
 ## Results
 
 Agent suite, the same 6 tasks, total time from request to done:

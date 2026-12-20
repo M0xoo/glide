@@ -7,6 +7,16 @@
 /// The app phrase of a message that only asks to open something ("open Chrome" → "Chrome"),
 /// or `None` when it says anything else.
 pub fn open_request(text: &str) -> Option<String> {
+    request(text, VERBS)
+}
+
+/// The same for "go to Notes", "go back to Chrome": an app only if one has that name and nothing
+/// on screen does (the caller checks), since people also go to pages, tabs and sections.
+pub fn go_request(text: &str) -> Option<String> {
+    request(text, GO)
+}
+
+fn request(text: &str, verbs: &[&str]) -> Option<String> {
     let lower = text.trim().to_lowercase();
     let words: Vec<&str> =
         lower.split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | '!' | '?' | ';' | ':' | '"' | '“' | '”')).filter(|w| !w.is_empty()).collect();
@@ -16,7 +26,7 @@ pub fn open_request(text: &str) -> Option<String> {
         i += 1;
     }
     let rest = &words[i..];
-    let after_verb = VERBS.iter().find_map(|v| {
+    let after_verb = verbs.iter().find_map(|v| {
         let v: Vec<&str> = v.split(' ').collect();
         rest.starts_with(&v).then(|| &rest[v.len()..])
     })?;
@@ -72,12 +82,25 @@ pub fn resolve(phrase: &str, apps: &[String], learned: &[(String, String, bool)]
         .find_map(|(_, name, _)| apps.iter().find(|a| letters(a) == letters(name)).cloned())
 }
 
+/// The installed app a "go to …" phrase names, by its whole name ("Notes"), the name people
+/// say for it ("Chrome" for Google Chrome) or a mishearing learned before: never a word at the
+/// end of a longer name ("settings" is a page more often than System Settings).
+pub fn resolve_go(phrase: &str, apps: &[String], learned: &[(String, String, bool)]) -> Option<String> {
+    let want = letters(phrase);
+    let named = |a: &&String| letters(a) == want || crate::vocab::short_name(a).is_some_and(|s| letters(s) == want);
+    match apps.iter().find(named) {
+        Some(app) => Some(app.clone()),
+        None => resolve(phrase, &[], learned).or_else(|| resolve(phrase, apps, learned).filter(|app| learned.iter().any(|(_, n, _)| letters(n) == letters(app)))),
+    }
+}
+
 fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 const LEAD: &[&str] = &["hey", "ok", "okay", "please", "can", "could", "would", "will", "you", "just", "glide", "now", "so", "and"];
 const VERBS: &[&str] = &["open up", "open", "launch", "start up", "start", "fire up", "bring up", "switch to", "go to the app", "show me"];
+const GO: &[&str] = &["go back to", "go to", "go over to", "switch back to", "back to", "jump to"];
 const ARTICLES: &[&str] = &["the", "my", "a", "app", "application"];
 const TAIL: &[&str] = &["app", "application", "please", "thanks", "thank", "you"];
 /// A second thing to do, or something inside the app: the model's job.
@@ -113,6 +136,20 @@ mod tests {
         assert_eq!(open("switch to notes").as_deref(), Some("Notes"));
         assert_eq!(open("open VS code").as_deref(), None, "not a name it has");
         assert_eq!(open("open Visual Studio Code").as_deref(), Some("Visual Studio Code"));
+    }
+
+    #[test]
+    fn going_to_an_app_names_it_too() {
+        let go = |t: &str| resolve_go(&go_request(t)?, &apps(), &[]);
+        assert_eq!(go("Go to Notes.").as_deref(), Some("Notes"));
+        assert_eq!(go("okay, go back to Chrome").as_deref(), Some("Google Chrome"));
+        let mut more = apps();
+        more.push("System Settings".into());
+        assert_eq!(resolve_go("settings", &more, &[]), None, "a page more often than the app");
+        assert_eq!(resolve_go("word", &more, &[]).as_deref(), Some("Microsoft Word"), "the maker left off");
+        for text in ["go to the notes page", "go to my notes and add milk", "go back", "go to YouTube", "go home", "go to the first one"] {
+            assert_eq!(go(text), None, "{text}");
+        }
     }
 
     #[test]

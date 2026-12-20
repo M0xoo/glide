@@ -64,8 +64,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>Glide</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAccessibilityUsageDescription</key><string>Glide reads and operates apps on your behalf.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Talk to Glide: hold right Option, or turn on the mic in its panel. Speech is recognized on this Mac.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Glide turns what you say into instructions, on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Talk to Glide: hold right Option, or turn on the mic in its panel. Speech is recognized on this Mac, and by Claude Code when Glide runs on Claude.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Glide turns what you say into instructions.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Glide looks at the screen when an app has no accessibility info, and watches a window when you ask it to.</string>
 </dict></plist>
 PLIST

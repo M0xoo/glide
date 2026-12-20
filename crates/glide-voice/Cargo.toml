@@ -2,7 +2,7 @@
 name = "glide-voice"
 edition.workspace = true
 version.workspace = true
-description = "Glide voice input: streaming speech-to-text behind a small Recognizer trait (Apple SpeechAnalyzer on macOS)."
+description = "Glide voice input: streaming speech-to-text behind a small Recognizer trait (Apple SpeechAnalyzer, and Claude Code's dictation)."
 license.workspace = true
 build = "build.rs"
 
@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
+libc = "0.2"

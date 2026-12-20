@@ -221,6 +221,9 @@ impl Engine {
         }
         *self.inner.settings.write().unwrap_or_else(|p| p.into_inner()) = new.clone();
         let _ = new.save(&self.inner.support_dir.join("settings.json"));
+        if old.provider != new.provider {
+            voice::follow_provider(&self.inner);
+        }
         if (old.provider, old.model, old.effort) != (new.provider.clone(), new.model.clone(), new.effort.clone()) {
             let inner = self.inner.clone();
             std::thread::spawn(move || foreground::restart(&inner));

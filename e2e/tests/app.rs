@@ -263,3 +263,73 @@ fn a_correction_teaches_glide_the_word() {
     let _ = std::fs::remove_dir_all(&inbox);
     assert!(ok, "not learned: sent {sent:?}, learned {learned:?}");
 }
+
+/// Requests with what Apple's recognizer tends to miss (names), and what it doesn't.
+const SAID: &[&str] = &[
+    "Reply to Saoirse on Slack and tell her the Figma file is ready.",
+    "Open Safari and search for flights to Lisbon next Friday.",
+    "Close all Chrome tabs except the Jira board.",
+    "Ask Siobhan whether the Kubernetes deploy finished.",
+    "Open the quarterly report and email it to Niamh.",
+    "Open Notes.",
+    // Claude Code doesn't send one this short by itself.
+    "Reload the page.",
+    "Move the Grafana dashboard to the second desktop.",
+];
+
+/// With Claude as the agent, Claude Code's dictation has the last word. Each request is fed to
+/// Glide's own mic path and, at the same time, played in the room for Claude Code's mic (Glide
+/// takes what the Mac plays out of its own). Once with Claude Code's dictation, once without.
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn claude_codes_dictation_has_the_last_word() {
+    if glide_e2e::quiet() {
+        return println!("skipped when quiet: it needs the speakers");
+    }
+    let claude = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join(".local/bin/claude");
+    if !claude.exists() {
+        return println!("skipped: no Claude Code at {}", claude.display());
+    }
+    let _v = Volume::set(VOLUME);
+    let mut wers = vec![];
+    for (name, voice) in [("claude-voice", claude.display().to_string()), ("claude-voice-off", "off".to_string())] {
+        let drop = glide_e2e::out_dir().join(format!("{name}-inject"));
+        let _ = std::fs::remove_dir_all(&drop);
+        std::fs::create_dir_all(&drop).unwrap();
+        let trace = glide_e2e::out_dir().join(format!("{name}-trace.jsonl"));
+        let _ = std::fs::remove_file(&trace);
+        let g = GlideApp::launch(name, &[("GLIDE_VOICE_INJECT_DIR", drop.display().to_string()), ("GLIDE_VOICE_INJECT_SOLO", "1".into()), ("GLIDE_CLAUDE_VOICE", voice.clone()), ("GLIDE_TRACE", trace.display().to_string())]);
+        // Claude Code starts with the mic, and tries a recording first.
+        std::thread::sleep(Duration::from_secs(10));
+        let (mut got, mut waits) = (vec![], vec![]);
+        for (i, said) in SAID.iter().enumerate() {
+            let before = g.requests().len();
+            let audio = fixtures::speech(&format!("claude-voice-{i}"), "Daniel", said);
+            let count = |kind: &str| g.voice_events().iter().filter(|e| e.kind() == kind).count();
+            let (began, done) = (count("injecting"), count("injected"));
+            // Whole at once: the helper picks up whatever it finds.
+            let part = drop.join("part");
+            std::fs::copy(&audio, &part).unwrap();
+            std::fs::rename(&part, drop.join(format!("{i}.aiff"))).unwrap();
+            wait_for(Duration::from_secs(5), || (count("injecting") > began).then_some(())).expect("the recording wasn't fed in");
+            let mut room = speakers::play_async(&audio);
+            wait_for(Duration::from_secs(15), || (count("injected") > done).then_some(())).expect("the recording didn't end");
+            let end = g.voice_events().iter().rev().find(|e| e.kind() == "injected").map(|e| e.t()).unwrap();
+            wait_for(Duration::from_secs(6), || (g.requests().len() > before).then_some(()));
+            let _ = room.wait();
+            std::thread::sleep(Duration::from_millis(2_500));
+            let sent = g.sent_to_claude();
+            waits.extend(sent.get(before).map(|(t, _)| *t as i64 - end as i64));
+            got.push(sent[before.min(sent.len())..].iter().map(|(_, t)| t.clone()).collect::<Vec<_>>().join(" "));
+        }
+        let each: Vec<f64> = SAID.iter().zip(&got).map(|(said, got)| wer(said, got)).collect();
+        let answered = std::fs::read_to_string(&trace).unwrap_or_default().lines().filter(|l| l.contains("\"status\"") && l.contains("claude, ")).count();
+        waits.sort();
+        let mean = each.iter().sum::<f64>() / each.len() as f64;
+        let ok = got.iter().all(|t| !t.is_empty()) && (voice == "off" || answered >= SAID.len() - 1);
+        record(&format!("app: {name}"), ok, json!({ "sent": got, "wer": mean, "each_wer": each, "from_claude": answered, "end_of_speech_to_sent_ms": waits.get(waits.len() / 2), "all_ms": waits }));
+        assert!(ok, "{name}: {answered} from Claude; sent {got:?}");
+        wers.push(mean);
+    }
+    assert!(wers[0] <= wers[1], "Claude Code's dictation heard worse than Apple's: {wers:?}");
+}

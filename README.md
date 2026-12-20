@@ -32,7 +32,7 @@ written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anoma
   it will land. Glide draws marks only when pointing is the point. A click, typing or a page
   opening needs no caption, so you don't get one.
 - **Talk to it, even mid-task.** The mic is on hands-free by default, or you can hold **right ⌥**
-  to talk. Speech is recognized on your Mac. Glide waits for you to finish your thought before
+  to talk. Speech is recognized on your Mac; with Claude, by Claude Code's dictation too ([below](#who-hears-you)). Glide waits for you to finish your thought before
   acting: a pause after "open Safari and…" doesn't send half an instruction. While you talk,
   Glide holds its next action, so it never clicks something you're telling it not to.
 - **It starts while you're still talking.** Say "open Notes and write…" and Notes is up before
@@ -137,10 +137,26 @@ Glide on in System Settings › Privacy & Security:
 |---|---|
 | **Accessibility** | To read apps and click and type in them. |
 | **Screen Recording** | To look at the screen when an app has no accessibility info. |
-| **Microphone** | Voice input. Speech is recognized on this Mac. |
+| **Microphone** | Voice input ([who hears you](#who-hears-you)). |
 
 The first time you talk, macOS may download the speech model for your language. Glide uses
 your system language, or English.
+
+### Who hears you
+
+Apple's speech recognition on your Mac always listens: it shows your words as you say them and
+tells when you're done. What happens to the final words depends on the model Glide runs on:
+
+- **Claude:** Claude Code's own [voice dictation](https://code.claude.com/docs/en/voice-dictation)
+  writes them down, because it gets names and technical words right more often. The sound goes to
+  Anthropic, only from when you start talking until you pause (another loud sound can open it
+  for a second or two); a quiet room isn't sent. It needs the claude.ai sign-in you already use, doesn't count against your usage, and isn't kept
+  in your Claude Code history. Glide runs a second, hidden `claude` for it (about 250 MB of
+  memory). Commands of one or two words, languages it doesn't know, and any time it doesn't
+  answer within a moment use Apple's words instead.
+- **Any other model:** Apple's words are used, and no audio leaves your Mac.
+
+To keep audio on your Mac with Claude too, start Glide with `GLIDE_CLAUDE_VOICE=off`.
 
 **Releasing a signed build.** With a *Developer ID Application* certificate, `bundle.sh` signs
 with the hardened runtime. Add `--notarize` (with `GLIDE_NOTARY_PROFILE`, or `GLIDE_NOTARY_KEY`,
@@ -194,7 +210,8 @@ glide-engine ──── the conductor: task stack, routing what you say, revie
    │                    APIs (OpenAI, OpenRouter, Ollama) with Glide running the loop
    ├── glide-mcp        the tools Glide gives the model (observe, act, ask, confirm, …)
    ├── glide-desktop    macOS: accessibility tree, input events, screenshots, input watch
-   └── glide-voice      streaming speech-to-text (a small Swift helper around SpeechAnalyzer)
+   └── glide-voice      streaming speech-to-text (a small Swift helper around SpeechAnalyzer, and
+                        Claude Code's dictation when Glide runs on Claude)
 glide-core ────── the pure model of it all: tasks, intents, "keep going" rules,
                   end-of-turn timing. No I/O, fully unit-tested.
 ```

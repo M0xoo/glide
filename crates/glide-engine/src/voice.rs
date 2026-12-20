@@ -20,6 +20,7 @@ use crate::route;
 use crate::state::{PendingPause, State, Talk};
 use glide_core::{FeedKind, VoiceState};
 use glide_voice::apple::AppleSpeech;
+use glide_voice::claude::{ClaudeCode, WithClaude};
 use glide_voice::{Mic, Recognizer, VoiceEvent};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -50,8 +51,11 @@ pub fn start(inner: &Arc<Inner>) {
         inner.update(|s| s.voice.state = VoiceState::Unavailable("Voice is off (GLIDE_VOICE=off).".into()));
         return;
     }
-    match AppleSpeech::spawn() {
-        Ok((rec, events)) => listen_to(inner, Arc::new(rec), events),
+    match AppleSpeech::spawn().and_then(|(rec, events)| WithClaude::wrap(rec, events)) {
+        Ok((rec, events)) => {
+            listen_to(inner, Arc::new(rec), events);
+            follow_provider(inner);
+        }
         Err(e) => inner.update(|s| s.voice.state = VoiceState::Unavailable(e)),
     }
 }
@@ -63,6 +67,21 @@ pub(crate) fn listen_to(inner: &Arc<Inner>, rec: Arc<dyn Recognizer>, events: Re
     std::thread::Builder::new().name("glide-voice-events".into()).spawn(move || run(&pump, &events)).expect("spawn voice pump");
     let ticker = inner.clone();
     std::thread::Builder::new().name("glide-voice-endpoint".into()).spawn(move || endpoint(&ticker)).expect("spawn voice endpoint");
+}
+
+/// With Claude as the agent, Claude Code's dictation has the last word on what was said; with any
+/// other, speech stays Apple's, on this Mac. Called when the provider may have changed.
+pub(crate) fn follow_provider(inner: &Arc<Inner>) {
+    let Some(rec) = inner.voice.get() else { return };
+    let with = match std::env::var("GLIDE_CLAUDE_VOICE") {
+        Ok(v) if v == "off" => None,
+        // Tests: this `claude` for dictation, whatever runs the agent.
+        Ok(binary) => inner.provider().dictation().map(|(_, path)| (binary, path)),
+        // A recording fed in by a test isn't in the room for Claude Code's own mic to hear.
+        Err(_) if ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR"].iter().any(|v| std::env::var_os(v).is_some()) => None,
+        Err(_) => inner.provider().dictation(),
+    };
+    rec.use_claude(with.map(|(binary, path)| ClaudeCode { binary, path, dir: inner.support_dir.join("dictation") }));
 }
 
 /// The push-to-talk key went down or up.
@@ -241,6 +260,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             VoiceEvent::Final { text, alts, .. } => t.voice("final", Some(&[text.as_str()].into_iter().chain(alts.iter().map(String::as_str)).collect::<Vec<_>>().join(" | ")), None),
             VoiceEvent::Ended { finalize_ms, .. } => t.voice("ended", None, Some(*finalize_ms)),
             VoiceEvent::Ready { .. } => t.voice("ready", None, None),
+            VoiceEvent::Status(what) | VoiceEvent::Source(what) => t.voice("status", Some(what), None),
             VoiceEvent::Injected { playing } => t.voice(if *playing { "injecting" } else { "injected" }, None, None),
             _ => {}
         }
@@ -344,6 +364,12 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
                 s.voice = glide_core::VoiceView { state: VoiceState::Unavailable("Voice input stopped.".into()), ..Default::default() };
             });
             headstart::over(inner);
+        }
+        VoiceEvent::Source(by) => {
+            inner.update_quiet(|s| {
+                s.heard_by = Some(by);
+                false
+            });
         }
         VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
     }
@@ -561,9 +587,11 @@ fn finished(inner: &Arc<Inner>) {
 /// others that is ("Dow now" → "Down.").
 fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> String {
     let (text, heard) = corrected(inner, readings, arrows_in_play, true);
-    if heard.is_some() {
+    if let Some(mut heard) = heard {
+        // Which recognizer had the last word: for this request only, not the words said next.
         inner.update_quiet(|s| {
-            s.heard = heard;
+            heard.by = s.heard_by.take();
+            s.heard = Some(heard);
             false
         });
     }
@@ -599,7 +627,7 @@ pub(crate) fn corrected(inner: &Inner, readings: &[String], arrows_in_play: bool
         }
     }
     let text = glide_core::join_names(&fixed.text, &apps);
-    let heard = crate::state::Heard { first: first.clone(), alts: readings[1..].to_vec(), fixes: fixed.fixes, text: text.clone(), at_ms: inner.now_ms() };
+    let heard = crate::state::Heard { by: None, first: first.clone(), alts: readings[1..].to_vec(), fixes: fixed.fixes, text: text.clone(), at_ms: inner.now_ms() };
     (text, Some(heard))
 }
 
@@ -713,9 +741,14 @@ fn restart(inner: &Inner) {
     }
 }
 
+/// The recognizer hears this long ahead that a pause is about to end the turn.
+const SOON_MS: u64 = 300;
+
 /// Hands-free: end the turn once the speaker has paused for as long as their words call for
 /// ([`glide_core::turn_ends_after_ms`]). The mic stays open for what they say next.
 fn endpoint(inner: &Arc<Inner>) {
+    // The pause (by its last sound) the recognizer was told about.
+    let mut told = 0;
     while !inner.is_closed() {
         std::thread::sleep(Duration::from_millis(40));
         let now = inner.now_ms();
@@ -723,6 +756,7 @@ fn endpoint(inner: &Arc<Inner>) {
         let mut unsaved = None;
         let smart = inner.settings().smart_turn;
         let mut ask = false;
+        let mut soon = false;
         inner.update_quiet(|s| {
             s.smart_turn = smart;
             ask = ask_turn_model(s, now);
@@ -740,12 +774,21 @@ fn endpoint(inner: &Arc<Inner>) {
                 heard = Some((text, now.saturating_sub(s.last_loud_ms)));
                 close_turn(s);
             }
+            soon = !over && s.last_loud_ms != told && turn_over(s, now + SOON_MS);
+            if soon {
+                told = s.last_loud_ms;
+            }
             unsaved = s.pauses.take_unsaved().map(|text| (text, s.pacing));
             over
         });
         if ask {
             if let Some(rec) = inner.voice.get() {
                 rec.judge_turn();
+            }
+        }
+        if soon {
+            if let Some(rec) = inner.voice.get() {
+                rec.soon();
             }
         }
         if let Some((text, pacing)) = unsaved {

@@ -26,6 +26,11 @@ impl Provider for ClaudeCli {
         "claude"
     }
 
+    /// Claude Code has voice dictation.
+    fn dictation(&self) -> Option<(String, String)> {
+        Some((self.binary.clone(), child_path()))
+    }
+
     fn label(&self) -> &'static str {
         "Claude"
     }
@@ -76,7 +81,7 @@ impl Provider for ClaudeCli {
             Ok(o) if o.status.success() => Health {
                 installed: true,
                 version: Some(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-                detail: "Runs on your Claude subscription through Claude Code.".into(),
+                detail: "Runs on your Claude subscription through Claude Code, which also hears what you say: while you talk, the sound goes to Anthropic to be written down.".into(),
             },
             Ok(o) => Health {
                 installed: false,

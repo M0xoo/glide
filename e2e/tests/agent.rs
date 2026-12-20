@@ -155,3 +155,34 @@ fn a_correction_mid_task_changes_what_it_does() {
     assert!(phase.is_some());
     assert!(right, "TextEdit has: {text:?}");
 }
+
+/// Ask → app up: from the request to the app in front ("open chrome": Chrome already running
+/// comes forward; "open calculator": it starts). 3 tries each, typed.
+#[test]
+#[ignore = "real Mac and real agent: run with scripts/e2e.sh agent"]
+fn opens_an_app_fast() {
+    for (said, app) in [("open chrome", "Google Chrome"), ("open calculator", "Calculator")] {
+        let mut ups = vec![];
+        for _ in 0..3 {
+            let _apps = Apps::note(&[app]);
+            let glide = AgentRun::launch("open-app");
+            let started = Instant::now();
+            let mark = glide.type_request(said);
+            let submit_t = glide.wait_event(mark, Duration::from_secs(10), |e| e["kind"] == "submit").and_then(|e| e["t"].as_u64());
+            let up = glide.wait_event(mark, Duration::from_secs(30), |e| e["kind"] == "action" && e["what"].as_str() == Some(&format!("Open {app}")));
+            let up_ms = match (submit_t, up.as_ref().and_then(|e| e["t"].as_u64())) {
+                (Some(a), Some(b)) => Some(b.saturating_sub(a)),
+                _ => None,
+            };
+            let phase = glide.wait_settled(mark, TASK);
+            let mut m = glide.measure(mark, started);
+            m["app_up_ms"] = serde_json::json!(up_ms);
+            record(&format!("agent: {said} (ask → app up)"), up_ms.is_some() && phase.as_deref() == Some("Idle"), m);
+            ups.push(up_ms);
+            drop(glide);
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        println!("{said}: ask → app up {ups:?} ms");
+        assert!(ups.iter().all(Option::is_some), "{app} never came up: {ups:?}");
+    }
+}

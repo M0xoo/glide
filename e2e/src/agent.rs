@@ -90,6 +90,8 @@ impl AgentRun {
             .args(["--env", &format!("GLIDE_CLAUDE_BIN={}", wrapper.display())])
             .args(["--env", &format!("GLIDE_VOICE_INJECT_DIR={}", dir.join("say").display())])
             .args(["--env", &format!("GLIDE_VOICE_INJECT_SOLO={}", if voice == Some(true) { "1" } else { "0" })])
+            // Early actions on or off (`GLIDE_EARLY_ACT`), as the test was run with.
+            .args(std::env::vars().filter(|(k, _)| k == "GLIDE_EARLY_ACT").flat_map(|(k, v)| ["--env".to_string(), format!("{k}={v}")]))
             .status()
             .unwrap();
         assert!(status.success(), "couldn't open {}", app.display());
@@ -213,6 +215,7 @@ impl AgentRun {
         json!({
             "secs": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
             "tools": tools.len(), "observe": count("observe"), "act": count("act"), "screenshot": count("screenshot"),
+            "ran_early": self.events().iter().skip(mark).filter(|e| e["kind"] == "early").filter_map(|e| e["ran"].as_u64()).sum::<u64>(),
             "tool_errors": tools.iter().filter(|t| t["error"] == true).count(),
             "turns": turns, "cost_usd": (cost * 1000.0).round() / 1000.0,
             "stray_submits": self.stray_submits().len(),

@@ -139,7 +139,12 @@ impl Run {
             .filter(|v| v["type"] == "result")
             .filter_map(|v| v["total_cost_usd"].as_f64())
             .next_back().unwrap_or(0.0);
-        json!({ "total_ms": end.saturating_sub(t0), "first_action_ms": first, "steps": tools.len(), "think_ms": think, "tool_ms": tool, "cost_usd": (cost * 1000.0).round() / 1000.0 })
+        // When the first action happened on screen (it may run before its `act` call arrives).
+        let acted = ev.iter().find(|e| e["kind"] == "action" && e["t"].as_u64() >= Some(t0)).and_then(|e| e["t"].as_u64()).map(|t| t - t0);
+        let early: u64 = ev.iter().filter(|e| e["kind"] == "early").filter_map(|e| e["ran"].as_u64()).sum();
+        let looks = tools.iter().filter(|e| matches!(e["name"].as_str(), Some("screenshot" | "observe"))).count();
+        json!({ "total_ms": end.saturating_sub(t0), "first_action_ms": first, "steps": tools.len(), "looks": looks, "think_ms": think, "tool_ms": tool, "cost_usd": (cost * 1000.0).round() / 1000.0,
+            "first_on_screen_ms": acted, "ran_early": early })
     }
 
     fn record(&self, passed: bool, mut m: Value) {
@@ -418,4 +423,41 @@ fn asks_the_user_to_point_when_words_wont_do() {
     let passed = pointed && reply.contains("576");
     run.record(passed, json!({ "reply": reply, "asked": *asked.lock().unwrap(), "pointed": pointed }));
     assert!(passed, "pointed: {pointed}; asked {:?}; reply {reply:?}", asked.lock().unwrap());
+}
+
+/// Ask → app up: the time from the request to the app in front (its `open` returned).
+fn app_up_ms(run: &Run, app: &str) -> Option<u64> {
+    let ev = run.events();
+    let t0 = ev.iter().find(|e| e["kind"] == "submit")?["t"].as_u64()?;
+    let at = ev.iter().find(|e| e["kind"] == "action" && e["what"].as_str() == Some(&format!("Open {app}")))?["t"].as_u64()?;
+    Some(at.saturating_sub(t0))
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn opens_chrome_at_once() {
+    let run = Run::start("open-chrome", SimDesktop::default());
+    run.engine.submit("open chrome");
+    let phase = run.finish(no);
+    let front = run.desk.front_app().unwrap_or_default();
+    let up = app_up_ms(&run, "Google Chrome");
+    let passed = front == "Google Chrome" && phase == Phase::Idle;
+    run.record(passed, json!({ "app_up_ms": up, "front": front }));
+    assert!(passed, "{front} in front, {phase:?}");
+}
+
+/// The agent wasn't asked, so it hears what Glide did with the next request.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn the_agent_hears_what_was_opened_for_the_user() {
+    let run = Run::start("open-then-ask", SimDesktop::default());
+    run.engine.submit("open calculator");
+    run.finish(no);
+    run.engine.submit("which app did you just open for me? answer in one word");
+    let phase = run.finish(no);
+    let sent = std::fs::read_to_string(run.dir.join("sent.jsonl")).unwrap_or_default();
+    let reply = run.reply();
+    let passed = sent.contains("Glide opened Calculator for them") && reply.to_lowercase().contains("calculator") && phase == Phase::Idle;
+    run.record(passed, json!({ "reply": reply }));
+    assert!(passed, "reply {reply:?}");
 }

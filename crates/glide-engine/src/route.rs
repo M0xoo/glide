@@ -99,6 +99,63 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             return arrows(inner, text, keys);
         }
     }
+    // "open Chrome": opened now, without a round trip to the model; it hears about it with the
+    // next request. Not mid-task or paused: there, it may be part of what the agent is doing.
+    if was == Phase::Idle {
+        if let Some(app) = app_to_open(inner, text) {
+            return open_now(inner, text, app, also);
+        }
+    }
+    to_agent(inner, text, was, also);
+}
+
+/// The installed app a plain "open …" names, if any.
+fn app_to_open(inner: &Inner, text: &str) -> Option<String> {
+    let phrase = glide_core::open_app::open_request(text)?;
+    let apps = inner.desktop.app_names();
+    if apps.is_empty() {
+        return None;
+    }
+    let learned = inner.heard_names.lock().unwrap_or_else(|p| p.into_inner()).pairs();
+    glide_core::open_app::resolve(&phrase, &apps, &learned)
+}
+
+/// Open `app` the way `act` would (held while the user talks, stopped by a takeover), then go
+/// back to idle. If it didn't open, the request goes to the agent as it was said.
+fn open_now(inner: &Arc<Inner>, said: &str, app: String, also: Option<String>) {
+    inner.update(|s| {
+        s.gate.reset();
+        s.phase = Phase::Acting;
+    });
+    let (inner, said) = (inner.clone(), said.to_string());
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let done = crate::tools::open_app_now(&inner, &app);
+        let ms = started.elapsed().as_millis() as u64;
+        if let Some(t) = &inner.trace {
+            let result = match &done { Ok(r) | Err(r) => r.clone() };
+            t.tool("open_app_now", &serde_json::json!({ "said": said, "app": app }), ms, done.is_err(), &result);
+        }
+        inner.update(|s| {
+            s.stage.driving = false;
+            s.stage.target = None;
+            if s.phase == Phase::Thinking || s.phase == Phase::Acting {
+                s.phase = Phase::Idle;
+            }
+            if done.is_ok() {
+                s.inbox.push(prompts::opened_for_user(&said, &app));
+            }
+        });
+        if done.is_err() {
+            let was = inner.read(|s| s.phase.clone());
+            to_agent(&inner, &said, was, also);
+        }
+    });
+}
+
+/// Everything that isn't decided here goes to the agent: a new request, words after a pause,
+/// or words mid-task.
+fn to_agent(inner: &Arc<Inner>, text: &str, was: Phase, also: Option<String>) {
     // "keep going", "finish it": carry on until it's over, not a few steps and a question.
     // Anything else the user says is a new instruction, which ends that.
     let to_the_end = glide_core::to_the_end(text);
@@ -110,6 +167,9 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     let Some(session) = inner.session() else { return };
     // A new request: say what's in front, so the model can often act without looking first.
     let front = if was.is_busy() { None } else { inner.desktop.front() };
+    if front.is_some() {
+        *inner.seen_front.lock().unwrap_or_else(|p| p.into_inner()) = front.clone();
+    }
     // "What's this?" with nothing picked: where the pointer is may be what they mean.
     let pointer = glide_core::points_at(text).then(|| inner.desktop.pointer());
     // The phase as it is now, not as read above: a turn that ended meanwhile reset the gate, and

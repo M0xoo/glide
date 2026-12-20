@@ -40,6 +40,10 @@ pub enum AgentEvent {
     Text(String),
     /// The agent called a tool.
     ToolUse { id: String, name: String, input: serde_json::Value },
+    /// The agent started writing a tool call (block `index` of its message), before its input.
+    ToolInputStart { index: u64, id: String, name: String },
+    /// More of a tool call's input, as JSON text (it parses only once the call is complete).
+    ToolInputDelta { index: u64, json: String },
     /// A turn ended and the agent waits for the next message.
     TurnEnd { ok: bool, interrupted: bool, text: String, duration_ms: u64 },
     /// Something the user should see: sign-in, rate limits, crashes.

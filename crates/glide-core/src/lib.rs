@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod intent;
 pub mod learn;
 pub mod names;
+pub mod open_app;
 pub mod pacing;
 pub mod pick;
 pub mod profile;

@@ -114,6 +114,10 @@ pub fn pressed_for_user(said: &str, keys: &[&str]) -> String {
     format!("[Meanwhile] The user said “{said}” and Glide pressed {} in the front app for them.", keys.iter().map(|k| format!("{k} arrow")).collect::<Vec<_>>().join(", "))
 }
 
+pub fn opened_for_user(said: &str, app: &str) -> String {
+    format!("[Meanwhile] The user said “{said}” and Glide opened {app} for them (done; nothing more to do for it).")
+}
+
 /// What's in front when a request comes in.
 pub fn in_front(app: &str, window: Option<&str>) -> String {
     match window {

@@ -1,6 +1,8 @@
 //! Glide's MCP tools: the agent's hands, voice and notebook.
 
+mod action_stream;
 mod desk;
+mod early;
 mod guard;
 mod parse;
 mod plan;
@@ -8,7 +10,8 @@ mod schema;
 pub(crate) mod talk;
 mod watch;
 
-pub use desk::{picture_of, press_keys, screen_now};
+pub use desk::{open_app_now, picture_of, press_keys, screen_now};
+pub use early::{clear as clear_early, more as early_more, start as early_start, Early};
 
 use crate::inner::Inner;
 use glide_mcp::{ToolDef, ToolHandler, ToolOutput};
@@ -55,9 +58,12 @@ impl ToolHandler for Tools {
             t.tool(name, args, started.elapsed().as_millis() as u64, out.is_error, out.first_text());
         }
         // Whatever the user said, and finished background work, rides along with any result.
-        match inner.update(|s| s.take_notices()) {
+        let out = match inner.update(|s| s.take_notices()) {
             Some(notices) => out.prepend_text(notices),
             None => out,
-        }
+        };
+        // What the model sees with this result is what its next actions are planned on.
+        *inner.seen_front.lock().unwrap_or_else(|p| p.into_inner()) = inner.desktop.front();
+        out
     }
 }

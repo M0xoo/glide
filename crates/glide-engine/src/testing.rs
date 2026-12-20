@@ -30,3 +30,18 @@ impl glide_desktop::Desktop for NoScreen {
         Ok(())
     }
 }
+
+/// A session that keeps what it was sent.
+#[derive(Default)]
+pub struct Recorded(pub std::sync::Mutex<Vec<String>>);
+
+impl glide_provider::Session for Recorded {
+    fn send(&self, text: &str) {
+        self.0.lock().unwrap().push(text.into());
+    }
+    fn interrupt(&self) {}
+    fn kill(&self) {}
+    fn is_alive(&self) -> bool {
+        true
+    }
+}

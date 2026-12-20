@@ -114,6 +114,7 @@ dependencies = [
  "glide-mcp",
  "glide-provider",
  "glide-voice",
+ "glide-watch",
  "serde",
  "serde_json",
 ]
@@ -156,6 +157,14 @@ dependencies = [
 name = "glide-voice"
 version = "0.7.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "glide-watch"
+version = "0.7.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 

@@ -30,6 +30,9 @@ cp "target/$profile/glide" "$app/Contents/MacOS/glide"
 # Voice input's speech helper (built by crates/glide-voice/build.rs). Optional: without it,
 # voice input reports itself unavailable.
 if [ -x "target/$profile/glide-voice" ]; then cp "target/$profile/glide-voice" "$app/Contents/MacOS/glide-voice"; fi
+# The `watch` tool's capture helper (built by crates/glide-watch/build.rs). Optional: without
+# it, the tool reports itself unavailable.
+if [ -x "target/$profile/glide-watch" ]; then cp "target/$profile/glide-watch" "$app/Contents/MacOS/glide-watch"; fi
 # The app icon, from app/assets/glide.png (drawn by scripts/icons.swift).
 mkdir -p "$app/Contents/Resources"
 iconset="$(mktemp -d)/Glide.iconset"
@@ -63,7 +66,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSAccessibilityUsageDescription</key><string>Glide reads and operates apps on your behalf.</string>
   <key>NSMicrophoneUsageDescription</key><string>Talk to Glide: hold right Option, or turn on the mic in its panel. Speech is recognized on this Mac.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Glide turns what you say into instructions, on this Mac.</string>
-  <key>NSScreenCaptureUsageDescription</key><string>Glide looks at the screen when an app has no accessibility info.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Glide looks at the screen when an app has no accessibility info, and watches a window when you ask it to.</string>
 </dict></plist>
 PLIST
 # Sign with a stable identity when there is one, so macOS keeps Accessibility and Screen
@@ -84,6 +87,10 @@ esac
 if [ -f "$app/Contents/MacOS/glide-voice" ]; then
   # shellcheck disable=SC2086
   codesign --force --sign "${identity:--}" $flags --identifier dev.glide.Glide.voice "$app/Contents/MacOS/glide-voice" >/dev/null
+fi
+if [ -f "$app/Contents/MacOS/glide-watch" ]; then
+  # shellcheck disable=SC2086
+  codesign --force --sign "${identity:--}" $flags --identifier dev.glide.Glide.watch "$app/Contents/MacOS/glide-watch" >/dev/null
 fi
 # shellcheck disable=SC2086
 codesign --force --sign "${identity:--}" $flags --identifier dev.glide.Glide "$app" >/dev/null

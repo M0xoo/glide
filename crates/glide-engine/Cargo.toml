@@ -14,6 +14,7 @@ glide-provider = { workspace = true }
 glide-mcp = { workspace = true }
 glide-desktop = { workspace = true }
 glide-voice = { workspace = true }
+glide-watch = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = { workspace = true }

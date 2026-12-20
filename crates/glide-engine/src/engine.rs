@@ -258,6 +258,9 @@ impl Engine {
     pub fn shutdown(&self) {
         self.inner.closed.store(true, std::sync::atomic::Ordering::Relaxed);
         self.inner.close_outbox();
+        for w in self.inner.watches.lock().unwrap_or_else(|p| p.into_inner()).values() {
+            w.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(fg) = self.inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take() {
             fg.session.kill();
         }

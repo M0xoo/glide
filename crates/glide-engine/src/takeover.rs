@@ -19,6 +19,23 @@ pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
         UserSignal::Keyboard | UserSignal::EscapeTwice => voice::typed(inner),
         UserSignal::Pointer(_) => {}
     }
+    // The user's own hands (Glide's pointer stays where it left it, so a move away from there is
+    // theirs): a watch's script stops, and none starts for a moment.
+    let theirs = match signal {
+        UserSignal::Keyboard | UserSignal::EscapeTwice => true,
+        UserSignal::Pointer(p) => inner.read(|s| s.stage.cursor.is_none_or(|c| distance(c, p) > JITTER)),
+        UserSignal::TalkKey(_) => false,
+    };
+    if theirs {
+        let now = inner.now_ms();
+        inner.update_quiet(|s| {
+            s.user_input_ms = Some(now);
+            if s.scripting {
+                s.script_interrupted = true;
+            }
+            false
+        });
+    }
     // Typing into Glide's own panel while it works (a correction) is talking to Glide, not taking
     // over. The panel's focus flag can say no while the panel has the keyboard, so ask the system
     // too (only while Glide drives, so ordinary typing costs nothing).
@@ -96,6 +113,22 @@ mod tests {
         fn watch_user(&self, _: Box<dyn Fn(UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn the_user_moving_stops_a_watch_script_without_pausing_glide() {
+        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), std::env::temp_dir()));
+        inner.update(|s| {
+            s.phase = Phase::Idle;
+            s.scripting = true;
+            s.stage.cursor = Some(Point { x: 100.0, y: 100.0 });
+        });
+        on_signal(&inner, UserSignal::Pointer(Point { x: 105.0, y: 100.0 }));
+        assert!(!inner.read(|s| s.script_interrupted), "a nudge is noise");
+        on_signal(&inner, UserSignal::Pointer(Point { x: 400.0, y: 300.0 }));
+        assert!(inner.read(|s| s.script_interrupted));
+        assert_eq!(inner.read(|s| s.phase.clone()), Phase::Idle, "no task to pause");
+        assert!(inner.read(|s| s.user_input_ms.is_some()));
     }
 
     #[test]

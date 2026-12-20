@@ -2,6 +2,7 @@
 
 use super::{guard, parse, talk};
 use crate::inner::Inner;
+use crate::state::State;
 use base64::Engine as _;
 use glide_core::{Annotation, FeedKind, Phase, Rect};
 use glide_desktop::{format, Action, DesktopError, ObserveOptions, Target};
@@ -9,6 +10,8 @@ use glide_mcp::{Content, ToolOutput};
 use serde_json::Value;
 use std::time::Duration;
 
+/// While a watch runs, a batch of only waits this long or longer is waiting for the watch.
+const LONG_WAIT_MS: u64 = 5_000;
 /// Screenshots wider than this cost more tokens than they help.
 const SCREENSHOT_MAX_WIDTH: u32 = 1440;
 /// Let the app react before reading the screen back: until it holds still this long…
@@ -89,38 +92,21 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
         Ok(a) => a,
         Err(e) => return ToolOutput::error(e),
     };
-    if inner.read(|s| s.is_paused()) {
-        return ToolOutput::error("Paused by the user. Don't continue; wait for their next message.");
+    // Waiting on a watch by waiting is what the watch is there to spare (and keeps the turn
+    // open for nothing): its result comes as a message.
+    let watching: Vec<u64> = inner.watches.lock().unwrap_or_else(|p| p.into_inner()).keys().copied().collect();
+    let waits: Option<u64> = actions.iter().map(|a| if let Action::Wait { ms } = a { Some(*ms) } else { None }).sum();
+    // A page load's wait (a second or two) in other work is fine; minutes of waiting are for the watch.
+    if !watching.is_empty() && waits.is_some_and(|ms| ms >= LONG_WAIT_MS) {
+        return ToolOutput::error(format!(
+            "Not waited: watch #{} is running, and its result comes to you as a message. End your turn now (or do other work).",
+            watching.iter().map(u64::to_string).collect::<Vec<_>>().join(", #")
+        ));
     }
-    if let Some((what, risk)) = guard::deletion(&actions) {
-        let now = inner.now_ms();
-        if !guard::covered(inner.read(|s| s.approved), now, risk) {
-            let verdict = talk::go_ahead(inner, what, None, risk);
-            if verdict != glide_core::Verdict::Approved {
-                return ToolOutput::error(format!("Not done: Glide asked the user “{what}?” first. {}", verdict.for_agent()));
-            }
-        }
-    }
-    if actions.iter().any(Action::is_mutating) {
-        // The user is talking: let them finish, so what they say lands before Glide acts.
-        crate::voice::wait_until_quiet(inner);
-        if let Err(words) = inner.update(|s| s.gate.check_action()) {
-            return ToolOutput::error(format!(
-                "Not done: the user said “{words}” after you planned these actions. Apply it (correction, addition, new task, …), observe if needed, then act."
-            ));
-        }
-    }
-    inner.update(|s| {
-        s.phase = Phase::Acting;
-        s.stage.driving = true;
-    });
-    let report = run_batch(inner, &actions);
-    inner.update(|s| {
-        s.stage.target = None;
-        if s.phase == Phase::Acting {
-            s.phase = Phase::Thinking;
-        }
-    });
+    let report = match run_checked(inner, &actions) {
+        Ok(r) => r,
+        Err(e) => return ToolOutput::error(e),
+    };
     let mut text = report.lines.join("\n");
     // A look asked for in the batch (`{"do": "observe"}`) is taken even when nothing else ran.
     // Not once the user stopped it: they're about to change the screen, and the look Glide
@@ -177,17 +163,106 @@ pub fn press_keys(inner: &Inner, keys: &[&str]) -> Result<(), DesktopError> {
     Ok(())
 }
 
-struct BatchReport {
-    lines: Vec<String>,
-    failed: bool,
+/// Runs actions the way `act` does: not while the user has taken over, deletions asked about
+/// first, held while the user is talking or just said something. Puts the phase back as it
+/// was, so a watch's script run while the agent is idle leaves it idle.
+pub(crate) fn run_checked(inner: &Inner, actions: &[Action]) -> Result<BatchReport, String> {
+    if inner.read(|s| s.is_paused()) {
+        return Err("Paused by the user. Don't continue; wait for their next message.".into());
+    }
+    if let Some((what, risk)) = guard::deletion(actions) {
+        let now = inner.now_ms();
+        if !guard::covered(inner.read(|s| s.approved), now, risk) {
+            let verdict = talk::go_ahead(inner, what, None, risk);
+            if verdict != glide_core::Verdict::Approved {
+                return Err(format!("Not done: Glide asked the user “{what}?” first. {}", verdict.for_agent()));
+            }
+        }
+    }
+    if actions.iter().any(Action::is_mutating) {
+        // The user is talking: let them finish, so what they say lands before Glide acts.
+        crate::voice::wait_until_quiet(inner);
+        if let Err(words) = inner.update(|s| s.gate.check_action()) {
+            return Err(format!(
+                "Not done: the user said “{words}” after you planned these actions. Apply it (correction, addition, new task, …), observe if needed, then act."
+            ));
+        }
+    }
+    inner.update(|s| {
+        s.phase = Phase::Acting;
+        s.stage.driving = true;
+    });
+    let report = run_batch(inner, actions, State::is_paused);
+    inner.update(|s| {
+        s.stage.target = None;
+        if s.phase == Phase::Acting {
+            s.phase = Phase::Thinking;
+        }
+    });
+    Ok(report)
+}
+
+/// The user must have left the mouse and keys alone this long before a script runs.
+const SCRIPT_USER_QUIET_MS: u64 = 1_500;
+
+/// Runs a watch's `then` script. Only while Glide is idle: the agent's own work and the user's
+/// hands come first, so a script never runs mid-task, right after the user moved or typed, or
+/// with words the user said still unread. Never anything that deletes (that's asked first, and
+/// no one is there to ask). It stops the moment the user moves, types or asks Glide
+/// something, and leaves the phase and the user's words alone.
+pub(crate) fn run_script(inner: &Inner, actions: &[Action]) -> Result<BatchReport, Refused> {
+    if let Some((what, _)) = guard::deletion(actions) {
+        return Err(Refused::Never(format!("Not run: a script can't delete (“{what}”) without the user's OK.")));
+    }
+    let now = inner.now_ms();
+    inner
+        .update(|s| {
+            if s.phase != Phase::Idle || s.scripting {
+                return Err("Glide was busy with a task");
+            }
+            if s.gate.has_pending() {
+                return Err("the user had just said something");
+            }
+            if crate::voice::user_talking(s, now) {
+                return Err("the user was talking");
+            }
+            if s.user_input_ms.is_some_and(|t| now.saturating_sub(t) < SCRIPT_USER_QUIET_MS) {
+                return Err("the user was using the mouse or keyboard");
+            }
+            s.scripting = true;
+            s.script_interrupted = false;
+            Ok(())
+        })
+        .map_err(|why| Refused::Now(why.to_string()))?;
+    let report = run_batch(inner, actions, |s| s.is_paused() || s.script_interrupted || s.phase != Phase::Idle);
+    inner.update(|s| {
+        s.scripting = false;
+        s.stage.target = None;
+    });
+    Ok(report)
+}
+
+/// Why a script didn't run.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    /// Not now (Glide busy, the user active): it may run in a moment.
+    Now(String),
+    /// Never, as written.
+    Never(String),
+}
+
+pub(crate) struct BatchReport {
+    pub lines: Vec<String>,
+    pub failed: bool,
     ran_any: bool,
 }
 
-fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
+/// Runs actions in order until one fails or `stopped` says the user took over.
+fn run_batch(inner: &Inner, actions: &[Action], stopped: impl Fn(&State) -> bool) -> BatchReport {
     let pace = inner.settings().pace.preview_ms();
     let mut report = BatchReport { lines: Vec::new(), failed: false, ran_any: false };
     for (i, action) in actions.iter().enumerate() {
-        let (paused, spoke) = inner.read(|s| (s.is_paused(), s.gate.has_pending()));
+        let (paused, spoke) = inner.read(|s| (stopped(s), s.gate.has_pending()));
         if paused {
             report.lines.push(format!("Stopped by the user after {i} of {} actions.", actions.len()));
             report.failed = true;
@@ -199,7 +274,7 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
         }
         preview(inner, action, pace);
         // The user may take over while the preview shows.
-        if inner.read(|s| s.is_paused()) {
+        if inner.read(&stopped) {
             report.lines.push(format!("Stopped by the user after {i} of {} actions.", actions.len()));
             report.failed = true;
             break;
@@ -214,7 +289,7 @@ fn run_batch(inner: &Inner, actions: &[Action]) -> BatchReport {
             std::thread::sleep(KEYS_AFTER_CLICK);
         }
         let done = match action {
-            Action::Type { text } => type_until_paused(inner, text),
+            Action::Type { text } => type_until_stopped(inner, text, &stopped),
             _ => inner.desktop.perform(action),
         };
         match done {
@@ -320,12 +395,12 @@ const KEYS_AFTER_CLICK: Duration = Duration::from_millis(30);
 const TYPE_PIECE: usize = 12;
 
 /// Type `text` a piece at a time, stopping as soon as the user takes over (a long text would
-/// otherwise keep typing under their hands).
-fn type_until_paused(inner: &Inner, text: &str) -> Result<String, DesktopError> {
+/// otherwise keep typing under their hands) or `stopped` says so.
+fn type_until_stopped(inner: &Inner, text: &str, stopped: &impl Fn(&State) -> bool) -> Result<String, DesktopError> {
     let total = text.chars().count();
     let mut typed = 0;
     for piece in glide_core::text::pieces(text, TYPE_PIECE) {
-        if typed > 0 && inner.read(|s| s.is_paused()) {
+        if typed > 0 && inner.read(stopped) {
             return Err(DesktopError::Failed(format!("the user took over after {typed} of {total} characters")));
         }
         typed += piece.chars().count();

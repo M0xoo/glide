@@ -1,0 +1,14 @@
+[package]
+name = "glide-watch"
+edition.workspace = true
+version.workspace = true
+description = "Glide watching: one window (or a video) followed over time, as scenes, on-screen text and speech, with conditions checked on this Mac instead of frames sent to the model."
+license.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

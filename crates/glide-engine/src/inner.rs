@@ -31,7 +31,16 @@ pub struct Inner {
     pub heard_names: Mutex<glide_core::soundalike::Heard>,
     /// Set by [`crate::Engine::shutdown`]: the background loops end.
     pub closed: std::sync::atomic::AtomicBool,
+    /// Running watches (`watch` tool), by id: set one's flag to stop it.
+    pub watches: Mutex<std::collections::HashMap<u64, RunningWatch>>,
     clock: Instant,
+}
+
+/// A watch going on in the background.
+pub struct RunningWatch {
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
+    /// What the agent asked for (its arguments), to tell a repeated request from a new one.
+    pub asked: String,
 }
 
 /// A message for the agent, waiting its turn in the outbox.
@@ -90,6 +99,7 @@ impl Inner {
             learned: Mutex::new(learned),
             heard_names: Mutex::new(heard_names),
             closed: std::sync::atomic::AtomicBool::new(false),
+            watches: Mutex::default(),
             clock: Instant::now(),
         }
     }

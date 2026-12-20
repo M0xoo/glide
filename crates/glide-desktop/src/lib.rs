@@ -81,4 +81,15 @@ pub trait Desktop: Send + Sync {
     fn front(&self) -> Option<(String, Option<String>)> {
         None
     }
+
+    /// Where window number `id` (`CGWindowID`) is now, if it's open.
+    fn window_frame(&self, _id: u32) -> Option<Rect> {
+        None
+    }
+
+    /// Whether this desktop's windows can be watched over time (`glide-watch` captures the
+    /// real screen, so a simulated one can't).
+    fn can_watch(&self) -> bool {
+        false
+    }
 }

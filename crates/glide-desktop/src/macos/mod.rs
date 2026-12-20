@@ -351,6 +351,14 @@ impl Desktop for MacDesktop {
         windows::front_app_besides(me).is_some_and(activate::activate)
     }
 
+    fn can_watch(&self) -> bool {
+        true
+    }
+
+    fn window_frame(&self, id: u32) -> Option<Rect> {
+        windows::window_frame(id)
+    }
+
     fn keyboard_on_glide(&self) -> bool {
         let me = std::process::id() as i32;
         Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid()) == Some(me)

@@ -47,7 +47,7 @@ pub fn spawn(inner: &Arc<Inner>, title: &str, instructions: &str) -> Result<u64,
     Ok(id)
 }
 
-fn finish(inner: &Arc<Inner>, id: u64, title: &str, ok: bool, result: String) {
+pub(crate) fn finish(inner: &Arc<Inner>, id: u64, title: &str, ok: bool, result: String) {
     let send_now = inner.update(|s| {
         if let Some(t) = s.background.iter_mut().find(|t| t.id == id) {
             t.status = if ok { BgStatus::Done } else { BgStatus::Failed };

@@ -137,8 +137,9 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
     }
 }
 
-fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
-    inner.update(|s| {
+fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
+    let session = inner.session();
+    let results = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;
         // Words the user said mid-task that arrived as the turn ended are what the agent's
@@ -157,7 +158,20 @@ fn turn_end(inner: &Inner, ok: bool, interrupted: bool, text: String) {
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;
         }
+        // A background task (a watch that hit at once) that finished during the turn waits in
+        // the inbox for the next tool result, and there was none: it goes out now, with any
+        // other notes, rather than when the user next speaks.
+        let waiting = s.inbox.iter().any(|n| n.starts_with(prompts::BACKGROUND_NOTICE));
+        if s.phase != Phase::Idle || !waiting || session.is_none() {
+            return None;
+        }
+        s.phase = Phase::Thinking;
+        Some(std::mem::take(&mut s.inbox).join("\n"))
     });
+    if let (Some(message), Some(session)) = (results, session) {
+        let sender = inner.clone();
+        inner.queue_send(move || crate::route::current_session(&sender, session).send(&message));
+    }
 }
 
 /// The user asked for the task to be taken to its end ("keep going", "finish it") and the
@@ -239,6 +253,44 @@ mod tests {
         inner.update(|s| s.pick_sent = true);
         super::turn_end(&inner, true, false, String::new());
         assert_eq!(inner.read(|s| s.stage.picked), None);
+    }
+
+    #[test]
+    fn a_result_that_came_while_the_turn_ended_is_sent_once_it_has() {
+        // A watch whose condition already held hit a second in, while the agent was still
+        // writing “I'm watching…”: its result went to the inbox, which only rides along with a
+        // tool result, and the turn ended without one.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
+        inner.update(|s| {
+            s.phase = glide_core::Phase::Thinking;
+            s.inbox.push("📬 Background task “Watching” finished: “Continue” on screen.".into());
+        });
+        super::turn_end(&inner, true, false, String::new());
+        let (tx, rx) = std::sync::mpsc::channel();
+        inner.queue_send(move || tx.send(()).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        let sent = session.0.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains("“Continue” on screen"));
+        assert!(inner.read(|s| s.inbox.is_empty()));
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Thinking, "a turn for it is on");
+    }
+
+    #[test]
+    fn a_note_alone_waits_for_the_user() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
+        inner.update(|s| {
+            s.phase = glide_core::Phase::Thinking;
+            s.inbox.push(crate::prompts::pressed_for_user("down", &["down"]));
+        });
+        super::turn_end(&inner, true, false, String::new());
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+        assert_eq!(inner.read(|s| s.inbox.len()), 1);
+        assert!(session.0.lock().unwrap().is_empty());
     }
 
     #[test]

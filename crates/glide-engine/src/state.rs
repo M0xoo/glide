@@ -35,6 +35,12 @@ pub struct State {
     /// When the user last typed into the panel while Glide worked (engine clock), so Glide
     /// doesn't take the keyboard from them mid-sentence.
     pub panel_typed_ms: Option<u64>,
+    /// When the user last moved the mouse or typed (engine clock), anywhere.
+    pub user_input_ms: Option<u64>,
+    /// A watch's `then` script is running (it runs only while Glide is idle).
+    pub scripting: bool,
+    /// The user moved, typed or asked something while it ran: it stops.
+    pub script_interrupted: bool,
     pub next_id: u64,
     /// Voice input as shown, the words so far, and how the mic was opened.
     pub voice: VoiceView,

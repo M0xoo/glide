@@ -86,6 +86,7 @@ impl AgentRun {
             .arg(&app)
             .args(["--env", &format!("GLIDE_SUPPORT_DIR={}", dir.join("support").display())])
             .args(["--env", &format!("GLIDE_TRACE={}", trace.display())])
+            .args(["--env", &format!("GLIDE_WATCH_LOG={}", dir.join("watch.jsonl").display())])
             .args(["--env", &format!("GLIDE_CLAUDE_BIN={}", wrapper.display())])
             .args(["--env", &format!("GLIDE_VOICE_INJECT_DIR={}", dir.join("say").display())])
             .args(["--env", &format!("GLIDE_VOICE_INJECT_SOLO={}", if voice == Some(true) { "1" } else { "0" })])
@@ -371,6 +372,12 @@ impl Browser {
             (now.trim() == pid.to_string()).then_some(())
         });
         assert!(front.is_some(), "couldn't bring the test's Chrome to the front");
+    }
+
+    /// The front window's title (a test page reports through it).
+    pub fn title(&self) -> Option<String> {
+        let pid = self.pid()?;
+        osascript(&format!("tell application \"System Events\" to get name of front window of (first process whose unix id is {pid})"))
     }
 
     fn quit(&self) {

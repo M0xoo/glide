@@ -6,6 +6,7 @@ mod parse;
 mod plan;
 mod schema;
 mod talk;
+mod watch;
 
 pub use desk::{picture_of, press_keys, screen_now};
 
@@ -46,6 +47,8 @@ impl ToolHandler for Tools {
             "ask_user_to_point" => talk::ask_user_to_point(inner, args),
             "spawn_background" => talk::spawn_background(inner, args),
             "remember" => talk::remember(inner, args),
+            "watch" => watch::watch(inner, args),
+            "watch_frames" => watch::frames(inner, args),
             other => ToolOutput::error(format!("unknown tool {other}")),
         };
         if let Some(t) = &inner.trace {

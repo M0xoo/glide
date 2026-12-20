@@ -103,6 +103,8 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
                 s.feed.push(FeedKind::Agent, t);
             });
         }
+        AgentEvent::ToolInputStart { index, name, .. } => crate::tools::early_start(inner, index, &name),
+        AgentEvent::ToolInputDelta { index, json } => crate::tools::early_more(inner, index, &json),
         AgentEvent::ToolUse { name, .. } => {
             if let Some(note) = inner.provider().tool_note(&name) {
                 inner.update(|s| s.feed.push(FeedKind::Action, note));
@@ -137,6 +139,7 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 }
 
 fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
+    crate::tools::clear_early(inner);
     let session = inner.session();
     let results = inner.update(|s| {
         s.narration.clear();

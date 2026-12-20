@@ -9,7 +9,7 @@ pub fn event(v: &Value) -> Vec<AgentEvent> {
             session_id: str_of(&v["session_id"]),
             model: str_of(&v["model"]),
         }],
-        "stream_event" => text_delta(&v["event"]).into_iter().collect(),
+        "stream_event" => stream_event(&v["event"]).into_iter().collect(),
         "assistant" => assistant_blocks(v),
         "result" => result(v),
         _ => Vec::new(),
@@ -20,9 +20,18 @@ fn str_of(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
-fn text_delta(e: &Value) -> Option<AgentEvent> {
-    (e["type"] == "content_block_delta" && e["delta"]["type"] == "text_delta")
-        .then(|| AgentEvent::TextDelta(str_of(&e["delta"]["text"])))
+/// Text as it's written, and tool calls as they're written (so actions can start before the
+/// call is complete).
+fn stream_event(e: &Value) -> Option<AgentEvent> {
+    let index = e["index"].as_u64().unwrap_or(0);
+    match (e["type"].as_str()?, e["delta"]["type"].as_str(), e["content_block"]["type"].as_str()) {
+        ("content_block_delta", Some("text_delta"), _) => Some(AgentEvent::TextDelta(str_of(&e["delta"]["text"]))),
+        ("content_block_delta", Some("input_json_delta"), _) => Some(AgentEvent::ToolInputDelta { index, json: str_of(&e["delta"]["partial_json"]) }),
+        ("content_block_start", _, Some("tool_use")) => {
+            Some(AgentEvent::ToolInputStart { index, id: str_of(&e["content_block"]["id"]), name: str_of(&e["content_block"]["name"]) })
+        }
+        _ => None,
+    }
 }
 
 fn assistant_blocks(v: &Value) -> Vec<AgentEvent> {
@@ -106,7 +115,9 @@ mod tests {
     fn partial_text_streams() {
         let v = json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}});
         assert_eq!(event(&v), vec![AgentEvent::TextDelta("Hi".into())]);
-        let other = json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"input_json_delta"}}});
-        assert!(event(&other).is_empty());
+        let start = json!({"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"mcp__glide__act","input":{}}}});
+        assert_eq!(event(&start), vec![AgentEvent::ToolInputStart { index: 1, id: "t1".into(), name: "mcp__glide__act".into() }]);
+        let input = json!({"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"actions\":["}}});
+        assert_eq!(event(&input), vec![AgentEvent::ToolInputDelta { index: 1, json: "{\"actions\":[".into() }]);
     }
 }

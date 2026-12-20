@@ -477,6 +477,11 @@ impl Desktop for SimDesktop {
     fn front(&self) -> Option<(String, Option<String>)> {
         self.with(|w| w.front.map(|i| (w.apps[i].name().to_string(), Some(w.apps[i].title()))))
     }
+
+    /// The apps it can open, as on a Mac that has them installed.
+    fn app_names(&self) -> Vec<String> {
+        ["Calculator", "Finder", "Google Chrome", "TextEdit"].iter().map(|s| s.to_string()).collect()
+    }
 }
 
 #[cfg(test)]

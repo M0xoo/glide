@@ -355,6 +355,10 @@ impl Desktop for MacDesktop {
         true
     }
 
+    fn app_names(&self) -> Vec<String> {
+        crate::apps::app_names()
+    }
+
     fn window_frame(&self, id: u32) -> Option<Rect> {
         windows::window_frame(id)
     }
@@ -400,6 +404,14 @@ impl MacDesktop {
         while started.elapsed() < OPEN_MAX {
             let pid = focused_pid();
             if pid.is_some_and(|p| p != me && (Some(p) != before || activate::is_named(name, &activate::names_of(p)))) {
+                return true;
+            }
+            // Glide's panel can keep the keyboard while the app is in front all the same (it
+            // already was, or the keys didn't move): what the user sees is what counts.
+            if (pid == Some(me) || pid.is_none())
+                && checks.is_multiple_of(4)
+                && apps::frontmost_pid().is_some_and(|p| p != me && activate::is_named(name, &activate::names_of(p)))
+            {
                 return true;
             }
             // A menu-bar app runs but never comes forward: once it runs, it's as open as it gets.

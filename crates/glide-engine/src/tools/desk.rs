@@ -88,9 +88,16 @@ pub fn screenshot(inner: &Inner) -> ToolOutput {
 }
 
 pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
+    // Actions run as the model wrote them (see `early`): this call runs only the rest.
+    let early = super::early::take(inner).filter(|d| !d.ran.is_empty());
     let actions = match parse::actions(args) {
         Ok(a) => a,
-        Err(e) => return ToolOutput::error(e),
+        Err(e) => {
+            return match early {
+                Some(d) => ToolOutput::error(format!("{}\n{e}", d.report.lines.join("\n"))),
+                None => ToolOutput::error(e),
+            }
+        }
     };
     // Waiting on a watch by waiting is what the watch is there to spare (and keeps the turn
     // open for nothing): its result comes as a message.
@@ -103,9 +110,12 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
             watching.iter().map(u64::to_string).collect::<Vec<_>>().join(", #")
         ));
     }
-    let report = match run_checked(inner, &actions) {
-        Ok(r) => r,
-        Err(e) => return ToolOutput::error(e),
+    let report = match early {
+        None => match run_checked(inner, &actions) {
+            Ok(r) => r,
+            Err(e) => return ToolOutput::error(e),
+        },
+        Some(d) => with_early(inner, &actions, d),
     };
     let mut text = report.lines.join("\n");
     // A look asked for in the batch (`{"do": "observe"}`) is taken even when nothing else ran.
@@ -127,6 +137,34 @@ pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
         };
     }
     out
+}
+
+/// The batch's report when its first actions ran as the model wrote them: theirs, then the
+/// rest's (run now, with the usual checks).
+fn with_early(inner: &Inner, actions: &[Action], d: super::early::Done) -> BatchReport {
+    let mut report = d.report;
+    if !actions.starts_with(&d.ran) {
+        // Can't happen with one call written once; if it does, nothing more is run on a guess.
+        report.lines.push("The call as sent differs from what was run while you wrote it: nothing more was run. Observe, then go on.".into());
+        report.failed = true;
+        return report;
+    }
+    let rest = &actions[d.ran.len()..];
+    if report.failed || rest.is_empty() {
+        return report;
+    }
+    match run_checked_from(inner, rest, d.ran.len()) {
+        Ok(r) => {
+            report.lines.extend(r.lines);
+            report.failed = r.failed;
+            report.ran_any |= r.ran_any;
+        }
+        Err(e) => {
+            report.lines.push(e);
+            report.failed = true;
+        }
+    }
+    report
 }
 
 /// Between repeated keys, so the app (a game's slide animation) takes each one.
@@ -163,10 +201,23 @@ pub fn press_keys(inner: &Inner, keys: &[&str]) -> Result<(), DesktopError> {
     Ok(())
 }
 
+/// Open `app` for the user straight away, without the agent ("open Chrome"), the way `act`
+/// would. `Ok`: what happened; `Err`: why it didn't.
+pub fn open_app_now(inner: &Inner, app: &str) -> Result<String, String> {
+    let report = run_checked(inner, &[Action::OpenApp { name: app.to_string() }])?;
+    let text = report.lines.join("\n");
+    if report.failed || !report.ran_any { Err(text) } else { Ok(text) }
+}
+
 /// Runs actions the way `act` does: not while the user has taken over, deletions asked about
 /// first, held while the user is talking or just said something. Puts the phase back as it
 /// was, so a watch's script run while the agent is idle leaves it idle.
 pub(crate) fn run_checked(inner: &Inner, actions: &[Action]) -> Result<BatchReport, String> {
+    run_checked_from(inner, actions, 0)
+}
+
+/// [`run_checked`], for the rest of a batch whose first `first` actions already ran.
+pub(crate) fn run_checked_from(inner: &Inner, actions: &[Action], first: usize) -> Result<BatchReport, String> {
     if inner.read(|s| s.is_paused()) {
         return Err("Paused by the user. Don't continue; wait for their next message.".into());
     }
@@ -192,7 +243,7 @@ pub(crate) fn run_checked(inner: &Inner, actions: &[Action]) -> Result<BatchRepo
         s.phase = Phase::Acting;
         s.stage.driving = true;
     });
-    let report = run_batch(inner, actions, State::is_paused);
+    let report = run_batch(inner, actions, first, State::is_paused);
     inner.update(|s| {
         s.stage.target = None;
         if s.phase == Phase::Acting {
@@ -234,7 +285,7 @@ pub(crate) fn run_script(inner: &Inner, actions: &[Action]) -> Result<BatchRepor
             Ok(())
         })
         .map_err(|why| Refused::Now(why.to_string()))?;
-    let report = run_batch(inner, actions, |s| s.is_paused() || s.script_interrupted || s.phase != Phase::Idle);
+    let report = run_batch(inner, actions, 0, |s| s.is_paused() || s.script_interrupted || s.phase != Phase::Idle);
     inner.update(|s| {
         s.scripting = false;
         s.stage.target = None;
@@ -251,20 +302,23 @@ pub(crate) enum Refused {
     Never(String),
 }
 
+#[derive(Default)]
 pub(crate) struct BatchReport {
     pub lines: Vec<String>,
     pub failed: bool,
-    ran_any: bool,
+    pub ran_any: bool,
 }
 
-/// Runs actions in order until one fails or `stopped` says the user took over.
-fn run_batch(inner: &Inner, actions: &[Action], stopped: impl Fn(&State) -> bool) -> BatchReport {
+/// Runs actions in order until one fails or `stopped` says the user took over. `first`: the
+/// number of the batch's actions already run (early, as the model wrote them), for the report.
+fn run_batch(inner: &Inner, actions: &[Action], first: usize, stopped: impl Fn(&State) -> bool) -> BatchReport {
     let pace = inner.settings().pace.preview_ms();
-    let mut report = BatchReport { lines: Vec::new(), failed: false, ran_any: false };
+    let mut report = BatchReport::default();
+    let total = first + actions.len();
     for (i, action) in actions.iter().enumerate() {
         let (paused, spoke) = inner.read(|s| (stopped(s), s.gate.has_pending()));
         if paused {
-            report.lines.push(format!("Stopped by the user after {i} of {} actions.", actions.len()));
+            report.lines.push(format!("Stopped by the user after {} of {total} actions.", first + i));
             report.failed = true;
             break;
         }
@@ -272,58 +326,83 @@ fn run_batch(inner: &Inner, actions: &[Action], stopped: impl Fn(&State) -> bool
             report.lines.push(format!("Held the remaining {} actions: the user just said something (see above). Re-plan before going on.", actions.len() - i));
             break;
         }
-        preview(inner, action, pace);
-        // The user may take over while the preview shows.
-        if inner.read(&stopped) {
-            report.lines.push(format!("Stopped by the user after {i} of {} actions.", actions.len()));
-            report.failed = true;
+        let prev = if i > 0 { actions.get(i - 1) } else { None };
+        if !run_one(inner, action, first + i, prev, i + 1 < actions.len(), &stopped, pace, &mut report) {
             break;
-        }
-        // An app opened while Glide has the keyboard can't come forward either.
-        if matches!(action, Action::Type { .. } | Action::Key { .. } | Action::OpenApp { .. }) {
-            keys_off_panel(inner);
-        }
-        // A click on another app's window brings it forward only once that app has taken the
-        // mouse-down: keys sent right behind it would land in the app that was in front.
-        if matches!(action, Action::Type { .. } | Action::Key { .. }) && i > 0 && matches!(actions[i - 1], Action::Click { .. }) {
-            std::thread::sleep(KEYS_AFTER_CLICK);
-        }
-        let done = match action {
-            Action::Type { text } => type_until_stopped(inner, text, &stopped),
-            _ => inner.desktop.perform(action),
-        };
-        match done {
-            Ok(note) => {
-                if let Some(t) = &inner.trace {
-                    t.action(&action.describe());
-                }
-                report.ran_any = true;
-                report.lines.push(format!("{}. {} — {note}", i + 1, action.describe()));
-                let pointer = inner.desktop.pointer();
-                let arrow = matches!(action, Action::Key { combo } if is_arrow(combo));
-                let now = inner.now_ms();
-                inner.update(|s| {
-                    if arrow {
-                        s.arrow_ms = Some(now);
-                    }
-                    s.feed.push(FeedKind::Action, action.describe());
-                    s.stage.cursor = Some(pointer);
-                });
-                // Typed text lands as the app takes it (a path field completing as it goes): a
-                // Return pressed before it has does nothing, and costs the model a round trip.
-                if matches!(action, Action::Type { .. }) && i + 1 < actions.len() {
-                    inner.desktop.settle(TYPED_QUIET, TYPED_MAX);
-                }
-            }
-            Err(e) => {
-                report.lines.push(format!("{}. {} — FAILED: {e}. Stopped here.", i + 1, action.describe()));
-                report.failed = true;
-                note_permission(inner, &e);
-                break;
-            }
         }
     }
     report
+}
+
+/// One action, the way a batch runs it: shown first, the keyboard off Glide's panel, typing
+/// stopped by a takeover. `n`: its place in the batch (from 0); `prev`: the action before it;
+/// `more`: others follow. Whether to go on.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_one(
+    inner: &Inner,
+    action: &Action,
+    n: usize,
+    prev: Option<&Action>,
+    more: bool,
+    stopped: &impl Fn(&State) -> bool,
+    pace: u64,
+    report: &mut BatchReport,
+) -> bool {
+    preview(inner, action, pace);
+    // The user may take over while the preview shows.
+    if inner.read(stopped) {
+        report.lines.push(format!("Stopped by the user after {n} actions."));
+        report.failed = true;
+        return false;
+    }
+    // Keys must land in the user's app, not Glide's panel. An app being opened takes the
+    // keyboard itself once the panel lets go: handing it to the app in front first only
+    // costs time (~0.6 s), so the panel just lets go.
+    match action {
+        Action::Type { .. } | Action::Key { .. } => keys_off_panel(inner),
+        Action::OpenApp { .. } => panel_lets_go(inner),
+        _ => {}
+    }
+    // A click on another app's window brings it forward only once that app has taken the
+    // mouse-down: keys sent right behind it would land in the app that was in front.
+    if matches!(action, Action::Type { .. } | Action::Key { .. }) && matches!(prev, Some(Action::Click { .. })) {
+        std::thread::sleep(KEYS_AFTER_CLICK);
+    }
+    let done = match action {
+        Action::Type { text } => type_until_stopped(inner, text, stopped),
+        _ => inner.desktop.perform(action),
+    };
+    match done {
+        Ok(note) => {
+            if let Some(t) = &inner.trace {
+                t.action(&action.describe());
+            }
+            report.ran_any = true;
+            report.lines.push(format!("{}. {} — {note}", n + 1, action.describe()));
+            let pointer = inner.desktop.pointer();
+            let arrow = matches!(action, Action::Key { combo } if is_arrow(combo));
+            let now = inner.now_ms();
+            inner.update(|s| {
+                if arrow {
+                    s.arrow_ms = Some(now);
+                }
+                s.feed.push(FeedKind::Action, action.describe());
+                s.stage.cursor = Some(pointer);
+            });
+            // Typed text lands as the app takes it (a path field completing as it goes): a
+            // Return pressed before it has does nothing, and costs the model a round trip.
+            if matches!(action, Action::Type { .. }) && more {
+                inner.desktop.settle(TYPED_QUIET, TYPED_MAX);
+            }
+            true
+        }
+        Err(e) => {
+            report.lines.push(format!("{}. {} — FAILED: {e}. Stopped here.", n + 1, action.describe()));
+            report.failed = true;
+            note_permission(inner, &e);
+            false
+        }
+    }
 }
 
 fn is_arrow(combo: &str) -> bool {
@@ -360,6 +439,22 @@ fn keys_off_panel(inner: &Inner) {
         wait_off_glide(&on_glide, 30);
     }
     note(if handed { "handed to the user's app" } else { "couldn't hand them back" });
+}
+
+/// The panel lets go of the keyboard (hidden and shown again), without handing it to the app
+/// in front: for an app about to be opened, which comes forward with it.
+fn panel_lets_go(inner: &Inner) {
+    if !inner.read(|s| s.panel_has_keys) {
+        return;
+    }
+    wait_for_panel_typing(inner);
+    if let Some(release) = inner.release_keys.get() {
+        release();
+        wait_off_glide(&|| inner.read(|s| s.panel_has_keys), 10);
+    }
+    if let Some(t) = &inner.trace {
+        t.keys("panel let go (opening an app)", inner.read(|s| s.panel_has_keys), inner.desktop.keyboard_on_glide(), &inner.desktop.keys_whereabouts());
+    }
 }
 
 /// Polls (every 15 ms, `tries` times) until the keyboard is off Glide. Whether it is.

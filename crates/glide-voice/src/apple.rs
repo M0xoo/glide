@@ -39,6 +39,11 @@ impl AppleSpeech {
         Ok((Self { stdin: Mutex::new(stdin), child: Mutex::new(child) }, rx))
     }
 
+    /// Also report what the mic hears, as [`VoiceEvent::Audio`] (the helper only does while asked).
+    pub(crate) fn send_audio(&self, on: bool) {
+        self.send(if on { "audio on" } else { "audio off" });
+    }
+
     fn send(&self, line: &str) {
         let mut w = self.stdin.lock().unwrap_or_else(|p| p.into_inner());
         let _ = writeln!(w, "{line}").and_then(|()| w.flush());

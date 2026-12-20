@@ -19,8 +19,11 @@ use crate::inner::Inner;
 use crate::route;
 use crate::state::{PendingPause, State, Talk};
 use glide_core::{FeedKind, VoiceState};
+use glide_provider::Dictation;
+use glide_voice::agent::{Ear, WithAgent};
 use glide_voice::apple::AppleSpeech;
-use glide_voice::claude::{ClaudeCode, WithClaude};
+use glide_voice::claude::ClaudeCode;
+use glide_voice::codex::{Codex, Launch};
 use glide_voice::{Mic, Recognizer, VoiceEvent};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -51,7 +54,7 @@ pub fn start(inner: &Arc<Inner>) {
         inner.update(|s| s.voice.state = VoiceState::Unavailable("Voice is off (GLIDE_VOICE=off).".into()));
         return;
     }
-    match AppleSpeech::spawn().and_then(|(rec, events)| WithClaude::wrap(rec, events)) {
+    match AppleSpeech::spawn().and_then(|(rec, events)| WithAgent::wrap(rec, events)) {
         Ok((rec, events)) => {
             listen_to(inner, Arc::new(rec), events);
             follow_provider(inner);
@@ -69,19 +72,26 @@ pub(crate) fn listen_to(inner: &Arc<Inner>, rec: Arc<dyn Recognizer>, events: Re
     std::thread::Builder::new().name("glide-voice-endpoint".into()).spawn(move || endpoint(&ticker)).expect("spawn voice endpoint");
 }
 
-/// With Claude as the agent, Claude Code's dictation has the last word on what was said; with any
-/// other, speech stays Apple's, on this Mac. Called when the provider may have changed.
+/// With Claude or Codex as the agent, its own voice input has the last word on what was said; with
+/// any other, speech stays Apple's, on this Mac (and with `GLIDE_AGENT_VOICE=off`, always). Called
+/// when the provider may have changed.
 pub(crate) fn follow_provider(inner: &Arc<Inner>) {
     let Some(rec) = inner.voice.get() else { return };
-    let with = match std::env::var("GLIDE_CLAUDE_VOICE") {
-        Ok(v) if v == "off" => None,
-        // Tests: this `claude` for dictation, whatever runs the agent.
-        Ok(binary) => inner.provider().dictation().map(|(_, path)| (binary, path)),
-        // A recording fed in by a test isn't in the room for Claude Code's own mic to hear.
-        Err(_) if ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR"].iter().any(|v| std::env::var_os(v).is_some()) => None,
-        Err(_) => inner.provider().dictation(),
+    let wanted = std::env::var("GLIDE_AGENT_VOICE").ok();
+    let injected = ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR"].iter().any(|v| std::env::var_os(v).is_some());
+    let ear = match inner.provider().dictation().filter(|_| wanted.as_deref() != Some("off")) {
+        // A recording fed in by a test isn't in the room for Claude Code's own mic to hear, unless
+        // the test brings its own `claude`.
+        Some(Dictation::ClaudeCode { binary, path }) if wanted.is_some() || !injected => {
+            Some(Ear::Claude(ClaudeCode { binary: wanted.unwrap_or(binary), path, dir: inner.support_dir.join("dictation") }))
+        }
+        Some(Dictation::CodexLive { binary, launch }) => {
+            let launch = move || launch().map(|l| Launch { args: l.args, env: l.env, cwd: l.cwd });
+            Some(Ear::Codex(Codex { binary, launch: Arc::new(launch) }))
+        }
+        _ => None,
     };
-    rec.use_claude(with.map(|(binary, path)| ClaudeCode { binary, path, dir: inner.support_dir.join("dictation") }));
+    rec.use_agent(ear);
 }
 
 /// The push-to-talk key went down or up.
@@ -371,7 +381,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
                 false
             });
         }
-        VoiceEvent::Status(_) | VoiceEvent::Injected { .. } => {}
+        VoiceEvent::Status(_) | VoiceEvent::Injected { .. } | VoiceEvent::Audio(_) => {}
     }
 }
 

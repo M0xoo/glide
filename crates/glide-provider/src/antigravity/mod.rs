@@ -56,6 +56,7 @@ fn cli(binary: &str, args: &[&str], signed_in: bool, max: Duration) -> Option<St
         model: String::new(),
         effort: None,
         profile: crate::ToolProfile::WebOnly,
+        hard: false,
         mcp: None,
         cwd: home.clone(),
     };
@@ -281,6 +282,7 @@ mod antigravity_live {
             model: "gemini-helium".into(),
             effort: Some("low".into()),
             profile: if mcp.is_some() { ToolProfile::Desk } else { ToolProfile::WebOnly },
+            hard: false,
             mcp,
             cwd: std::env::temp_dir().join(format!("glide-agy-live-{name}-{}", std::process::id())),
         }

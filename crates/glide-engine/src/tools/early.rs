@@ -99,6 +99,7 @@ fn run(inner: &Inner, rx: std::sync::mpsc::Receiver<Value>) -> Done {
     let mut done = Done::default();
     let mut prev: Option<Action> = None;
     for v in rx {
+        super::look::let_finish(inner);
         // Once it stopped, the rest is the call's to run.
         if done.held.is_some() || done.report.failed || parse::looks_at(&v).is_some() {
             continue;

@@ -11,13 +11,14 @@ mod proto;
 mod session;
 
 use crate::cli_env::{child_path, find_binary};
-use crate::{Health, ModelInfo, Provider, SessionSpec, Started};
+use crate::{CliLaunch, Dictation, Health, ModelInfo, Provider, SessionSpec, Started, ToolProfile};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+#[derive(Clone)]
 pub struct CodexCli {
     binary: String,
 }
@@ -101,10 +102,35 @@ impl CodexCli {
     /// Write the locked-down catalog for one session.
     fn write_catalog(&self) -> Result<PathBuf, String> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let patched = self.raw_catalog().and_then(|r| args::patch_catalog(&r)).ok_or("Codex has no model list yet. Run `codex` once in Terminal, then try again.")?;
         let path = std::env::temp_dir().join(format!("glide-codex-models-{}-{}.json", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        std::fs::write(&path, patched).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+        self.write_catalog_to(&path)?;
         Ok(path)
+    }
+
+    fn write_catalog_to(&self, path: &Path) -> Result<(), String> {
+        let patched = self.raw_catalog().and_then(|r| args::patch_catalog(&r)).ok_or("Codex has no model list yet. Run `codex` once in Terminal, then try again.")?;
+        std::fs::write(path, patched).map_err(|e| format!("can't write {}: {e}", path.display()))
+    }
+
+    /// `codex app-server` for its live voice: as locked down as a session, without Glide's tools,
+    /// on a home of its own. It starts an agent on what it hears, which must find nothing to do it
+    /// with.
+    fn voice_launch(&self) -> Result<CliLaunch, String> {
+        let auth = std::fs::read_to_string(codex_home().join("auth.json")).map_err(|_| "Codex isn't signed in")?;
+        if !on_a_plan(&auth) {
+            return Err("live voice needs Codex signed in with ChatGPT".into());
+        }
+        let own_home = std::env::temp_dir().join("glide-codex-voice");
+        home::prepare(&own_home, &codex_home())?;
+        let cwd = own_home.join("empty");
+        std::fs::create_dir_all(&cwd).map_err(|e| format!("can't create {}: {e}", cwd.display()))?;
+        let catalog = own_home.join("models.json");
+        self.write_catalog_to(&catalog)?;
+        let spec = SessionSpec { system_prompt: String::new(), model: self.default_model(), effort: None, profile: ToolProfile::Desk, hard: false, cwd: cwd.clone(), mcp: None };
+        let mut args = args::build(&spec, Some(&catalog), known_features(&self.binary).as_deref());
+        args.extend(["-c".into(), "web_search=\"disabled\"".into()]);
+        let env = vec![("CODEX_HOME".to_string(), own_home.to_string_lossy().into_owned()), ("PATH".into(), child_path())];
+        Ok(CliLaunch { args, env, cwd })
     }
 
     /// Signed in with a file login: what Glide's own home can share. (A login kept in the
@@ -114,7 +140,20 @@ impl CodexCli {
     }
 }
 
+/// Signed in with ChatGPT (`auth`: Codex's auth.json). With an API key, live voice would be billed
+/// by the minute.
+fn on_a_plan(auth: &str) -> bool {
+    let Ok(a) = serde_json::from_str::<Value>(auth) else { return false };
+    a["tokens"].is_object() && a["auth_mode"].as_str().is_none_or(|m| m == "chatgpt")
+}
+
 impl Provider for CodexCli {
+    /// Codex's live voice writes down what it hears.
+    fn dictation(&self) -> Option<Dictation> {
+        let cli = self.clone();
+        Some(Dictation::CodexLive { binary: self.binary.clone(), launch: Arc::new(move || cli.voice_launch()) })
+    }
+
     fn id(&self) -> &'static str {
         "codex"
     }
@@ -130,6 +169,11 @@ impl Provider for CodexCli {
         } else {
             cached
         }
+    }
+
+    /// The catalog names no smartest one: the first it doesn't call fast or old.
+    fn expert_model(&self) -> Option<String> {
+        self.models().into_iter().find(|m| m.note == "smarter").map(|m| m.id)
     }
 
     fn default_model(&self) -> String {
@@ -168,7 +212,7 @@ impl Provider for CodexCli {
             }
         };
         if self.signed_in() {
-            Health { installed: true, version: Some(version), detail: "Runs on your ChatGPT plan through the Codex CLI.".into() }
+            Health { installed: true, version: Some(version), detail: "Runs on your ChatGPT plan through the Codex CLI. On a plan with voice it also hears what you say: while you talk, the sound goes to OpenAI to be written down, and the minutes count against your Codex usage.".into() }
         } else {
             Health { installed: false, version: Some(version), detail: "Codex isn't signed in. Run `codex login` in Terminal.".into() }
         }
@@ -205,6 +249,14 @@ impl Provider for CodexCli {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_is_for_chatgpt_sign_ins() {
+        assert!(on_a_plan(r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"x"}}"#));
+        assert!(on_a_plan(r#"{"tokens":{"id_token":"x"}}"#), "before auth_mode");
+        assert!(!on_a_plan(r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk"}"#));
+        assert!(!on_a_plan("{"));
+    }
 
     #[test]
     fn models_come_from_the_cache_listed_only_picture_taker_first() {
@@ -250,6 +302,7 @@ mod live {
             model: CodexCli::default().default_model(),
             effort: Some("medium".into()),
             profile: ToolProfile::WebOnly,
+            hard: false,
             mcp: None,
             cwd: std::env::temp_dir().join("glide-codex-live"),
         }

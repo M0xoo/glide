@@ -298,7 +298,7 @@ fn claude_codes_dictation_has_the_last_word() {
         std::fs::create_dir_all(&drop).unwrap();
         let trace = glide_e2e::out_dir().join(format!("{name}-trace.jsonl"));
         let _ = std::fs::remove_file(&trace);
-        let g = GlideApp::launch(name, &[("GLIDE_VOICE_INJECT_DIR", drop.display().to_string()), ("GLIDE_VOICE_INJECT_SOLO", "1".into()), ("GLIDE_CLAUDE_VOICE", voice.clone()), ("GLIDE_TRACE", trace.display().to_string())]);
+        let g = GlideApp::launch(name, &[("GLIDE_VOICE_INJECT_DIR", drop.display().to_string()), ("GLIDE_VOICE_INJECT_SOLO", "1".into()), ("GLIDE_AGENT_VOICE", voice.clone()), ("GLIDE_TRACE", trace.display().to_string())]);
         // Claude Code starts with the mic, and tries a recording first.
         std::thread::sleep(Duration::from_secs(10));
         let (mut got, mut waits) = (vec![], vec![]);

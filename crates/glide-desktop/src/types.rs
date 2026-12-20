@@ -35,11 +35,15 @@ pub struct ObserveOptions {
     pub query: Option<String>,
     /// Include plain text, not just controls.
     pub include_text: bool,
+    /// The whole window, what's scrolled out of view too (as with a `query`).
+    pub whole: bool,
+    /// Stop reading then, and return what was read (marked as cut).
+    pub until: Option<std::time::Instant>,
 }
 
 impl Default for ObserveOptions {
     fn default() -> Self {
-        Self { max_nodes: 220, query: None, include_text: true }
+        Self { max_nodes: 220, query: None, include_text: true, whole: false, until: None }
     }
 }
 

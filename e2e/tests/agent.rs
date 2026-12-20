@@ -156,6 +156,42 @@ fn a_correction_mid_task_changes_what_it_does() {
     assert!(right, "TextEdit has: {text:?}");
 }
 
+/// A hard question (one right answer, found by exhaustive search) and something to do
+/// meanwhile: a stronger model works on the first while Glide does the second.
+#[test]
+#[ignore = "real Mac and real agent: run with scripts/e2e.sh agent"]
+fn does_the_rest_while_a_hard_question_is_worked_out() {
+    let _apps = Apps::note(&["TextEdit", "Calculator"]);
+    let glide = AgentRun::launch("expert");
+    let problems: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../crates/glide-sim/tests/hard.json")).unwrap();
+    let p = &problems[3];
+    let file = glide.dir().join(format!("{}.txt", nonce()));
+    std::fs::write(&file, p["text"].as_str().unwrap()).unwrap();
+    std::process::Command::new("open").args(["-a", "TextEdit"]).arg(&file).status().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let started = Instant::now();
+    let mark = glide.type_request("Work out the question in this document and write the answer, just the number, on a new line at the end of it. Also use Calculator to work out 1234 times 56.");
+    let submitted = glide.wait_event(mark, Duration::from_secs(10), |e| e["kind"] == "submit").and_then(|e| e["t"].as_u64());
+    // Glide may be idle while the expert thinks: done is when the answer is in the document.
+    let answer = p["answer"].as_str().unwrap();
+    let right = || textedit_text().trim_end().lines().last().is_some_and(|l| l.trim() == answer);
+    let until = Instant::now() + TASK;
+    while !right() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let wrote = right();
+    let phase = glide.wait_settled(mark, TASK);
+    let opened = glide.wait_event(mark, Duration::from_secs(1), |e| e["kind"] == "action" && e["what"] == "Open Calculator").and_then(|e| e["t"].as_u64());
+    let asked = glide.tools(mark).iter().filter(|t| t["name"] == "ask_expert").count();
+    let mut m = glide.measure(mark, started);
+    m["calculator_up_ms"] = serde_json::json!(submitted.zip(opened).map(|(a, b)| b.saturating_sub(a)));
+    m["expert"] = serde_json::json!(asked);
+    record("agent: does the rest while a hard question is worked out", wrote && opened.is_some(), m);
+    glide.assert_no_stray_submits();
+    assert!(wrote, "wanted {answer} last; TextEdit has {:?}; tools: {:?}", textedit_text(), tool_names(&glide.tools(mark)));
+    assert!(opened.is_some() && phase.as_deref() == Some("Idle"), "{phase:?}; tools: {:?}", tool_names(&glide.tools(mark)));
+}
+
 /// Ask → app up: from the request to the app in front ("open chrome": Chrome already running
 /// comes forward; "open calculator": it starts). 3 tries each, typed.
 #[test]

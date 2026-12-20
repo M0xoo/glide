@@ -188,6 +188,17 @@ pub fn spawn_background(inner: &Arc<Inner>, args: &Value) -> ToolOutput {
     }
 }
 
+/// Put a hard question to a stronger model while the agent goes on.
+pub fn ask_expert(inner: &Arc<Inner>, args: &Value) -> ToolOutput {
+    let Some(question) = args["question"].as_str().map(str::trim).filter(|q| !q.is_empty()) else {
+        return ToolOutput::error("ask_expert needs a `question`");
+    };
+    match background::ask_expert(inner, question, args["context"].as_str()) {
+        Ok(model) => ToolOutput::text(format!("{model} is on it. {}", crate::prompts::EXPERT_ASKED)),
+        Err(e) => ToolOutput::error(e),
+    }
+}
+
 /// Keep a fact about the user for the sessions after this one (`profile.md`).
 pub fn remember(inner: &Inner, args: &Value) -> ToolOutput {
     use glide_core::profile::Remembered;

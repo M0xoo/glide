@@ -55,6 +55,7 @@ mod tests {
             model: "sonnet".into(),
             effort: Some("low".into()),
             profile: ToolProfile::Desk,
+            hard: false,
             cwd: "/tmp".into(),
             mcp: Some(McpEndpoint { name: "glide".into(), url: "http://127.0.0.1:9/mcp".into(), token: "t0k".into() }),
         }

@@ -129,6 +129,15 @@ pub fn all() -> Vec<ToolDef> {
             read_only: true,
         },
         ToolDef {
+            name: "ask_expert",
+            description: "Put a hard question to a stronger, slower model. Returns at once; the answer reaches you later, with a tool result or as a message. It sees all the text of the window in front and a picture of the screen as they are when you call this, and what the user asked: don't copy those in. Only for what takes careful reasoning; not for everyday requests, plain sums or things to look up.",
+            input_schema: json!({"type": "object", "required": ["question"], "properties": {
+                "question": {"type": "string", "description": "What to work out, and the form you need the answer in (\"a single figure\", \"the fixed function, whole\")"},
+                "context": {"type": "string", "description": "What it needs that isn't on screen or in the user's words (something you read earlier)"}
+            }}),
+            read_only: true,
+        },
+        ToolDef {
             name: "watch",
             description: "Watch a window over time (a video, a live score, a build or upload, a page that's loading) without screenshots: Glide captures it on this Mac, reads the text on screen when it changes and transcribes its sound, and you hear back only when `until` holds (an alert) or, with no `until`, when the time is up (a timeline of the text as it first showed and what was said, ~300 tokens a minute). Returns at once; keep working or end your turn. `then`: actions to run the moment `until` holds, without asking you first (same format as `act`; aim a click at text read on screen with {\"do\": \"click\", \"at_text\": \"Skip Ad\"}, since element ids will be stale by then). `repeat`: run `then` each time it holds again, until `duration_s` runs out. Keys and typing go to the app in front. For what has no words (a game, a stream, a face, a chart, a colour), use `until.looks`: a small model looks at the window's frames as they change, about every 1.5 s, and the watch ends when it sees what you describe; text and speech conditions are faster and free, so prefer them when the thing comes with words. Stop one with {\"stop\": id}.",
             input_schema: json!({"type": "object", "properties": {

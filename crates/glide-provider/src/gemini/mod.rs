@@ -254,7 +254,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let g = GeminiCli::default();
         let cwd = std::env::temp_dir().join(format!("glide-gemini-live-{}", std::process::id()));
-        let spec = SessionSpec { system_prompt: "Answer in one word.".into(), model: "flash".into(), effort: Some("low".into()), profile: ToolProfile::WebOnly, mcp: None, cwd };
+        let spec = SessionSpec { system_prompt: "Answer in one word.".into(), model: "flash".into(), effort: Some("low".into()), profile: ToolProfile::WebOnly, hard: false, mcp: None, cwd };
         let t0 = Instant::now();
         let (s, rx) = g.start(spec).unwrap();
         s.send("Say hello.");
@@ -292,7 +292,7 @@ mod tests {
         let g = GeminiCli::default();
         let cwd = std::env::temp_dir().join(format!("glide-gemini-live-mcp-{}", std::process::id()));
         let mcp = Some(McpEndpoint { name: "glide".into(), url, token: "test-token".into() });
-        let spec = SessionSpec { system_prompt: "You are Glide's test agent.".into(), model: "flash".into(), effort: Some("low".into()), profile: ToolProfile::Desk, mcp, cwd };
+        let spec = SessionSpec { system_prompt: "You are Glide's test agent.".into(), model: "flash".into(), effort: Some("low".into()), profile: ToolProfile::Desk, hard: false, mcp, cwd };
         let t0 = Instant::now();
         let (s, rx) = g.start(spec).unwrap();
         let until_turn_end = |rx: &Receiver<AgentEvent>, out: &mut Vec<AgentEvent>| {

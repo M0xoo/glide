@@ -31,6 +31,8 @@ pub struct Inner {
     pub heard_names: Mutex<glide_core::soundalike::Heard>,
     /// An `act` call being run as the model writes it.
     pub early: Mutex<Option<crate::tools::Early>>,
+    /// The screen as it was when the agent began asking an expert (see `tools::look`).
+    pub looks: Mutex<crate::tools::Looks>,
     /// The app and window in front when the model last saw the screen (a tool result, a
     /// request): an action written since is stale if they changed.
     pub seen_front: Mutex<Option<(String, Option<String>)>>,
@@ -104,6 +106,7 @@ impl Inner {
             learned: Mutex::new(learned),
             heard_names: Mutex::new(heard_names),
             early: Mutex::default(),
+            looks: Mutex::default(),
             seen_front: Mutex::default(),
             closed: std::sync::atomic::AtomicBool::new(false),
             watches: Mutex::default(),
@@ -155,6 +158,22 @@ impl Inner {
         let model = glide_provider::resolve_model(&*p, &s.model);
         let effort = glide_provider::resolve_effort(&*p, s.effort.as_deref());
         (p, model, effort)
+    }
+
+    /// Who hard questions go to (`ask_expert`): provider, model, effort. `None` when there's
+    /// nobody who'd think harder than the agent, or the user turned it off.
+    pub fn expert(&self) -> Option<(Arc<dyn Provider>, String, Option<String>)> {
+        Self::expert_for(&self.settings())
+    }
+
+    /// [`Inner::expert`] under these settings. May ask the provider for its models (a file, a
+    /// local server): not for the UI thread.
+    pub fn expert_for(s: &Settings) -> Option<(Arc<dyn Provider>, String, Option<String>)> {
+        let p = glide_provider::by_id(&s.provider).unwrap_or_else(|| glide_provider::registry().remove(0));
+        let model = glide_provider::resolve_model(&*p, &s.model);
+        let wanted = s.experts.get(p.id()).cloned();
+        let (model, effort) = glide_provider::resolve_expert(&*p, wanted.as_deref(), &model)?;
+        Some((p, model, effort))
     }
 
     pub fn session(&self) -> Option<Arc<dyn Session>> {

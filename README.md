@@ -154,9 +154,15 @@ tells when you're done. What happens to the final words depends on the model Gli
   in your Claude Code history. Glide runs a second, hidden `claude` for it (about 250 MB of
   memory). Commands of one or two words, languages it doesn't know, and any time it doesn't
   answer within a moment use Apple's words instead.
+- **Codex:** Codex's live voice (what `/voice` uses) writes them down. It needs a ChatGPT plan
+  that has it (Plus, Pro, Business, Enterprise or Edu; not Free, not an API key) and it counts
+  against that plan's Codex usage, at OpenAI's rate of about $0.05 a minute: the call starts with
+  your first words and ends 20 seconds after your last. The sound goes to OpenAI only while you
+  talk. Commands of one or two words, and any time it doesn't answer within a moment, use Apple's
+  words.
 - **Any other model:** Apple's words are used, and no audio leaves your Mac.
 
-To keep audio on your Mac with Claude too, start Glide with `GLIDE_CLAUDE_VOICE=off`.
+To keep audio on your Mac with Claude and Codex too, start Glide with `GLIDE_AGENT_VOICE=off`.
 
 **Releasing a signed build.** With a *Developer ID Application* certificate, `bundle.sh` signs
 with the hardened runtime. Add `--notarize` (with `GLIDE_NOTARY_PROFILE`, or `GLIDE_NOTARY_KEY`,
@@ -194,6 +200,10 @@ Things to try:
   Lisbon"*.
 - *"Check hotel prices in Lisbon for 12–14 April"*: research tasks run in the background and the
   answer shows up in the panel.
+- *"Work out the cheapest order for these jobs and write it at the end, and make a folder for each"*:
+  the hard part goes to a stronger model (Opus, with Claude) while Glide gets on with the rest, and
+  its answer goes in when it comes. The panel shows it thinking; × stops it. Pick the model, or turn
+  it off, under **Hard questions** in the Model sheet.
 
 Settings and the panel's position live in `~/Library/Application Support/Glide/`. To use a
 different model, change `"model"` in `settings.json` (default `sonnet`).

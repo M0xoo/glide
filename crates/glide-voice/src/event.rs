@@ -46,8 +46,34 @@ pub enum VoiceEvent {
     Exited,
     /// The chance (0–1) the turn so far is finished, from how it sounds (after `judge_turn`).
     Turn { p: f32 },
+    /// 20 ms of what the mic hears, as an Opus packet (only while it's asked for; never leaves
+    /// this crate).
+    Audio(Vec<u8>),
     /// Tests only: a recording fed into the mic started (`true`) or ended (`false`).
     Injected { playing: bool },
+}
+
+/// Standard base64, as the helper writes it. `None` if it isn't.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    for four in text.chunks(4) {
+        let mut bits = 0u32;
+        for &c in four {
+            let six = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            };
+            bits = bits << 6 | u32::from(six);
+        }
+        bits <<= 6 * (4 - four.len());
+        out.extend_from_slice(&bits.to_be_bytes()[1..four.len()]);
+    }
+    Some(out)
 }
 
 /// One line of the helper's output.
@@ -80,6 +106,7 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
         "ended" => VoiceEvent::Ended { u, finalize_ms: v["finalize_ms"].as_u64().unwrap_or(0) },
         "cancelled" => VoiceEvent::Cancelled { u },
         "turn" => VoiceEvent::Turn { p: v["p"].as_f64()? as f32 },
+        "audio" => VoiceEvent::Audio(base64(v["opus"].as_str()?)?),
         "injecting" => VoiceEvent::Injected { playing: true },
         "injected" => VoiceEvent::Injected { playing: false },
         "error" => VoiceEvent::Error { message: text("message"), permission: v["permission"].as_bool().unwrap_or(false) },
@@ -123,6 +150,9 @@ mod tests {
 
     #[test]
     fn ignores_noise() {
+        assert_eq!(parse(r#"{"type":"audio","opus":"eAEa9eg="}"#), Some(VoiceEvent::Audio(vec![0x78, 1, 0x1a, 0xf5, 0xe8])));
+        assert_eq!(parse(r#"{"type":"audio","opus":"//79"}"#), Some(VoiceEvent::Audio(vec![0xff, 0xfe, 0xfd])));
+        assert_eq!(parse(r#"{"type":"audio","opus":"a b"}"#), None);
         assert_eq!(parse("not json"), None);
         assert_eq!(parse(r#"{"type":"mystery"}"#), None);
         assert_eq!(parse(r#"{"no":"type"}"#), None);

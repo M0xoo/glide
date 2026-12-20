@@ -224,9 +224,16 @@ impl Engine {
         if old.provider != new.provider {
             voice::follow_provider(&self.inner);
         }
-        if (old.provider, old.model, old.effort) != (new.provider.clone(), new.model.clone(), new.effort.clone()) {
+        let switched = (&old.provider, &old.model, &old.effort) != (&new.provider, &new.model, &new.effort);
+        if switched || old.experts != new.experts {
             let inner = self.inner.clone();
-            std::thread::spawn(move || foreground::restart(&inner));
+            // Whether there's an expert to ask is in the agent's prompt and tools; which one isn't.
+            let offered = |s: &Settings| crate::inner::Inner::expert_for(s).is_some();
+            std::thread::spawn(move || {
+                if switched || offered(&old) != offered(&new) {
+                    foreground::restart(&inner);
+                }
+            });
         }
     }
 
@@ -252,6 +259,11 @@ impl Engine {
     /// Stops a watch the user no longer wants (× on its chip); the agent hears what it saw.
     pub fn stop_watch(&self, id: u64) {
         let _ = crate::tools::stop_watch(&self.inner, id);
+    }
+
+    /// Stops an expert the user won't wait for (× on its chip); the agent goes on without.
+    pub fn stop_expert(&self, id: u64) {
+        crate::background::stop_expert(&self.inner, id);
     }
 
     pub fn clear_pick(&self) {
@@ -286,6 +298,7 @@ impl Engine {
         if let Some(fg) = self.inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take() {
             fg.session.kill();
         }
+        crate::background::drop_experts(&self.inner);
         if let Some(p) = self.inner.publisher.get() {
             p.stop();
         }
@@ -298,6 +311,9 @@ impl Engine {
 /// Stop the agent's turn but keep its conversation. `took_over`: the user grabbed the
 /// mouse/keyboard (vs. pressed stop).
 pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
+    if !took_over {
+        crate::background::stop_experts(inner);
+    }
     let paused = inner.update(|s| {
         if !s.phase.is_busy() {
             return false;
@@ -335,11 +351,15 @@ fn spawn_ticker(inner: Arc<Inner>) {
                 inner.update(|s| s.stage.expire(now));
             }
             // A watch's clock in the panel, a second at a time.
-            let behind = inner.read(|s| s.watching.iter().any(|w| now.saturating_sub(w.started_ms) / 1000 != w.elapsed_s));
+            let secs = |since: u64| now.saturating_sub(since) / 1000;
+            let behind = inner.read(|s| s.watching.iter().any(|w| secs(w.started_ms) != w.elapsed_s) || s.experts.iter().any(|e| secs(e.view.started_ms) != e.view.elapsed_s));
             if behind {
                 inner.update(|s| {
                     for w in &mut s.watching {
-                        w.elapsed_s = now.saturating_sub(w.started_ms) / 1000;
+                        w.elapsed_s = secs(w.started_ms);
+                    }
+                    for e in &mut s.experts {
+                        e.view.elapsed_s = secs(e.view.started_ms);
                     }
                 });
             }

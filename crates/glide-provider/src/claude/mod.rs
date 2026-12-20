@@ -8,7 +8,7 @@ mod parse;
 mod session;
 
 use crate::cli_env::{child_path, find_binary};
-use crate::{Health, ModelInfo, Provider, SessionSpec, Started};
+use crate::{Dictation, Health, ModelInfo, Provider, SessionSpec, Started};
 use std::process::Command;
 
 pub struct ClaudeCli {
@@ -27,8 +27,8 @@ impl Provider for ClaudeCli {
     }
 
     /// Claude Code has voice dictation.
-    fn dictation(&self) -> Option<(String, String)> {
-        Some((self.binary.clone(), child_path()))
+    fn dictation(&self) -> Option<Dictation> {
+        Some(Dictation::ClaudeCode { binary: self.binary.clone(), path: child_path() })
     }
 
     fn label(&self) -> &'static str {
@@ -52,6 +52,13 @@ impl Provider for ClaudeCli {
     fn accepts_model(&self, id: &str) -> bool {
         let base = id.strip_suffix("[1m]").unwrap_or(id);
         base.starts_with("claude-") || self.models().iter().any(|m| m.id == base)
+    }
+
+    /// `opus`, `opus[1m]` and `claude-opus-5-5` are one model to ask (different versions of a
+    /// family too: neither is the other's expert).
+    fn same_model(&self, a: &str, b: &str) -> bool {
+        let family = |id: &str| self.models().into_iter().find(|m| id.contains(&m.id)).map(|m| m.id);
+        a == b || (family(a).is_some() && family(a) == family(b))
     }
 
     /// Claude Code also takes these; the sheet doesn't offer them (slower for desk tasks).

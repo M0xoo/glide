@@ -253,6 +253,28 @@ pub fn watching_tip(p: &mut Panel) {
     p.watch_tip = Some(7);
 }
 
+/// Opus on a hard question while Glide is free again.
+pub fn thinking(p: &mut Panel) {
+    idle(p);
+    p.snap.thinking = vec![Thinking { id: 8, model: "Opus".into(), question: "Which order of the eleven jobs costs the least in late fees?".into(), started_ms: 0, elapsed_s: 14 }];
+}
+
+/// The same while Glide does the rest of the request.
+pub fn thinking_working(p: &mut Panel) {
+    thinking(p);
+    p.snap.phase = Phase::Acting;
+}
+
+pub fn thinking_tip(p: &mut Panel) {
+    thinking(p);
+    p.watch_tip = Some(8);
+}
+
+pub fn settings_expert(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("claude", "claude", "sonnet");
+    s.expert_open = true;
+}
+
 pub fn stage_watching(s: &mut StageView) {
     s.stage.watched = Some(Annotation { id: 7, rect: Rect::new(180.0, 90.0, 1080.0, 640.0), label: String::new(), until_ms: u64::MAX });
 }

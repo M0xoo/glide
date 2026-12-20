@@ -24,7 +24,8 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     }
     // "No, I said Figma": learned before anything else, so the next utterance has it.
     let learned = crate::learning::learn_from(inner, text);
-    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() });
+    // With an expert at work there's something to stop, though the agent itself is idle.
+    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() || !s.experts.is_empty() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
         Command::Resume => {
@@ -208,12 +209,17 @@ fn open_now(inner: &Arc<Inner>, said: &str, app: String, also: Option<String>) {
                 s.inbox.push(prompts::opened_for_user(&said, &app));
             }
         });
+        // An expert may have answered while the app opened.
+        crate::background::deliver_waiting(&inner);
         if done.is_err() {
             let was = inner.read(|s| s.phase.clone());
             to_agent(&inner, &said, was, also);
         }
     });
 }
+
+/// How many of the user's latest messages an expert gets with a question.
+const REQUESTS_KEPT: usize = 4;
 
 /// Everything that isn't decided here goes to the agent: a new request, words after a pause,
 /// or words mid-task.
@@ -254,6 +260,12 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         }
         // Only once it goes: a head start that's refused leaves the request's own alone.
         s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
+        // What the user asked, for an expert: as they said it, once (a head start's part is in the whole).
+        if head.is_none() {
+            s.requests.push(said.to_string());
+            let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
+            s.requests.drain(..old);
+        }
         let pick = take_pick(s, pointer);
         Some((pick, match s.phase.clone() {
         ref p if p.is_busy() => {
@@ -264,7 +276,8 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         Phase::Paused { .. } => {
             s.gate.reset();
             s.phase = Phase::Thinking;
-            Outgoing::AfterPause(with_also(text.to_string(), &also))
+            let notes = std::mem::take(&mut s.inbox);
+            Outgoing::AfterPause(with_also(with_notes(notes, text), &also))
         }
         _ => {
             s.gate.reset();
@@ -412,6 +425,11 @@ pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider:
     session
 }
 
+/// The user's screen to go with a message, if it can be read soon enough. Off the UI thread.
+pub(crate) fn screen_now_for(inner: &Arc<Inner>) -> Option<String> {
+    screen_within(inner, SCREEN_BUDGET, None)
+}
+
 /// The user's screen, if it can be read within `budget`: an app that hangs makes every
 /// accessibility call wait out its timeout, and the request must not wait on that. A read that
 /// ends later is dropped whole, its element ids too (the agent never saw them).
@@ -484,15 +502,15 @@ pub fn resume(inner: &Arc<Inner>) {
     if resumed && foreground::ensure(inner) {
         if let Some(session) = inner.session() {
             // The whole of a request it was stopped on the first part of: with the "continue".
-            let (to_the_end, rest) = inner.update(|s| {
+            let (to_the_end, rest, notes) = inner.update(|s| {
                 let rest = s.rest.take();
                 if rest.as_ref().is_some_and(|r| glide_core::to_the_end(&r.said)) {
                     s.to_the_end = Some(prompts::TO_THE_END_TURNS);
                 }
-                (s.to_the_end.is_some() && !rest.as_ref().is_some_and(|r| r.message.contains(prompts::TO_THE_END)), rest)
+                (s.to_the_end.is_some() && !rest.as_ref().is_some_and(|r| r.message.contains(prompts::TO_THE_END)), rest, std::mem::take(&mut s.inbox))
             });
             send_with_screen(inner, session, None, move |screen| {
-                let resume = screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen));
+                let resume = with_notes(notes, &screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen)));
                 let resume = match rest {
                     Some(rest) => format!("{resume}\n\n{}", rest.message),
                     None => resume,

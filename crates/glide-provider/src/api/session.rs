@@ -188,7 +188,10 @@ pub fn start(ep: Endpoint, spec: SessionSpec) -> Result<Started, String> {
         alive: AtomicBool::new(true),
     });
     let (tx, rx) = channel();
-    let worker = Worker { ep, model: spec.model.clone(), shared: shared.clone(), tx, mcp, tools: web::tools(), history: vec![chat::system(&spec.system_prompt)], calls: Default::default(), looks: Default::default(), told: false };
+    let worker = Worker { ep, model: spec.model.clone(), shared: shared.clone(), tx, mcp, // Claude, when it thinks, wants its thinking back with a tool's result, which the
+        // messages here don't carry: such a session answers from what it was given.
+        tools: if spec.hard && spec.model.starts_with("anthropic/") { vec![] } else { web::tools() },
+        history: vec![chat::system(&spec.system_prompt)], calls: Default::default(), looks: Default::default(), told: false };
     std::thread::Builder::new()
         .name(format!("glide-api-{}", worker.ep.label.to_lowercase()))
         .spawn(move || worker.run())
@@ -438,12 +441,12 @@ impl Worker {
     /// A model that answered in plain words without showing them (small local models often
     /// do): the user would see nothing at all, so its words go to them as `tell_user`. Only its
     /// closing words: what it said on the way ("Let me open Safari first") isn't the answer, nor
-    /// is a tool call it wrote out as text.
+    /// is a tool call it wrote out as text, nor "Waiting" for an expert.
     fn say_if_silent(&mut self) {
         let Some(m) = &self.mcp else { return };
         // The turn just ended without calls: the last message is the closing answer.
         let text = self.history.last().and_then(|h| h["content"].as_str()).unwrap_or_default().trim().to_string();
-        if self.told || text.is_empty() || self.shared.should_stop() || chat::written_call(&text, &self.tools) {
+        if self.told || text.is_empty() || crate::is_waiting(&text) || self.shared.should_stop() || chat::written_call(&text, &self.tools) {
             return;
         }
         let input = serde_json::json!({ "text": text });

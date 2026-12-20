@@ -14,15 +14,18 @@ pub struct Watching {
     pub elapsed_s: u64,
 }
 
+pub(crate) fn clock(s: u64) -> String {
+    if s >= 3_600 {
+        format!("{}:{:02}:{:02}", s / 3_600, s % 3_600 / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 impl Watching {
     /// “2:14”, “1:02:05” past an hour.
     pub fn clock(&self) -> String {
-        let s = self.elapsed_s;
-        if s >= 3_600 {
-            format!("{}:{:02}:{:02}", s / 3_600, s % 3_600 / 60, s % 60)
-        } else {
-            format!("{}:{:02}", s / 60, s % 60)
-        }
+        clock(self.elapsed_s)
     }
 
     /// The whole sentence: “Watching Chrome for the champion to die”.

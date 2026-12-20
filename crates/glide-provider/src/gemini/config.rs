@@ -257,6 +257,7 @@ mod tests {
             model: "flash".into(),
             effort: Some("low".into()),
             profile: ToolProfile::Desk,
+            hard: false,
             cwd: std::env::temp_dir().join(format!("glide-gemini-test-{}", std::process::id())),
             mcp: Some(McpEndpoint { name: "glide".into(), url: "http://127.0.0.1:9/mcp".into(), token: "t0k".into() }),
         }

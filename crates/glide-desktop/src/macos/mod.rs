@@ -188,6 +188,13 @@ impl Desktop for MacDesktop {
         Ok(observation)
     }
 
+    fn read_front(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
+        self.require_accessibility()?;
+        // Not Glide: its panel may still have the keyboard from the request just typed in it.
+        let pid = users_app(focused_pid(), apps::frontmost_pid, std::process::id() as i32).ok_or_else(|| DesktopError::NotFound("the app in front".into()))?;
+        self.walk_app(opts, pid).map(|(observation, _)| observation)
+    }
+
     fn observe_users_app(&self, opts: &ObserveOptions, keep_by: std::time::Instant) -> Result<Observation, DesktopError> {
         self.require_accessibility()?;
         let started = self.latest.lock().unwrap_or_else(|p| p.into_inner()).generation;

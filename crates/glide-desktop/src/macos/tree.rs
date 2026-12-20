@@ -67,7 +67,7 @@ impl<'a> Walker<'a> {
         let keys: Vec<Cf> = ATTRS.iter().map(|a| cf::string(a)).collect();
         let names = cf::array(&keys.iter().collect::<Vec<_>>());
         let query = opts.query.as_ref().map(|q| q.to_lowercase()).filter(|q| !q.is_empty());
-        let clip = if query.is_some() { EVERYWHERE } else { clip };
+        let clip = if query.is_some() || opts.whole { EVERYWHERE } else { clip };
         Self { opts, clip, names, query, out: Walk { nodes: Vec::new(), elements: Vec::new(), truncated: false }, visited: 0 }
     }
 
@@ -75,7 +75,7 @@ impl<'a> Walker<'a> {
     pub fn walk(&mut self, root: &Ax, max_depth: usize) {
         let mut stack = vec![(root.clone(), 0usize)];
         while let Some((el, depth)) = stack.pop() {
-            if self.visited >= MAX_VISITED {
+            if self.visited >= MAX_VISITED || self.opts.until.is_some_and(|t| std::time::Instant::now() >= t) {
                 self.out.truncated = true;
                 return;
             }
@@ -133,7 +133,7 @@ impl<'a> Walker<'a> {
     /// Continue with the same element list but a new visibility clip (menus use the whole
     /// screen, the window uses its own frame).
     pub fn reclip(mut self, clip: Rect) -> Self {
-        self.clip = if self.query.is_some() { EVERYWHERE } else { clip };
+        self.clip = if self.query.is_some() || self.opts.whole { EVERYWHERE } else { clip };
         self
     }
 

@@ -283,6 +283,7 @@ mod tests {
             model: "gemini-helium".into(),
             effort: Some("low".into()),
             profile: ToolProfile::Desk,
+            hard: false,
             mcp: Some(McpEndpoint { name: "glide".into(), url: "http://127.0.0.1:9/mcp".into(), token: "t0k".into() }),
             cwd,
         }

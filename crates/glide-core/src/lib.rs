@@ -24,6 +24,7 @@ pub mod training;
 pub mod soundalike;
 pub mod vocab;
 pub mod voice;
+pub mod expert;
 pub mod watching;
 
 pub use arrows::{arrows_meant, spoken_arrows, unmistakable_arrows};
@@ -36,6 +37,7 @@ pub use names::join_names;
 pub use review::{Review, ReviewKind, Risk, Verdict};
 pub use snapshot::{Permissions, Phase, ProviderView, Reply, Snapshot};
 pub use stage::{Annotation, Caption, Stage};
+pub use expert::Thinking;
 pub use watching::Watching;
 pub use task::{Step, StepStatus, Task, TaskStack};
 pub use pick::{points_at, Pick};

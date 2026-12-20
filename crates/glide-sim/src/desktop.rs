@@ -369,6 +369,16 @@ impl Desktop for SimDesktop {
         Ok(self.with(|w| w.observe(opts)))
     }
 
+    fn read_front(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
+        std::thread::sleep(self.latency.observe);
+        Ok(self.with(|w| {
+            let seen = w.seen.clone();
+            let o = w.observe(opts);
+            w.seen = seen;
+            o
+        }))
+    }
+
     fn screenshot(&self, max_width: u32) -> Result<Screenshot, DesktopError> {
         std::thread::sleep(self.latency.screenshot);
         let canvas = self.with(|w| w.draw());

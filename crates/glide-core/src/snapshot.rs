@@ -74,6 +74,8 @@ pub struct Snapshot {
     pub training: Option<crate::training::Training>,
     /// Watches running on this Mac (the `watch` tool), oldest first.
     pub watching: Vec<crate::Watching>,
+    /// Hard questions a stronger model is working on (the `ask_expert` tool), oldest first.
+    pub thinking: Vec<crate::Thinking>,
 }
 
 /// An answer from Glide: something the screen doesn't show (a finding, a number, a summary).

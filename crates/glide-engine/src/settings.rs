@@ -55,6 +55,9 @@ pub struct Settings {
     /// The model and effort last used on each other provider, so switching back to one picks
     /// up where it was (Claude on low effort after a spell on Codex at medium).
     pub remembered: BTreeMap<String, Choice>,
+    /// The model hard questions go to (`ask_expert`), by provider: a model id, or "off". None
+    /// for a provider: its smartest.
+    pub experts: BTreeMap<String, String>,
 }
 
 /// A provider's model and effort, as last picked.
@@ -92,6 +95,7 @@ impl Default for Settings {
             voice: true,
             smart_turn: false,
             remembered: BTreeMap::new(),
+            experts: BTreeMap::new(),
         }
     }
 }

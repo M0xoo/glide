@@ -13,7 +13,7 @@ use std::time::Duration;
 /// While a watch runs, a batch of only waits this long or longer is waiting for the watch.
 const LONG_WAIT_MS: u64 = 5_000;
 /// Screenshots wider than this cost more tokens than they help.
-const SCREENSHOT_MAX_WIDTH: u32 = 1440;
+pub(super) const SCREENSHOT_MAX_WIDTH: u32 = 1440;
 /// Let the app react before reading the screen back: until it holds still this long…
 const SETTLE_QUIET: Duration = Duration::from_millis(100);
 /// After typing, before the next action: until the field holds still this long…
@@ -88,6 +88,7 @@ pub fn screenshot(inner: &Inner) -> ToolOutput {
 }
 
 pub fn act(inner: &Inner, args: &Value) -> ToolOutput {
+    super::look::let_finish(inner);
     // Actions run as the model wrote them (see `early`): this call runs only the rest.
     let early = super::early::take(inner).filter(|d| !d.ran.is_empty());
     let actions = match parse::actions(args) {

@@ -57,6 +57,7 @@ pub(crate) fn end_session(inner: &Arc<Inner>) {
     inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None));
     if let Some(old) = old {
         old.session.kill();
+        crate::background::drop_experts(inner);
         // A task the old session was on ends here: its turn end never comes (the pump drops
         // a replaced session's events), so the panel would stay on "working" with nothing
         // running. End it the way Stop does, and say why.
@@ -120,10 +121,11 @@ fn start(inner: &Arc<Inner>) -> Result<(), String> {
     }
     let spec = SessionSpec {
         // What the user told Glide before goes in the system prompt: cached with it.
-        system_prompt: format!("{}{}", prompts::FOREGROUND, crate::profile::for_prompt(&inner.support_dir)),
+        system_prompt: format!("{}{}{}", prompts::FOREGROUND, if inner.expert().is_some() { prompts::FOREGROUND_EXPERT } else { "" }, crate::profile::for_prompt(&inner.support_dir)),
         model,
         effort,
         profile: ToolProfile::Desk,
+        hard: false,
         mcp: inner.mcp.get().cloned(),
         cwd: inner.support_dir.join("work"),
     };
@@ -172,7 +174,10 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
                 s.feed.push(FeedKind::Agent, t);
             });
         }
-        AgentEvent::ToolInputStart { index, name, .. } => crate::tools::early_start(inner, index, &name),
+        AgentEvent::ToolInputStart { index, name, .. } => {
+            crate::tools::look_for_expert(inner, &name);
+            crate::tools::early_start(inner, index, &name);
+        }
         AgentEvent::ToolInputDelta { index, json } => crate::tools::early_more(inner, index, &json),
         AgentEvent::ToolUse { name, .. } => {
             if let Some(note) = inner.provider().tool_note(&name) {
@@ -214,6 +219,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
         }
         AgentEvent::Exited(_) => {
             inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
+            crate::background::drop_experts(inner);
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
                 // The first part went to the session that's gone: the next gets the whole.
@@ -237,15 +243,18 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 
 fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
     crate::tools::clear_early(inner);
-    let session = inner.session();
-    let results = inner.update(|s| {
+    crate::tools::clear_looks(inner);
+    let rest = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;
         s.last_told = None;
         // Words the user said mid-task that arrived as the turn ended are what the agent's
         // next turn starts from: whatever it plans then has heard them.
         s.gate.reset();
-        s.to_the_end = None;
+        // Waiting for an expert isn't the end: "finish it" still holds for the turn its answer starts.
+        if !ok || s.experts.is_empty() {
+            s.to_the_end = None;
+        }
         s.stage.driving = false;
         s.stage.target = None;
         // Answered about: the ring around what the user picked goes.
@@ -258,28 +267,17 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;
         }
-        // A background task (a watch that hit at once) that finished during the turn waits in
-        // the inbox for the next tool result, and there was none: it goes out now, with any
-        // other notes, rather than when the user next speaks.
-        let waiting = s.inbox.iter().any(|n| n.starts_with(prompts::BACKGROUND_NOTICE));
         // The whole of a request it had the first part of goes next, and the notes with it.
-        if s.rest.is_some() && s.phase == Phase::Idle {
-            return Err(());
-        }
-        if s.phase != Phase::Idle || !waiting || session.is_none() {
-            return Ok(None);
-        }
-        s.phase = Phase::Thinking;
-        Ok(Some(std::mem::take(&mut s.inbox).join("\n")))
+        s.rest.is_some() && s.phase == Phase::Idle
     });
-    let Ok(results) = results else {
+    if rest {
         crate::route::send_rest(inner);
         return;
-    };
-    if let (Some(message), Some(session)) = (results, session) {
-        let sender = inner.clone();
-        inner.queue_send(move || crate::route::current_session(&sender, session).send(&message));
     }
+    // A background task (a watch that hit at once) that finished during the turn waits in the
+    // inbox for the next tool result, and there was none: it goes out now, with any other
+    // notes, rather than when the user next speaks.
+    crate::background::deliver_waiting(inner);
 }
 
 /// The user asked for the task to be taken to its end ("keep going", "finish it") and the
@@ -302,7 +300,8 @@ fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
         if s.rest.is_some() {
             return false;
         }
-        if !ok || over || s.is_paused() || s.review.is_some() || matches!(s.phase, Phase::Offline { .. }) {
+        // With an expert still at it, its turn ended to wait for the answer, which starts the next.
+        if !ok || over || !s.experts.is_empty() || s.is_paused() || s.review.is_some() || matches!(s.phase, Phase::Offline { .. }) {
             return false;
         }
         s.to_the_end = Some(left - 1);
@@ -472,6 +471,27 @@ mod tests {
         assert!(sent[0].contains("“Continue” on screen"));
         assert!(inner.read(|s| s.inbox.is_empty()));
         assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Thinking, "a turn for it is on");
+    }
+
+    #[test]
+    fn finish_it_outlasts_the_wait_for_an_expert() {
+        // "Finish it": the agent ends its turn to wait for the expert. Sent straight back to
+        // work it would only spend its turns waiting; forgotten, it could stop early after.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        inner.update(|s| {
+            s.phase = glide_core::Phase::Thinking;
+            s.to_the_end = Some(5);
+            let view = glide_core::Thinking { id: 1, model: "Opus".into(), question: "q".into(), started_ms: 0, elapsed_s: 0 };
+            s.experts.push(crate::background::Expert::of(view));
+        });
+        let ends = || super::apply(&inner, glide_provider::AgentEvent::TurnEnd { ok: true, interrupted: false, text: "Waiting".into(), duration_ms: 0 });
+        ends();
+        assert_eq!(inner.read(|s| (s.phase.clone(), s.to_the_end)), (glide_core::Phase::Idle, Some(5)));
+        inner.update(|s| s.experts.clear());
+        ends();
+        assert_eq!(inner.read(|s| (s.phase.clone(), s.to_the_end)), (glide_core::Phase::Thinking, Some(4)), "back to work");
     }
 
     #[test]

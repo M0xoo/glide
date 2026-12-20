@@ -253,6 +253,12 @@ pub fn ready(inner: &Inner) {
 /// The turn is gone (sent, or dropped): the next one may have its own head start.
 pub fn over(inner: &Inner) {
     inner.update(|s| {
+        // An app still opening for a turn that's dropped: its worker no longer owns the phase.
+        if matches!(s.head, Some(Head { what: Started::Opening(_), .. })) && s.phase == Phase::Acting {
+            s.phase = Phase::Idle;
+            s.stage.driving = false;
+            s.stage.target = None;
+        }
         s.head = None;
         s.head_tried.clear();
     });
@@ -581,6 +587,7 @@ mod tests {
         crate::engine::pause(&inner, false);
         crate::foreground::apply(&inner, AgentEvent::Exited(None));
         assert!(inner.read(|s| s.rest.is_none()));
+        assert!(inner.read(|s| s.feed.items().iter().any(|f| f.text.contains("say it again"))), "the user is told");
         // Nothing went: no session was started for the rest behind the user's stop.
         assert!(inner.foreground.lock().unwrap().is_none());
     }
@@ -620,6 +627,51 @@ mod tests {
         fn app_names(&self) -> Vec<String> {
             vec!["Xcode".into()]
         }
+    }
+
+    #[test]
+    fn a_cancelled_turn_while_its_app_opens_leaves_glide_idle() {
+        let desk = Arc::new(SlowApps(Default::default()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        inner.update(|s| {
+            (s.phase, s.talk, s.utt) = (Phase::Idle, Talk::HandsFree, Some(1));
+            s.transcript.guess("Open Xcode and build the app");
+        });
+        on_words(&inner);
+        let until = |what: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !what() {
+                assert!(t.elapsed() < Duration::from_secs(5), "timed out");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        until(&|| inner.read(|s| s.stage.driving));
+        // The user cancels the utterance (VoiceEvent::Cancelled): voice calls over(), no submit.
+        over(&inner);
+        until(&|| desk.0.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(inner.read(|s| s.phase.clone()), Phase::Idle, "panel stuck busy after a cancelled turn");
+        assert!(!inner.read(|s| s.stage.driving), "driving stuck on");
+    }
+
+    #[test]
+    fn a_rest_left_over_from_an_offline_turn_doesnt_ride_the_next_request() {
+        let (inner, session) = listening();
+        head_sent(&inner);
+        route::submit(&inner, WHOLE);
+        over(&inner);
+        assert!(inner.read(|s| s.rest.is_some()));
+        // The provider signs out mid-turn: Offline, and the turn ends.
+        inner.update(|s| s.phase = Phase::Offline { reason: "signed out".into() });
+        crate::foreground::apply(&inner, AgentEvent::TurnEnd { ok: false, interrupted: false, text: String::new(), duration_ms: 0 });
+        // Signed in again, the user asks for something else.
+        inner.update(|s| s.phase = Phase::Idle);
+        route::submit(&inner, "What's the weather in Paris");
+        let _ = sent(&inner, &session);
+        let notice = inner.update(|s| s.take_notices()).unwrap_or_default();
+        assert!(!notice.contains("reply to Sarah"), "the old request rides the new one's first tool result: {notice}");
     }
 
     #[test]

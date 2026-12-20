@@ -93,7 +93,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     let head = inner.update(|s| {
         // Stopped, anything said replaces a request that waited for "continue". Not otherwise:
         // the rest of a request split at a pause comes after it.
-        if s.is_paused() {
+        if !s.phase.is_busy() {
             s.rest = None;
         }
         let head = s.head.take();

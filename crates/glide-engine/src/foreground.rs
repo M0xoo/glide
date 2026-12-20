@@ -222,8 +222,8 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
                 }
                 // Stopped, and now idle: there's no "continue" to wait for, and the user's stop
                 // still holds. The rest of what they said doesn't start a new session on its own.
-                if s.is_paused() {
-                    s.rest = None;
+                if s.is_paused() && s.rest.take().is_some() {
+                    s.feed.push(FeedKind::Notice, "The rest of your last request was dropped with the session; say it again to go on.");
                 }
                 if !matches!(s.phase, Phase::Offline { .. }) {
                     s.phase = Phase::Idle;

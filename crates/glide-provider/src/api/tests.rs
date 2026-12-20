@@ -109,6 +109,15 @@ fn serve(conn: TcpStream, seen: &Mutex<Seen>, replies: &Mutex<std::collections::
             ]}),
             "tools/call" => match body["params"]["name"].as_str() {
                 Some("look") => json!({"content":[{"type":"text","text":"Calculator is open"},{"type":"image","mimeType":"image/png","data":RED_PNG}],"isError":false}),
+                Some("tell_user") => json!({"content":[{"type":"text","text":"Shown to the user."}],"isError":false}),
+                // Another result every time, like a scroll or a key in a game.
+                Some("scroll") => json!({"content":[{"type":"text","text":format!("now at {}", seen.lock().unwrap().mcp.len())}],"isError":false}),
+                Some("key") => json!({"content":[{"type":"text","text":"pressed"}],"isError":false}),
+                Some("screenshot") => {
+                    // Another picture each time: something moves on a canvas.
+                    let data = format!("{RED_PNG}{}", seen.lock().unwrap().mcp.len());
+                    json!({"content":[{"type":"image","mimeType":"image/png","data":data}],"isError":false})
+                }
                 Some("slow") => {
                     std::thread::sleep(Duration::from_millis(400));
                     json!({"content":[{"type":"text","text":"slow done"}],"isError":false})
@@ -709,4 +718,86 @@ fn a_hard_question_makes_claude_think_on_openrouter() {
     let model = "anthropic/claude-sonnet-5.5";
     assert!(key_api_extra(Kind::OpenRouter, model, Some("medium"), false).get("reasoning").is_none());
     assert_eq!(key_api_extra(Kind::OpenRouter, model, Some("medium"), true)["reasoning"], json!({ "effort": "medium" }));
+}
+
+#[test]
+fn plain_words_without_tell_user_still_reach_the_user() {
+    // Small local models often answer in plain text: Glide shows only what goes through
+    // `tell_user`, so the user saw nothing at all ("Ollama never responds").
+    let f = fake(vec![text_reply("It's 69,104.")]);
+    let (session, rx) = session::start(endpoint(&f.base), spec(&f.base, true)).unwrap();
+    until(&rx, |e| matches!(e, AgentEvent::Ready { .. }));
+    session.send("What's 1234 × 56?");
+    let evs = until(&rx, is_turn_end);
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::ToolUse { name, input, .. } if name == "mcp__glide__tell_user" && input["text"] == "It's 69,104.")), "{evs:?}");
+    let calls: Vec<Value> = f.seen.lock().unwrap().mcp.iter().filter(|(m, _)| m == "tools/call").map(|(_, p)| p.clone()).collect();
+    assert_eq!(calls, [json!({"name":"tell_user","arguments":{"text":"It's 69,104."}})]);
+    session.kill();
+}
+
+#[test]
+fn words_already_shown_arent_shown_twice() {
+    let f = fake(vec![call_reply("c1", "mcp__glide__tell_user", "{\"text\":\"69,104\"}"), text_reply("Done.")]);
+    let (session, rx) = session::start(endpoint(&f.base), spec(&f.base, true)).unwrap();
+    until(&rx, |e| matches!(e, AgentEvent::Ready { .. }));
+    session.send("What's 1234 × 56?");
+    until(&rx, is_turn_end);
+    let calls = f.seen.lock().unwrap().mcp.iter().filter(|(m, _)| m == "tools/call").count();
+    assert_eq!(calls, 1);
+    session.kill();
+}
+
+/// The words shown to the user over one scripted turn.
+fn shown(replies: Vec<Reply>) -> Vec<String> {
+    let f = fake(replies);
+    let (session, rx) = session::start(endpoint(&f.base), spec(&f.base, true)).unwrap();
+    until(&rx, |e| matches!(e, AgentEvent::Ready { .. }));
+    session.send("Go");
+    until(&rx, is_turn_end);
+    session.kill();
+    let seen = f.seen.lock().unwrap();
+    seen.mcp.iter().filter(|(m, p)| m == "tools/call" && p["name"] == "tell_user").map(|(_, p)| p["arguments"]["text"].as_str().unwrap_or_default().to_string()).collect()
+}
+
+#[test]
+fn only_the_closing_words_are_shown_for_the_model() {
+    let preamble = || sse(&[json!({"choices":[{"delta":{"content":"Let me look first.","tool_calls":[{"index":0,"id":"c","function":{"name":"mcp__glide__look","arguments":"{}"}}]}}]}), json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]})]);
+    assert!(shown(vec![preamble(), text_reply("")]).is_empty(), "a preamble isn't the answer");
+    assert_eq!(shown(vec![preamble(), text_reply("It's open.")]), ["It's open."]);
+    // A call written out as text, tries used up: not something to read out.
+    let written = || text_reply("mcp__glide__look({\"why\":\"check\"})");
+    assert!(shown(vec![written(), written(), written(), written()]).iter().all(|t| !t.contains("mcp__")));
+    // Waiting for an expert's answer: nothing to say yet.
+    assert!(shown(vec![text_reply("Waiting.")]).is_empty());
+}
+
+#[test]
+fn the_same_call_that_gets_somewhere_goes_on() {
+    let mut replies: Vec<Reply> = (0..12).map(|_| call_reply("c", "mcp__glide__scroll", "{\"dy\":300}")).collect();
+    replies.push(text_reply("At the end."));
+    assert_eq!(shown(replies), ["At the end."]);
+}
+
+#[test]
+fn progress_only_the_picture_shows_goes_on() {
+    let mut replies: Vec<Reply> = (0..24).map(|i| call_reply("c", if i % 2 == 0 { "mcp__glide__key" } else { "mcp__glide__screenshot" }, "{}")).collect();
+    replies.push(text_reply("Game over."));
+    assert_eq!(shown(replies), ["Game over."]);
+}
+
+#[test]
+fn a_model_that_repeats_itself_is_told_then_stopped() {
+    let f = fake((0..12).map(|_| call_reply("c", "mcp__glide__look", "{\"why\":\"again\"}")).collect());
+    let (session, rx) = session::start(endpoint(&f.base), spec(&f.base, true)).unwrap();
+    until(&rx, |e| matches!(e, AgentEvent::Ready { .. }));
+    session.send("Open TextEdit");
+    let evs = until(&rx, is_turn_end);
+    assert!(matches!(evs.last(), Some(AgentEvent::TurnEnd { ok: false, .. })), "{evs:?}");
+    assert!(first_error(&evs).is_some_and(|e| e.contains("kept repeating")), "{evs:?}");
+    let seen = f.seen.lock().unwrap();
+    assert_eq!(seen.mcp.iter().filter(|(m, _)| m == "tools/call").count(), 8);
+    let nudges = seen.chats.last().unwrap()["messages"].as_array().unwrap().iter().filter(|m| m["content"].as_str().is_some_and(|t| t.contains("nothing changed"))).count();
+    assert_eq!(nudges, 1, "told once");
+    drop(seen);
+    session.kill();
 }

@@ -213,6 +213,9 @@ impl Engine {
         }
         *self.inner.settings.write().unwrap_or_else(|p| p.into_inner()) = new.clone();
         let _ = new.save(&self.inner.support_dir.join("settings.json"));
+        if old.provider != new.provider {
+            voice::follow_provider(&self.inner);
+        }
         let switched = (&old.provider, &old.model, &old.effort) != (&new.provider, &new.model, &new.effort);
         if switched || old.experts != new.experts {
             let inner = self.inner.clone();
@@ -308,6 +311,8 @@ pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
             return false;
         }
         s.phase = Phase::Paused { took_over };
+        // Only a turn that's running has an end to wait for.
+        s.stopping = s.turn_on;
         s.to_the_end = None;
         s.stage.driving = false;
         s.stage.target = None;

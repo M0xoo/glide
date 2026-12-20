@@ -19,7 +19,10 @@ pub fn tell_user(inner: &Inner, args: &Value) -> ToolOutput {
     if text.is_empty() {
         return ToolOutput::error("Nothing to show: pass `text`.");
     }
-    inner.update(|s| s.show_reply(text));
+    inner.update(|s| {
+        s.show_reply(text);
+        s.last_told = Some(text.to_string());
+    });
     ToolOutput::text("Shown to the user.")
 }
 

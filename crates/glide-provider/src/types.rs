@@ -51,6 +51,8 @@ pub enum AgentEvent {
     TurnEnd { ok: bool, interrupted: bool, text: String, duration_ms: u64 },
     /// Something the user should see: sign-in, rate limits, crashes.
     Error(String),
+    /// Something the user should know that stops nothing (another model answers than the one picked).
+    Notice(String),
     /// The provider process ended.
     Exited(Option<i32>),
 }
@@ -111,6 +113,11 @@ pub enum Access {
 pub type Started = (Box<dyn Session>, Receiver<AgentEvent>);
 
 pub trait Provider: Send + Sync {
+    /// The CLI with Claude Code's voice dictation, if this provider is one, and the PATH to run
+    /// it with.
+    fn dictation(&self) -> Option<(String, String)> {
+        None
+    }
     fn id(&self) -> &'static str;
     fn label(&self) -> &'static str;
     fn access(&self) -> Access {
@@ -203,6 +210,15 @@ pub fn resolve_effort(p: &dyn Provider, wanted: Option<&str>) -> Option<String> 
 
 /// Settings' word for no expert at all.
 pub const NO_EXPERT: &str = "off";
+
+/// The word an agent ends its turn with when all that's left waits on an expert's answer
+/// (Glide's prompt asks for it). Not an answer: nothing to show the user.
+pub const WAITING: &str = "Waiting";
+
+/// Whether an agent's closing words are just [`WAITING`] ("Waiting.", "**Waiting**").
+pub fn is_waiting(text: &str) -> bool {
+    text.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case(WAITING)
+}
 
 /// The model and effort hard questions go to, for an agent running on `model`: `wanted`
 /// (settings), else the provider's smartest. `None` when settings turned it off or that is the

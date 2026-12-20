@@ -30,6 +30,8 @@ pub enum VoiceEvent {
     Listening { u: u64 },
     /// Input level, root mean square, roughly 0 to 1.
     Level(f32),
+    /// Who heard the final words that follow, when it isn't simply Apple (for the log).
+    Source(String),
     /// Volatile words of utterance `u`: replace the previous guess.
     Partial { u: u64, text: String, loudness: Option<Loudness> },
     /// Settled words of utterance `u`: append them. `loudness` is `None` when the recognizer

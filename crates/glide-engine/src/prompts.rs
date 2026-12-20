@@ -176,3 +176,14 @@ pub fn in_front(app: &str, window: Option<&str>) -> String {
         None => format!("[In front] {app}"),
     }
 }
+
+#[cfg(test)]
+mod expert_tests {
+    #[test]
+    fn the_word_for_waiting_is_the_one_providers_keep_quiet() {
+        for p in [super::FOREGROUND_EXPERT, super::EXPERT_ASKED] {
+            assert!(p.contains(&format!("“{}”", glide_provider::WAITING)), "{p}");
+        }
+        assert!(glide_provider::is_waiting("**Waiting.**") && !glide_provider::is_waiting("Waiting for Safari to open"));
+    }
+}

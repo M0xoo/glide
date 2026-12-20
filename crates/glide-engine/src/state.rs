@@ -50,6 +50,8 @@ pub struct State {
     /// Voice input as shown, the words so far, and how the mic was opened.
     pub voice: VoiceView,
     pub transcript: Transcript,
+    /// Who heard the words about to be sent ([`glide_voice::VoiceEvent::Source`]).
+    pub heard_by: Option<String>,
     /// The recognizer's utterance the transcript belongs to.
     pub utt: Option<u64>,
     /// Hands-free: a turn that ended and is settling its last words before it's sent, while
@@ -68,11 +70,19 @@ pub struct State {
     pub approved: Option<(u64, glide_core::Risk)>,
     /// The agent's latest message this turn, captioned at the end only if it is worth it.
     pub last_reply: Option<String>,
+    /// What the agent last showed the user this turn (`tell_user`).
+    pub last_told: Option<String>,
     /// The answer on show in the panel.
     pub reply: Option<Reply>,
     /// The user said "keep going" / "finish it": how many more times Glide sends the agent
     /// back to work when it ends a turn before the task is over.
     pub to_the_end: Option<u32>,
+    /// Glide stopped the agent's turn and its end hasn't come yet. Words said meanwhile start
+    /// another turn, which the old one's end must not end.
+    pub stopping: bool,
+    /// The agent has a turn running: a message went out and its end hasn't come. Not the same
+    /// as a busy panel, which Glide opening an app by itself makes too.
+    pub turn_on: bool,
     /// Names on screen, read when the user starts talking, so what they say about the screen
     /// is heard right (glide_core::vocab); when they were read (engine clock); a read is on.
     pub screen_words: Vec<String>,
@@ -229,6 +239,8 @@ pub struct Heard {
     pub alts: Vec<String>,
     /// What Glide corrected, as (heard, meant).
     pub fixes: Vec<(String, String)>,
+    /// Who heard it, when it isn't simply Apple ("claude, 57 ms").
+    pub by: Option<String>,
     /// The text it became (what goes to the router).
     pub text: String,
     /// When (engine clock).

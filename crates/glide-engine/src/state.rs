@@ -83,6 +83,10 @@ pub struct State {
     /// The agent has a turn running: a message went out and its end hasn't come. Not the same
     /// as a busy panel, which Glide opening an app by itself makes too.
     pub turn_on: bool,
+    /// The turn on started with the user's words and has neither acted nor shown them anything
+    /// yet: if it ends so, its closing words are its answer (a model may answer "**95**" in
+    /// plain text, which nobody would see).
+    pub quiet_turn: bool,
     /// Names on screen, read when the user starts talking, so what they say about the screen
     /// is heard right (glide_core::vocab); when they were read (engine clock); a read is on.
     pub screen_words: Vec<String>,

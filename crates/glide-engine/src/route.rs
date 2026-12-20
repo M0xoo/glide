@@ -123,7 +123,12 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                 let on_it = s.phase.is_busy();
                 if on_it {
                     s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
-                    s.rest = Some(crate::state::Rest { said: text.to_string(), message: with_also(whole.clone(), &also) });
+                    let message = with_also(whole.clone(), &also);
+                    // One still waiting (the last request's) goes first, not overwritten.
+                    s.rest = Some(match s.rest.take() {
+                        Some(old) => crate::state::Rest { said: format!("{} {text}", old.said), message: format!("{}\n\n{message}", old.message) },
+                        None => crate::state::Rest { said: text.to_string(), message },
+                    });
                 }
                 on_it
             });
@@ -269,7 +274,8 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         let pick = take_pick(s, pointer);
         Some((pick, match s.phase.clone() {
         ref p if p.is_busy() => {
-            s.gate.note(text);
+            // What the user said, not Glide's wording around a head start.
+            s.gate.note(if head.is_some() { said } else { text });
             s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
             Outgoing::Now(with_also(prompts::interjection(text), &also))
         }

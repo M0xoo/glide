@@ -70,6 +70,10 @@ pub struct State {
     /// The words the judge was last asked about, and how many times it was asked this turn.
     pub head_asked: String,
     pub head_asks: u32,
+    /// Which turn the head start is on (each one's judge answers are its own), and the newest
+    /// question answered in it.
+    pub head_turn: u64,
+    pub head_answered: u64,
     /// The current utterance began hands-free (its stray words are filtered as such).
     pub opened_hands_free: bool,
     /// Engine clock (ms) of the last loud input, to tell when a hands-free speaker paused.

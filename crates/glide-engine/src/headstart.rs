@@ -78,7 +78,7 @@ fn free(s: &State) -> bool {
 /// Listening starts (or the provider changed): the judge's session starts now, not on the first
 /// words.
 pub fn warm(inner: &Arc<Inner>) {
-    if on() {
+    if on() && crate::judge::available(inner) {
         crate::judge::warm(inner);
     }
 }
@@ -90,7 +90,7 @@ pub(crate) fn open_to_start(inner: &Inner) -> bool {
 
 /// New words came in: the judge is asked about them.
 pub fn on_words(inner: &Arc<Inner>) {
-    if !on() || !inner.read(free) {
+    if !on() || !inner.read(free) || !crate::judge::available(inner) {
         return;
     }
     let text = so_far(inner);
@@ -104,14 +104,14 @@ pub fn on_words(inner: &Arc<Inner>) {
         false
     });
     if new {
-        crate::judge::ask(inner, crate::judge::Ask { text, quiet: false });
+        ask(inner, text, false);
     }
 }
 
 /// The user has been quiet a moment (called a few times a second): the judge is asked again,
 /// told so.
 pub fn on_quiet(inner: &Arc<Inner>, now_ms: u64) {
-    if !on() {
+    if !on() || !crate::judge::available(inner) {
         return;
     }
     let due = inner.update_quiet(|s| {
@@ -124,20 +124,37 @@ pub fn on_quiet(inner: &Arc<Inner>, now_ms: u64) {
         due
     });
     if due {
-        crate::judge::ask(inner, crate::judge::Ask { text: so_far(inner), quiet: true });
+        ask(inner, so_far(inner), true);
     }
+}
+
+/// Asks the judge about `text`, stamped with this turn and its place in line.
+fn ask(inner: &Arc<Inner>, text: String, quiet: bool) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let turn = inner.read(|s| s.head_turn);
+    crate::judge::ask(inner, crate::judge::Ask { text, quiet, turn, seq });
 }
 
 /// The judge's answer to `ask`, `ms` after it was asked: the first action to start, if any.
 pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::judge::Start>, ms: u64) {
+    // About another turn, or older than an answer already in: what it judged has moved on.
+    let mut current = false;
     inner.update_quiet(|s| {
-        s.head_asks += 1;
+        current = ask.turn == s.head_turn && ask.seq >= s.head_answered;
+        if current {
+            s.head_answered = ask.seq;
+            s.head_asks += 1;
+        }
         false
     });
+    if !current {
+        return;
+    }
     let Some(start) = answer else { return };
     // The recognizer may have changed its words since: what starts must still be what's said.
     let now = so_far(inner);
-    let Some((said, after)) = still_said(&now, &ask.text, &start.said) else { return };
+    let Some((said, after)) = still_said(&now, &ask.text, &start.said, ask.quiet) else { return };
     let start = crate::judge::Start { said, go: start.go };
     // Safety: what was said after it takes it back.
     if takes_back(&after) {
@@ -154,11 +171,12 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
 }
 
 /// `part` (of what the judge was `asked` about) in what is said `now`, and what was said after
-/// it. The recognizer fixes words as it goes ("calculatorcul" a moment later is "calculator"):
+/// it: something must have been, unless the user went `quiet` after it. The recognizer fixes words as it goes ("calculatorcul" a moment later is "calculator"):
 /// what the judge read is matched to them by place.
-fn still_said(now: &str, asked: &str, part: &str) -> Option<(String, String)> {
+fn still_said(now: &str, asked: &str, part: &str, quiet: bool) -> Option<(String, String)> {
     if let Some(rest) = after(now, part) {
-        return Some((part.to_string(), rest));
+        // Said after it (or they went quiet there): what the judge went by is still there.
+        return (quiet || !rest.trim().is_empty()).then(|| (part.to_string(), rest));
     }
     let rest = after(asked, part)?;
     let n = asked.split_whitespace().count() - rest.split_whitespace().count();
@@ -323,7 +341,9 @@ pub fn over(inner: &Inner) {
         s.head_asked.clear();
         s.head_asks = 0;
         s.head_log = None;
+        s.head_turn += 1;
     });
+    crate::judge::forget(inner);
 }
 
 /// The agent is on the part of this turn it was given: its actions don't wait for the user to
@@ -617,9 +637,9 @@ mod tests {
     #[test]
     fn a_word_the_recognizer_fixed_meanwhile_is_still_the_same_part() {
         let asked = "Open calculatorcul and workout";
-        assert_eq!(still_said("Open calculator and workout 12", asked, "Open calculatorcul"), Some(("Open calculator".into(), "and workout 12".into())));
-        assert_eq!(still_said("Open Chrome and workout 12", asked, "Open calculatorcul"), None);
-        assert_eq!(still_said("Open calculator", asked, "Open calculatorcul"), None, "nothing said after it yet");
+        assert_eq!(still_said("Open calculator and workout 12", asked, "Open calculatorcul", false), Some(("Open calculator".into(), "and workout 12".into())));
+        assert_eq!(still_said("Open Chrome and workout 12", asked, "Open calculatorcul", false), None);
+        assert_eq!(still_said("Open calculator", asked, "Open calculatorcul", false), None, "nothing said after it yet");
     }
 
     #[test]
@@ -640,16 +660,19 @@ mod tests {
         let got = sent(&inner, &session);
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(got[0].starts_with("[Said while you were working] Go to Gmail") && got[0].contains("alongside what you're doing"), "{got:?}");
+        // What the agent is reminded the user said is their words, not Glide's around them.
+        let noted = inner.read(|s| s.gate.clone());
+        assert!(!format!("{noted:?}").contains("still talking"), "{noted:?}");
     }
 
     #[test]
     fn the_judges_words_must_still_be_heard_and_not_taken_back() {
         let (inner, session) = listening();
         inner.update(|s| s.transcript.guess("Go to Gmail, no, Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
         inner.update(|s| s.transcript = Default::default());
         inner.update(|s| s.transcript.guess("Go to Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
     }
 
@@ -819,6 +842,65 @@ mod tests {
         until(&|| desk.0.load(std::sync::atomic::Ordering::SeqCst) > 0);
         std::thread::sleep(Duration::from_millis(100));
         assert!(inner.read(|s| s.stage.driving), "the late open cleared the agent's driving");
+    }
+
+    // review5 #1: a mid-task head start of the next utterance overwrites the held whole of the last one.
+    #[test]
+    fn a_held_rest_survives_the_next_utterances_head_start() {
+        let (inner, session) = listening();
+        head_sent(&inner);
+        route::submit(&inner, WHOLE);
+        over(&inner);
+        assert!(inner.read(|s| s.rest.is_some()), "held while the agent is on the part");
+        // The user goes on (a new hands-free turn) before the agent's next tool result.
+        hear(&inner, "Open my calendar and add a meeting at three");
+        assert!(inner.read(under_way), "a mid-task head start for the second utterance");
+        turn_over(&inner);
+        let _ = sent(&inner, &session);
+        let notice = inner.update(|s| s.take_notices()).unwrap_or_default();
+        assert!(notice.contains("reply to Sarah"), "the first request's whole was lost: {notice}");
+    }
+
+    // review5 #2: an answer about the last turn's words starts something in the next turn.
+    #[test]
+    fn an_answer_about_the_last_turn_starts_nothing_in_this_one() {
+        let (inner, session) = listening();
+        // Turn N was "Delete the old files and then empty the trash"; it ended and went whole.
+        // Turn N+1 is under way: the user narrows it down.
+        let turn_n = inner.read(|s| s.head_turn);
+        over(&inner);
+        inner.update(|s| s.transcript.guess("Delete the old files only in Downloads"));
+        // The judge's answer about turn N lands now (slow answer, or asked after a rotation).
+        decided(&inner, &crate::judge::Ask { text: "Delete the old files and then empty".into(), quiet: false, turn: turn_n, seq: u64::MAX }, Some(crate::judge::Start { said: "Delete the old files".into(), go: false }), 2500);
+        ready(&inner);
+        let got = sent(&inner, &session);
+        assert!(got.is_empty() && inner.read(|s| s.head.is_none()), "turn N's answer started turn N+1: {got:?}");
+    }
+
+    // review5 #4: the exact-match branch accepts a part with nothing said after it.
+    #[test]
+    fn an_older_answer_coming_late_is_passed_over() {
+        let (inner, session) = listening();
+        inner.update(|s| s.transcript.guess("launch Mail and Messages"));
+        let turn = inner.read(|s| s.head_turn);
+        let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq };
+        decided(&inner, &ask("launch Mail and Messages", 9), None, 500);
+        decided(&inner, &ask("launch Mail and", 8), Some(crate::judge::Start { said: "launch Mail".into(), go: true }), 900);
+        assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
+    }
+
+    #[test]
+    fn no_judge_on_a_model_that_runs_on_this_mac() {
+        let (inner, session) = listening();
+        inner.settings.write().unwrap().provider = "ollama".into();
+        hear(&inner, "Go to Gmail and reply to");
+        assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none() && s.head_asks == 0));
+    }
+
+    #[test]
+    fn nothing_said_after_it_is_not_gone_past_it() {
+        let asked = "Search for flights to Lisbon and sort";
+        assert_eq!(still_said("Search for flights to Lisbon", asked, "Search for flights to Lisbon", false), None, "the second verb the judge saw is gone");
     }
 
     #[test]

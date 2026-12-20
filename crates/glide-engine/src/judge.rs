@@ -20,6 +20,10 @@ pub const PROMPT: &str = include_str!("judge.txt");
 const QUESTIONS_PER_SESSION: u32 = 30;
 /// The longest one answer may take: by then the words have moved on.
 const ANSWER_MAX: Duration = Duration::from_secs(4);
+/// The first answer of a session, which reads its instructions in (and may wait for its start).
+const PRIME_MAX: Duration = Duration::from_secs(20);
+/// After a session failed to start, the next try waits this long: not a new process per question.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// Its answer: the first action's words, and whether it only goes somewhere.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,11 +32,15 @@ pub struct Start {
     pub go: bool,
 }
 
-/// The question: what was said so far (`text`), and whether the user has gone `quiet` after it.
+/// The question: what was said so far (`text`), and whether the user has gone `quiet` after it;
+/// which turn it's about, and its place among the questions asked (an answer to an older one,
+/// coming late, is passed over).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
     pub text: String,
     pub quiet: bool,
+    pub turn: u64,
+    pub seq: u64,
 }
 
 /// Sessions kept warm: a question never waits behind the answer to an older one.
@@ -82,6 +90,17 @@ pub fn ask(inner: &Arc<Inner>, ask: Ask) {
     inner.judge.ready.notify_one();
 }
 
+/// The turn is over: a question about it still waiting is dropped.
+pub fn forget(inner: &Inner) {
+    inner.judge.queue.lock().unwrap_or_else(|p| p.into_inner()).ask = None;
+}
+
+/// Whether the provider has a model of its own for the judge: one that runs on this Mac is the
+/// agent's own, and questions a few times a second would slow the agent down.
+pub fn available(inner: &Inner) -> bool {
+    inner.provider().id() != "ollama"
+}
+
 fn queue(inner: &Arc<Inner>, f: impl FnOnce(&mut Queue)) {
     let mut q = inner.judge.queue.lock().unwrap_or_else(|p| p.into_inner());
     f(&mut q);
@@ -116,6 +135,7 @@ enum Job {
 fn run(inner: &Weak<Inner>) {
     let mut open: Option<Open> = None;
     let mut warmed = 0;
+    let mut failed: Option<Instant> = None;
     loop {
         let Some(inner) = inner.upgrade() else { return };
         if inner.is_closed() {
@@ -134,19 +154,24 @@ fn run(inner: &Weak<Inner>) {
             }
         };
         let Some(job) = job else { continue };
+        if open.is_none() && failed.is_some_and(|f| f.elapsed() < RETRY_AFTER) {
+            continue;
+        }
         if let Err(e) = ensure(&inner, &mut open) {
+            failed = Some(Instant::now());
             if let Some(t) = &inner.trace {
                 t.error(&format!("judge: {e}"));
             }
             continue;
         }
+        failed = None;
         let Job::Ask(ask) = job else { continue };
         // Something already started this turn (or the turn is over): no need to ask.
         if !crate::headstart::open_to_start(&inner) {
             continue;
         }
         let started = Instant::now();
-        let answer = question(open.as_mut().expect("ensured"), &ask);
+        let answer = question(open.as_mut().expect("ensured"), &ask, ANSWER_MAX);
         let ms = started.elapsed().as_millis() as u64;
         match answer {
             Ok(text) => {
@@ -183,19 +208,19 @@ fn ensure(inner: &Inner, open: &mut Option<Open>) -> Result<(), String> {
     let (session, events) = provider.start(spec)?;
     let mut o = Open { session, events, on, asked: 0 };
     // Its first answer is the slow one (the instructions are read in): not a real question's.
-    question(&mut o, &Ask { text: "Open".into(), quiet: false })?;
+    question(&mut o, &Ask { text: "Open".into(), quiet: false, turn: 0, seq: 0 }, PRIME_MAX)?;
     *open = Some(o);
     Ok(())
 }
 
-fn question(open: &mut Open, ask: &Ask) -> Result<String, String> {
+fn question(open: &mut Open, ask: &Ask, max: Duration) -> Result<String, String> {
     open.asked += 1;
     let q = format!("{}{}", if ask.quiet { "Heard so far, and they went quiet: " } else { "Heard so far: " }, serde_json::to_string(&ask.text).unwrap_or_default());
     open.session.send(&q);
     let asked = Instant::now();
     let mut last = String::new();
     loop {
-        let left = ANSWER_MAX.checked_sub(asked.elapsed()).ok_or("no answer in time")?;
+        let left = max.checked_sub(asked.elapsed()).ok_or("no answer in time")?;
         match open.events.recv_timeout(left) {
             Ok(AgentEvent::Text(t)) => last = t,
             Ok(AgentEvent::TurnEnd { ok: true, text, .. }) => return Ok(if text.trim().is_empty() { last } else { text }),

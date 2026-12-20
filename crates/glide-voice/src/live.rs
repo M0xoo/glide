@@ -29,6 +29,8 @@ const ANSWER_MS: u64 = 1_200;
 const SETTLED_MS: u64 = 300;
 /// Fewer words than this (by Apple's count) don't wait.
 const MIN_WORDS: usize = 3;
+/// Codex's words kept for turns to take, at most.
+const KEPT_WORDS: usize = 200;
 /// This many turns in a row without an answer: leave it for now.
 const GIVE_UP_AFTER: u8 = 3;
 
@@ -91,6 +93,8 @@ pub struct Live {
     stream: String,
     stream_at: Vec<u64>,
     taken: usize,
+    /// A turn went out before Codex said all of it: its next words may be that one's.
+    behind: bool,
     /// Codex ended a turn of its own, and when its last word came.
     done: bool,
     word_at: u64,
@@ -102,7 +106,7 @@ pub struct Live {
 
 impl Default for Live {
     fn default() -> Self {
-        Self { call: Call::Off, live: None, pending: None, kept: VecDeque::new(), last_talk: 0, heard: VecDeque::new(), stream: String::new(), stream_at: vec![], taken: 0, done: false, word_at: 0, failures: 0, why_off: None, out: VecDeque::new() }
+        Self { call: Call::Off, live: None, pending: None, kept: VecDeque::new(), last_talk: 0, heard: VecDeque::new(), stream: String::new(), stream_at: vec![], taken: 0, behind: false, done: false, word_at: 0, failures: 0, why_off: None, out: VecDeque::new() }
     }
 }
 
@@ -259,7 +263,7 @@ impl Live {
     /// Glide throws the utterance away.
     pub fn cancelled(&mut self, now: u64) -> Vec<Do> {
         if let Some(t) = self.live.take().filter(|t| t.held) {
-            self.spend(&t.text(), now);
+            self.spend(&t.text(), t.talk_at, now);
         }
         self.time(now)
     }
@@ -282,6 +286,10 @@ impl Live {
         let at = |i: usize| self.stream_at.get(i).copied().unwrap_or(now);
         let more: Vec<(String, u64)> = tokens(text).into_iter().enumerate().skip(self.taken).map(|(i, w)| (w.to_string(), at(i))).collect();
         self.heard.extend(more);
+        // Words no turn took for this long are of none (a video played near the mic).
+        while self.heard.len() > KEPT_WORDS {
+            self.heard.pop_front();
+        }
         (self.stream, self.stream_at, self.taken, self.word_at) = (String::new(), vec![], 0, now);
         self.done = !self.heard.is_empty();
         self.time(now)
@@ -347,25 +355,37 @@ impl Live {
         more
     }
 
-    /// Where Apple's sentence is among Codex's words: from `i` to `j`. Codex's words may start with
-    /// some of a turn already gone (it lags: what it heard late, or of a turn Glide threw away), and
-    /// end with the next one's (as Apple hears it so far). The best fit starts on Apple's first
-    /// word, has as many words as Apple's, and leaves out the fewest.
-    fn fit(&self, apple: &str, heard: &[(String, u64)]) -> Option<(usize, usize)> {
+    /// Where Apple's sentence (said from `since` on) is among Codex's words: from `i` to `j`.
+    ///
+    /// - Codex's words may start with the end of a turn gone by: one that went out before Codex
+    ///   said all of it (`behind`), or words that came before this turn was said. Those are left
+    ///   out, up to Apple's first word. Otherwise Codex's first word is the user's, even one Apple
+    ///   missed.
+    /// - They may end with the start of the next turn: where Apple's next sentence starts, or the
+    ///   first word that came after the user began it.
+    /// - Of those, the best starts on Apple's first word, has as many words as Apple's, and leaves
+    ///   out the fewest. Only the last few words are looked at: older ones are of turns gone by.
+    fn fit(&self, apple: &str, since: u64, heard: &[(String, u64)]) -> Option<(usize, usize)> {
         let bare = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
         let first = |text: &str| tokens(text).first().map(|w| bare(w));
-        let next = self.live.as_ref().map(Turn::text).and_then(|t| first(&t));
+        let live = self.live.as_ref().filter(|t| t.talking);
+        let next = live.map(Turn::text).and_then(|t| first(&t));
+        let next_at = live.and_then(|t| heard.iter().position(|(_, at)| *at > t.talk_at));
         let (start, n) = (first(apple), words(apple));
+        let before = heard.iter().take_while(|(_, at)| *at < since).count();
         let text = |i: usize, j: usize| heard[i..j].iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>().join(" ");
         let mut best = None;
-        for i in 0..heard.len() {
-            // The next turn's words begin where Apple's next sentence does.
-            let ends = (i + 1..heard.len()).filter(|&j| next.is_some() && Some(bare(&heard[j].0)) == next).chain([heard.len()]);
-            for j in ends {
+        for i in heard.len().saturating_sub(2 * n + 8)..heard.len() {
+            let on_start = Some(bare(&heard[i].0)) == start;
+            if i > 0 && !(on_start && (self.behind || i <= before)) {
+                continue;
+            }
+            let ends = (i + 1..heard.len()).filter(|&j| next.is_some() && Some(bare(&heard[j].0)) == next || Some(j) == next_at);
+            for j in ends.chain([heard.len()]) {
                 if !same_sentence(apple, &text(i, j)) {
                     continue;
                 }
-                let key = (Some(bare(&heard[i].0)) != start, (j - i).abs_diff(n), i, heard.len() - j);
+                let key = (!on_start, (j - i).abs_diff(n), j == heard.len(), i, heard.len() - j);
                 if best.as_ref().is_none_or(|(k, _)| key < *k) {
                     best = Some((key, (i, j)));
                 }
@@ -378,9 +398,12 @@ impl Live {
     /// spoken for. Those that fit its sentence, else those that came until a moment after the
     /// next one's talk began. Its words that come later still are left out of the next turn's by
     /// [`Self::fit`].
-    fn spend(&mut self, apple: &str, now: u64) {
+    fn spend(&mut self, apple: &str, since: u64, now: u64) {
         let heard = self.codex_words();
-        let used = match self.fit(apple, &heard) {
+        let at = self.fit(apple, since, &heard);
+        // Without its words, Codex may still say them: they'd come before the next turn's.
+        self.behind = at.is_none();
+        let used = match at {
             Some((_, j)) => j,
             None => {
                 let until = self.live.as_ref().filter(|t| t.talking).map_or(now, |t| t.talk_at + SETTLED_MS);
@@ -396,7 +419,7 @@ impl Live {
     /// Another call: nothing of this one counts.
     fn forget(&mut self) {
         self.heard.clear();
-        (self.stream, self.stream_at, self.taken, self.done) = (String::new(), vec![], 0, false);
+        (self.stream, self.stream_at, self.taken, self.behind, self.done) = (String::new(), vec![], 0, false, false);
     }
 
     /// Send the settling turn once both have said all they will.
@@ -406,7 +429,7 @@ impl Live {
         let Some(t) = &self.pending else { return };
         let apple = if t.finals.is_empty() { t.text() } else { t.settled.trim().to_string() };
         let heard = self.codex_words();
-        let at = self.fit(&apple, &heard);
+        let at = self.fit(&apple, t.talk_at, &heard);
         let (i, j) = at.unwrap_or((0, heard.len()));
         let codex = heard[i..j].iter().map(|(w, _)| w.as_str()).collect::<Vec<_>>().join(" ");
         let same = at.is_some();
@@ -429,6 +452,8 @@ impl Live {
             for _ in 0..j {
                 self.take_word();
             }
+            // A word short and Codex's turn not over: its last may yet come.
+            self.behind = !self.done && words(&codex) < words(&apple);
             self.emit(VoiceEvent::Source(format!("codex, {waited} ms")));
             // Apple's readings stay on as the others: one may have a name Glide knows.
             let mut alts = vec![apple];
@@ -450,7 +475,7 @@ impl Live {
             if !short && codex.is_empty() && self.call == Call::On {
                 self.failed("Codex's live voice stopped answering");
             }
-            self.spend(&apple, now);
+            self.spend(&apple, t.talk_at, now);
         }
         self.done = false;
         self.emit(VoiceEvent::Ended { u, finalize_ms: waited.max(finalize) });
@@ -468,7 +493,7 @@ impl Live {
     /// Send the settling turn now, whatever is still missing (another one is coming).
     fn flush(&mut self, now: u64) {
         let Some(t) = self.pending.take() else { return };
-        self.spend(&t.text(), now);
+        self.spend(&t.text(), t.talk_at, now);
         t.finals.into_iter().for_each(|f| self.emit(f));
         // What Apple still adds to it passes straight through, its `Ended` too.
         if let Some(finalize_ms) = t.ended {

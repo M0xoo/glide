@@ -366,7 +366,7 @@ fn a_last_word_later_than_600_ms_doesnt_start_the_next_turn() {
     assert_eq!(sent(&d), ["Open the mail app please."], "\"page\" went to the next turn");
 }
 
-/// Review of 27b87b8: a soft debt made while the next turn already talks is never dropped (the
+/// a soft debt made while the next turn already talks is never dropped (the
 /// Level handler only drops them when a turn *starts* talking), so it eats that turn's first word.
 #[test]
 fn soft_debt_made_while_the_next_turn_talks_eats_its_first_word() {
@@ -390,7 +390,7 @@ fn soft_debt_made_while_the_next_turn_talks_eats_its_first_word() {
     assert_eq!((sent(&d), source(&d)), (vec!["and share it with Sam.".into()], "codex, 100 ms".into()));
 }
 
-/// Review of 27b87b8: a turn that goes out on Apple's words after Codex already ended its own turn
+/// a turn that goes out on Apple's words after Codex already ended its own turn
 /// for it owes words that no later `codex_done` settles before the next turn's words pay them. The
 /// next turn then misses its first words, goes out on Apple's after the full wait, owes in turn,
 /// and so on: Codex is never used again.
@@ -414,7 +414,7 @@ fn debt_owed_after_codex_ended_its_turn_eats_every_next_turn() {
     assert_eq!(sources, ["codex, 70 ms", "codex, 70 ms"]);
 }
 
-/// Review of 27b87b8: the soft debt is dropped as soon as the user talks again, but Codex's late
+/// the soft debt is dropped as soon as the user talks again, but Codex's late
 /// last word may come just after: it is then sent again, at the start of the next turn.
 #[test]
 fn a_late_last_word_after_the_next_turn_starts_is_sent_twice() {
@@ -435,4 +435,96 @@ fn a_late_last_word_after_the_next_turn_starts_is_sent_twice() {
     d.extend(l.codex_done("Open the mail app please.", 5_800));
     d.extend(l.time(7_500));
     assert_eq!(sent(&d), ["Open the mail app please."], "\"page\" went out twice");
+}
+
+/// Turn 1 pending; the user goes on, Apple hears turn 2's start, and Codex
+/// streams it in the same Codex turn (no `codex_done` between).
+fn turn_then_next(l: &mut Live, apple1: &str, codex1: &str, apple2: &str, codex2: &str) -> Vec<Do> {
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, apple1), 1_300);
+    l.answered();
+    l.heard_by_codex(codex1, 2_300);
+    let mut d = l.cut(3_000);
+    d.extend(l.heard_by_apple(fin(1, apple1), 3_050));
+    d.extend(l.heard_by_apple(ended(1), 3_060));
+    d.extend(l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_090));
+    d.extend(l.heard_by_apple(VoiceEvent::Level(0.05), 3_100));
+    d.extend(l.heard_by_apple(partial(2, apple2), 3_250));
+    d.extend(l.heard_by_codex(codex2, 3_280));
+    d.extend(l.time(3_700));
+    d.extend(l.time(4_300));
+    d
+}
+
+/// Codex hears turn 1 in one word fewer than Apple ("open mail" for "open the mail"). The stretch
+/// that ends on turn 1's last word and the one that runs on through turn 2's "Open Safari" are both
+/// one word off Apple's count; the tie goes to the larger `j`, so turn 1 takes turn 2's words.
+#[test]
+fn a_tie_on_count_leaves_the_next_turns_words_to_it() {
+    let mut l = up();
+    let d = turn_then_next(&mut l, "open the file and open the mail", " Open the file and open mail.", "open safari", " Open Safari.");
+    assert_eq!(sent(&d), ["Open the file and open mail."], "turn 1 took turn 2's \"Open Safari.\"");
+}
+
+/// Codex gets the name Apple mishears at the start of turn 2 ("Saoirse" / "Sir Sean"): no word of
+/// Codex's matches Apple's next first word, so `j` can only be the end, and turn 1 (6 words, room
+/// 2) takes "Saoirse," along.
+#[test]
+fn the_next_turns_first_word_stays_there_when_apple_hears_it_differently() {
+    let mut l = up();
+    let d = turn_then_next(&mut l, "send the report to the team", " Send the report to the team.", "sir sean can you check it", " Saoirse,");
+    assert_eq!(sent(&d), ["Send the report to the team."], "turn 1 took turn 2's first word");
+}
+
+/// Apple's helper misses the first word ("go"); Codex has it. The stretch starting on Apple's first
+/// word wins over the one with Codex's real first word, so Codex's "Go" is thrown away as if left
+/// over from an earlier turn.
+#[test]
+fn a_leading_word_only_codex_heard_is_kept() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "to the home page", &[" Go to the home page."]);
+    let d = l.time(3_600);
+    assert_eq!(sent(&d), ["Go to the home page."]);
+}
+
+/// Codex hears what's played near the mic (music, a video) while no turn is held: the call stays up
+/// (sound keeps `last_talk` fresh) and its words pile up in `heard`. The next turn then runs `fit`
+/// over all of them on every tick (each 20 ms audio packet): O(n²) stretches, O(n³) when the next
+/// turn's first word is a common one.
+#[test]
+fn a_long_backlog_stays_fast() {
+    let mut l = up();
+    let filler = ["the", "night", "is", "young", "and", "the", "lights", "are", "bright"];
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "open safari please now"), 1_300);
+    l.answered();
+    // Two minutes or so of lyrics. (2 000 words: 33 s for one tick, release build.)
+    let text: Vec<&str> = (0..400).map(|i| filler[i % filler.len()]).collect();
+    l.codex_done(&text.join(" "), 1_400);
+    l.cut(3_000);
+    l.heard_by_apple(fin(1, "open safari please now"), 3_050);
+    l.heard_by_apple(ended(1), 3_060);
+    // Turn 2 begins with "the": every "the" in the backlog is a candidate end.
+    l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_090);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 3_100);
+    l.heard_by_apple(partial(2, "the next one please"), 3_250);
+    let start = std::time::Instant::now();
+    l.time(3_300);
+    let took = start.elapsed();
+    assert!(took.as_millis() < 20, "one tick took {took:?}");
+}
+
+/// Codex hears what the Mac plays (Apple's helper has that taken out): here a podcast, while the
+/// user's "open the file" is lost under it. Whole, Codex's text is far longer than Apple's and was
+/// turned down; `fit` now tries every tail of it, and `same_sentence` lets a 3-word sentence match
+/// any 2–5 words sharing one word with it ("the market fell sharply"). That goes out as the user's.
+#[test]
+fn a_podcasts_words_never_go_out_as_the_users_short_sentence() {
+    let mut l = up();
+    let mut d = say(&mut l, 1, 1_000, "open the file", &[" And then the market fell sharply."]);
+    d.extend(l.codex_done("And then the market fell sharply.", 3_070));
+    d.extend(l.time(4_300));
+    assert_eq!((sent(&d), source(&d)), (vec!["open the file".into()], "apple: Codex heard something else".into()));
 }

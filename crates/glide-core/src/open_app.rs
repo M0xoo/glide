@@ -88,10 +88,14 @@ pub fn resolve(phrase: &str, apps: &[String], learned: &[(String, String, bool)]
 pub fn resolve_go(phrase: &str, apps: &[String], learned: &[(String, String, bool)]) -> Option<String> {
     let want = letters(phrase);
     let named = |a: &&String| letters(a) == want || crate::vocab::short_name(a).is_some_and(|s| letters(s) == want);
-    match apps.iter().find(named) {
-        Some(app) => Some(app.clone()),
-        None => resolve(phrase, &[], learned).or_else(|| resolve(phrase, apps, learned).filter(|app| learned.iter().any(|(_, n, _)| letters(n) == letters(app)))),
+    if let Some(app) = apps.iter().find(named) {
+        return Some(app.clone());
     }
+    // "Go to the box", for cmux: the words themselves were learned as its mishearing.
+    learned
+        .iter()
+        .filter(|(heard, _, _)| letters(&heard.to_lowercase().split_whitespace().skip_while(|w| ARTICLES.contains(w)).collect::<Vec<_>>().join(" ")) == want)
+        .find_map(|(_, name, _)| apps.iter().find(|a| letters(a) == letters(name)).cloned())
 }
 
 fn letters(s: &str) -> String {
@@ -147,6 +151,11 @@ mod tests {
         more.push("System Settings".into());
         assert_eq!(resolve_go("settings", &more, &[]), None, "a page more often than the app");
         assert_eq!(resolve_go("word", &more, &[]).as_deref(), Some("Microsoft Word"), "the maker left off");
+        more.push("Docker Desktop".into());
+        let learned = [("doctor desktop".to_string(), "Docker Desktop".to_string(), true), ("the box".to_string(), "cmux".to_string(), true)];
+        assert_eq!(resolve_go("desktop", &more, &learned), None, "a learned app isn't every word of its name");
+        assert_eq!(resolve_go("doctor desktop", &more, &learned).as_deref(), Some("Docker Desktop"));
+        assert_eq!(resolve_go("box", &more, &learned).as_deref(), Some("cmux"));
         for text in ["go to the notes page", "go to my notes and add milk", "go back", "go to YouTube", "go home", "go to the first one"] {
             assert_eq!(go(text), None, "{text}");
         }

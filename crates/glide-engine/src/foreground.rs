@@ -220,12 +220,17 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
                 if crate::headstart::under_way(s) {
                     s.head = None;
                 }
+                // Stopped, and now idle: there's no "continue" to wait for, and the user's stop
+                // still holds. The rest of what they said doesn't start a new session on its own.
+                if s.is_paused() {
+                    s.rest = None;
+                }
                 if !matches!(s.phase, Phase::Offline { .. }) {
                     s.phase = Phase::Idle;
                     s.feed.push(FeedKind::Notice, "The agent session ended; it restarts with your next request.");
                 }
             });
-            crate::route::send_rest(inner);
+            crate::route::send_rest_afresh(inner);
         }
     }
 }
@@ -293,6 +298,10 @@ fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
         let told_over = s.last_told.as_deref().is_some_and(|t| t.trim_start().trim_start_matches('*').starts_with("Finished:"));
         let over = last.trim_start().starts_with("Finished") || quiet::says_over(&last) || told_over;
         let Some(left) = s.to_the_end.filter(|n| *n > 0) else { return false };
+        // The whole request is still to go: it goes as this turn ends, not "keep going" on the part.
+        if s.rest.is_some() {
+            return false;
+        }
         if !ok || over || s.is_paused() || s.review.is_some() || matches!(s.phase, Phase::Offline { .. }) {
             return false;
         }

@@ -90,22 +90,32 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             None => false,
         }
     });
-    // Anything said now replaces a request still waiting for a "continue".
     let head = inner.update(|s| {
-        s.rest = None;
-        s.head.take()
+        // Stopped, anything said replaces a request that waited for "continue". Not otherwise:
+        // the rest of a request split at a pause comes after it.
+        if s.is_paused() {
+            s.rest = None;
+        }
+        let head = s.head.take();
+        // An app still opening for this request is Glide's own doing, not a task the words
+        // interrupt; its worker leaves the phase alone from here.
+        if matches!(head, Some(crate::headstart::Head { what: Started::Opening(_), .. })) && s.phase == Phase::Acting {
+            s.phase = Phase::Idle;
+        }
+        head
     });
     if answered {
         return;
     }
-    // An app still opening for this request is its own doing, not a task the words interrupt.
-    let opening = matches!(head, Some(crate::headstart::Head { what: Started::Opening(_), .. }));
-    let was = inner.read(|s| if opening && s.phase == Phase::Acting { Phase::Idle } else { s.phase.clone() });
+    let was = inner.read(|s| s.phase.clone());
     match head.as_ref().map(|h| (&h.what, &h.said)) {
         // The agent has the start of this: now the whole of it.
-        Some((Started::Sent | Started::Sending, part)) => {
-            let whole = prompts::whole_request(text, part);
+        // Still on its way (typed before it went): it won't go now, and this goes as it is.
+        Some((Started::Sent, part)) => {
             let to_the_end = glide_core::to_the_end(text);
+            // With the to-the-end note: held, it may go as a tool result, not through [`to_agent_as`].
+            let whole = prompts::whole_request(text, part);
+            let whole = if to_the_end { format!("{whole}\n\n{}", prompts::TO_THE_END) } else { whole };
             // Still on that part: with its next result, or once its turn ends ([`send_rest`]). Not as
             // a message now: one that lands as the turn ends starts a turn nobody waits for.
             let held = inner.update(|s| {
@@ -211,30 +221,41 @@ pub(crate) fn to_agent(inner: &Arc<Inner>, text: &str, was: Phase, also: Option<
     to_agent_as(inner, text, text, was, also)
 }
 
+/// [`to_agent_as`], for a head start: it goes only if head start `head` is still on its way
+/// when it does (the turn may have ended meanwhile, and its whole request gone without it).
+pub(crate) fn head_to_agent(inner: &Arc<Inner>, said: &str, text: &str, head: u64) -> bool {
+    to_agent_guarded(inner, said, text, Phase::Idle, None, Some(head))
+}
+
 /// [`to_agent`], with `text` worded by Glide around what the user `said` (which is what tells
 /// whether they point at something or want it done to the end). Whether it went.
 pub(crate) fn to_agent_as(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also: Option<String>) -> bool {
+    to_agent_guarded(inner, said, text, was, also, None)
+}
+
+fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also: Option<String>, head: Option<u64>) -> bool {
     // "keep going", "finish it": carry on until it's over, not a few steps and a question.
     // Anything else the user says is a new instruction, which ends that.
     let to_the_end = glide_core::to_the_end(said);
-    inner.update(|s| s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS));
-    let text = &if to_the_end { format!("{text}\n\n{}", prompts::TO_THE_END) } else { text.to_string() };
+    let text = &if to_the_end && !text.contains(prompts::TO_THE_END) { format!("{text}\n\n{}", prompts::TO_THE_END) } else { text.to_string() };
     if !foreground::ensure(inner) {
         return false;
     }
     let Some(session) = inner.session() else { return false };
     // A new request: say what's in front, so the model can often act without looking first.
     let front = if was.is_busy() { None } else { inner.desktop.front() };
-    if front.is_some() {
-        *inner.seen_front.lock().unwrap_or_else(|p| p.into_inner()) = front.clone();
-    }
     // "What's this?" with nothing picked: where the pointer is may be what they mean.
     let pointer = glide_core::points_at(said).then(|| inner.desktop.pointer());
     // The phase as it is now, not as read above: a turn that ended meanwhile reset the gate, and
     // a note made after that would hold up the next turn's first action.
     let outgoing = inner.update(|s| {
+        if head.is_some_and(|id| !s.head.as_ref().is_some_and(|h| h.id == id && h.what == Started::Sending)) {
+            return None;
+        }
+        // Only once it goes: a head start that's refused leaves the request's own alone.
+        s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
         let pick = take_pick(s, pointer);
-        (pick, match s.phase.clone() {
+        Some((pick, match s.phase.clone() {
         ref p if p.is_busy() => {
             s.gate.note(text);
             s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
@@ -252,9 +273,12 @@ pub(crate) fn to_agent_as(inner: &Arc<Inner>, said: &str, text: &str, was: Phase
             notes.extend(front.as_ref().map(|(app, window)| prompts::in_front(app, window.as_deref())));
             Outgoing::Request(with_also(with_notes(notes, text), &also))
         }
-    })
+    }))
     });
-    let (pick, outgoing) = outgoing;
+    let Some((pick, outgoing)) = outgoing else { return false };
+    if front.is_some() {
+        *inner.seen_front.lock().unwrap_or_else(|p| p.into_inner()) = front.clone();
+    }
     match outgoing {
         // Behind any message still reading the screen, so they arrive in order.
         Outgoing::Now(message) => {
@@ -285,6 +309,14 @@ pub(crate) fn send_rest(inner: &Arc<Inner>) -> bool {
     let Some(rest) = inner.update(|s| if s.is_paused() { None } else { s.rest.take() }) else { return false };
     to_agent_as(inner, &rest.said, &rest.message, Phase::Idle, None);
     true
+}
+
+/// The session the agent had the first part of a request in is gone: the next one gets the
+/// request as the user said it.
+pub(crate) fn send_rest_afresh(inner: &Arc<Inner>) {
+    if let Some(rest) = inner.update(|s| if s.is_paused() { None } else { s.rest.take() }) {
+        to_agent(inner, &rest.said, Phase::Idle, None);
+    }
 }
 
 /// What the user pointed at goes with this message: a pick not yet sent, else (when their words
@@ -452,7 +484,13 @@ pub fn resume(inner: &Arc<Inner>) {
     if resumed && foreground::ensure(inner) {
         if let Some(session) = inner.session() {
             // The whole of a request it was stopped on the first part of: with the "continue".
-            let (to_the_end, rest) = inner.update(|s| (s.to_the_end.is_some(), s.rest.take()));
+            let (to_the_end, rest) = inner.update(|s| {
+                let rest = s.rest.take();
+                if rest.as_ref().is_some_and(|r| glide_core::to_the_end(&r.said)) {
+                    s.to_the_end = Some(prompts::TO_THE_END_TURNS);
+                }
+                (s.to_the_end.is_some() && !rest.as_ref().is_some_and(|r| r.message.contains(prompts::TO_THE_END)), rest)
+            });
             send_with_screen(inner, session, None, move |screen| {
                 let resume = screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen));
                 let resume = match rest {

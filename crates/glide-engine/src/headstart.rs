@@ -184,11 +184,6 @@ fn settle(inner: &Inner, id: u64, what: Started) {
     });
 }
 
-/// Head start `id` is still this turn's, and still `what`.
-fn still(inner: &Inner, id: u64, what: &Started) -> bool {
-    inner.read(|s| s.head.as_ref().is_some_and(|h| h.id == id && h.what == *what))
-}
-
 fn open(inner: &Arc<Inner>, said: String, app: String) {
     let Some(id) = take(inner, &said, Started::Opening(app.clone()), format!("Opening {app} while you talk.")) else { return };
     let inner = inner.clone();
@@ -211,9 +206,14 @@ fn open(inner: &Arc<Inner>, said: String, app: String) {
             t.tool("open_app_now", &serde_json::json!({ "said": said, "app": app, "talking": true }), started.elapsed().as_millis() as u64, done.is_err(), &result);
         }
         inner.update(|s| {
-            s.stage.driving = false;
-            s.stage.target = None;
-            if matches!(s.phase, Phase::Thinking | Phase::Acting) {
+            // The turn ended meanwhile and its request has the phase now, and the agent may be
+            // driving: what's left is its own.
+            let ours = s.head.as_ref().is_some_and(|h| h.id == id);
+            if ours {
+                s.stage.driving = false;
+                s.stage.target = None;
+            }
+            if ours && matches!(s.phase, Phase::Thinking | Phase::Acting) {
                 // Not back to Starting: the agent may have come up meanwhile, and nothing else
                 // would say so.
                 s.phase = if was == Phase::Starting && !s.provider.ready { was } else { Phase::Idle };
@@ -230,7 +230,7 @@ fn send(inner: &Arc<Inner>, said: String) {
         // A session starting can take a while: if the turn ended meanwhile, its whole request
         // went on its own, and this part mustn't come after it.
         let up = crate::foreground::ensure(&inner);
-        let sent = up && still(&inner, id, &Started::Sending) && route::to_agent_as(&inner, &said, &prompts::head_start(&said), Phase::Idle, None);
+        let sent = up && route::head_to_agent(&inner, &said, &prompts::head_start(&said), id);
         settle(&inner, id, if sent { Started::Sent } else { Started::Failed });
     });
 }
@@ -412,6 +412,78 @@ mod tests {
     }
 
     #[test]
+    fn a_request_split_at_a_pause_keeps_its_first_half() {
+        let (inner, session) = listening();
+        hear(&inner, "Go to Gmail and reply to");
+        inner.update(|s| s.transcript.guess("Go to Gmail and reply to Sarah"));
+        turn_over(&inner);
+        // The turn ended on a pause; the user goes on.
+        route::submit(&inner, "saying I'm late");
+        let notice = inner.update(|s| s.take_notices()).expect("with the next result");
+        assert!(notice.contains("Go to Gmail and reply to Sarah") && notice.contains("saying I'm late"), "{notice}");
+        assert!(notice.find("reply to Sarah") < notice.find("saying I'm late"), "in the order said: {notice}");
+        let _ = session;
+    }
+
+    #[test]
+    fn keep_going_survives_the_hand_over() {
+        let (inner, session) = listening();
+        hear(&inner, "Go to Gmail and reply to");
+        inner.update(|s| s.transcript.guess("Go to Gmail and reply to every email until it's done"));
+        turn_over(&inner);
+        let notice = inner.update(|s| s.take_notices()).unwrap();
+        assert!(notice.contains(prompts::TO_THE_END), "{notice}");
+        // Stopped before it went, then "continue".
+        let (inner, session2) = (listening().0, session);
+        hear(&inner, "Go to Gmail and reply to");
+        inner.update(|s| s.transcript.guess("Go to Gmail and reply to every email until it's done"));
+        turn_over(&inner);
+        crate::engine::pause(&inner, false);
+        route::submit(&inner, "continue");
+        assert!(inner.read(|s| s.to_the_end.is_some()));
+        let _ = session2;
+    }
+
+    #[test]
+    fn a_new_session_gets_the_request_as_said() {
+        let (inner, session) = listening();
+        hear(&inner, "Go to Gmail and reply to");
+        inner.update(|s| s.transcript.guess(WHOLE));
+        turn_over(&inner);
+        crate::foreground::apply(&inner, AgentEvent::Exited(None));
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 2 });
+        crate::route::send_rest_afresh(&inner);
+        let got = sent(&inner, &session);
+        assert!(!got.last().unwrap().contains("You already have"), "{got:#?}");
+    }
+
+    #[test]
+    fn typed_while_the_first_part_is_on_its_way_goes_as_typed() {
+        let (inner, session) = listening();
+        inner.update(|s| s.head = Some(Head { id: 3, said: "Go to Gmail".into(), what: Started::Sending }));
+        route::submit(&inner, WHOLE);
+        let got = sent(&inner, &session);
+        assert_eq!(got.len(), 1);
+        assert!(!got[0].contains("You already have"), "{got:#?}");
+        assert!(!route::head_to_agent(&inner, "Go to Gmail", "Go to Gmail", 3), "the turn took it: the part doesn't go after");
+    }
+
+    #[test]
+    fn a_request_made_while_its_app_opens_is_a_request() {
+        let (inner, session) = listening();
+        inner.update(|s| {
+            s.head = Some(Head { id: 4, said: "Open Xcode".into(), what: Started::Opening("Xcode".into()) });
+            s.phase = Phase::Acting;
+        });
+        route::submit(&inner, "Open Xcode and build the app");
+        let got = sent(&inner, &session);
+        assert!(!got[0].starts_with("[Said while you were working]"), "{got:#?}");
+        // The opener finishing later leaves the request's phase alone.
+        settle(&inner, 4, Started::Opened("Xcode".into()));
+        assert_eq!(inner.read(|s| s.phase.clone()), Phase::Thinking);
+    }
+
+    #[test]
     fn a_late_worker_leaves_the_next_head_start_alone() {
         let (inner, _) = listening();
         inner.update(|s| s.head = Some(Head { id: 7, said: "Open Notes".into(), what: Started::Opening("Notes".into()) }));
@@ -458,5 +530,125 @@ mod tests {
         assert_eq!(without_joins("Open Notes."), "Open Notes.");
         assert_eq!(without_joins("Open Finland"), "Open Finland");
         assert_eq!(without_joins("and"), "and");
+    }
+
+    /// The first part sent and taken up: the agent is on it.
+    fn head_sent(inner: &Arc<Inner>) {
+        hear(inner, "Go to Gmail and reply to");
+        assert!(inner.read(under_way));
+        inner.update(|s| s.phase = Phase::Thinking);
+    }
+
+    const TO_THE_END_SAID: &str = "Go to Gmail and reply to every unread email, keep going until it's done";
+
+    #[test]
+    fn a_held_rest_is_not_drowned_in_keep_going() {
+        for reply in ["", "Finished: Gmail is open."] {
+            let (inner, session) = listening();
+            head_sent(&inner);
+            route::submit(&inner, TO_THE_END_SAID);
+            over(&inner);
+            assert!(inner.read(|s| s.rest.is_some()), "held while the agent is on the part");
+            crate::foreground::apply(&inner, AgentEvent::TurnEnd { ok: true, interrupted: false, text: reply.into(), duration_ms: 0 });
+            let got = sent(&inner, &session);
+            assert!(!got.iter().any(|m| m == prompts::KEEP_GOING), "{reply:?}: {got:#?}");
+            let last = got.last().unwrap();
+            assert!(last.contains("every unread email"), "{reply:?}: {got:#?}");
+            assert_eq!(last.matches(prompts::TO_THE_END).count(), 1, "{last}");
+            assert!(inner.read(|s| s.to_the_end.is_some() && s.rest.is_none()));
+        }
+    }
+
+    #[test]
+    fn a_head_start_too_late_to_go_leaves_the_request_alone() {
+        let (inner, _session) = listening();
+        inner.update(|s| {
+            s.head = None;
+            s.to_the_end = Some(prompts::TO_THE_END_TURNS);
+            s.phase = Phase::Thinking;
+        });
+        assert!(!route::head_to_agent(&inner, "Go to Gmail", &prompts::head_start("Go to Gmail"), 12345));
+        assert!(inner.read(|s| s.to_the_end.is_some()), "a refused head start cleared to_the_end");
+        assert!(inner.seen_front.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_session_gone_while_stopped_starts_nothing() {
+        let (inner, _session) = listening();
+        head_sent(&inner);
+        route::submit(&inner, WHOLE);
+        over(&inner);
+        crate::engine::pause(&inner, false);
+        crate::foreground::apply(&inner, AgentEvent::Exited(None));
+        assert!(inner.read(|s| s.rest.is_none()));
+        // Nothing went: no session was started for the rest behind the user's stop.
+        assert!(inner.foreground.lock().unwrap().is_none());
+    }
+
+    /// Opens apps, slowly.
+    struct SlowApps(std::sync::atomic::AtomicUsize);
+    impl glide_desktop::Desktop for SlowApps {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+            None
+        }
+        fn perform(&self, a: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+            if matches!(a, glide_desktop::Action::OpenApp { .. }) {
+                std::thread::sleep(Duration::from_millis(400));
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok("ok".into())
+        }
+        fn pointer(&self) -> glide_core::Point {
+            Default::default()
+        }
+        fn screen(&self) -> glide_core::Rect {
+            Default::default()
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+            Ok(())
+        }
+        fn app_names(&self) -> Vec<String> {
+            vec!["Xcode".into()]
+        }
+    }
+
+    #[test]
+    fn an_open_that_ends_late_leaves_the_agents_driving_alone() {
+        let desk = Arc::new(SlowApps(Default::default()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        inner.update(|s| {
+            (s.phase, s.talk, s.utt) = (Phase::Idle, Talk::HandsFree, Some(1));
+            s.transcript.guess("Open Xcode and build the app");
+        });
+        on_words(&inner);
+        assert!(inner.read(|s| matches!(s.head, Some(Head { what: Started::Opening(_), .. }))));
+        let until = |what: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !what() {
+                assert!(t.elapsed() < Duration::from_secs(5), "timed out");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Its worker under way: the app is opening.
+        until(&|| inner.read(|s| s.stage.driving));
+        // The turn ends before the app is up, and the agent starts driving.
+        route::submit(&inner, "Open Xcode and build the app");
+        over(&inner);
+        inner.update(|s| s.stage.driving = true);
+        until(&|| desk.0.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(inner.read(|s| s.stage.driving), "the late open cleared the agent's driving");
     }
 }

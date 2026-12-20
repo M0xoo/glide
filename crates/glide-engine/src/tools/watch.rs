@@ -65,6 +65,7 @@ fn plan(args: &Value) -> Result<Plan, String> {
         gone: strings(&u["gone"]),
         said: strings(&u["said"]),
         still_ms: u["still_s"].as_f64().filter(|s| *s > 0.0).map(|s| (s * 1000.0) as u64),
+        looks: strings(&u["looks"]),
     };
     let then: Vec<Value> = args["then"].as_array().cloned().unwrap_or_default();
     if !then.is_empty() && until.is_empty() {
@@ -149,6 +150,7 @@ pub fn watch(inner: &Arc<Inner>, args: &Value) -> ToolOutput {
         max: plan.max,
         fps: plan.fps,
         read_every: plan.read_every,
+        judge: (!plan.until.looks.is_empty()).then(|| super::eyes::Eyes::new(inner.provider(), inner.support_dir.join("watch").join("eyes"), &inner.settings().model).judge()),
         ..Spec::new(Target::Window { app: plan.app.clone(), title: plan.title.clone() }, dir)
     };
     let stop_flag = Arc::new(AtomicBool::new(false));
@@ -328,6 +330,11 @@ fn report(id: u64, plan: &Plan, out: &glide_watch::Outcome, ran: &[String]) -> S
         (Ended::Closed(why), _) => format!("Ended after {long}: {why}."),
         (Ended::Hit, None) => format!("Watched for {long}."),
     };
+    if let Some(e) = &out.look_error {
+        text.push_str(&format!("\nLooking at the picture stopped after {} look(s): {e}.", out.looks));
+    } else if !plan.until.looks.is_empty() && !matches!(out.ended, Ended::Hit) {
+        text.push_str(&format!("\nLooked at the picture {} time(s).", out.looks));
+    }
     if !ran.is_empty() {
         text.push_str(&format!("\nThe script ran {} time(s):\n{}", ran.len(), ran.join("\n")));
     }
@@ -437,6 +444,9 @@ mod tests {
         assert_eq!(p.max, Duration::from_secs(90));
         assert_eq!(plan(&json!({"duration_s": 99_999})).unwrap().max, Duration::from_secs(MAX_S));
         assert_eq!(plan(&json!({"until": {"text": ["a", "", "b"], "still_s": 5}})).unwrap().until.still_ms, Some(5_000));
+        let looks = plan(&json!({"until": {"looks": "a kill in the kill feed"}})).unwrap();
+        assert_eq!(looks.until.looks, vec!["a kill in the kill feed".to_string()]);
+        assert!(!looks.summary && looks.max == Duration::from_secs(DEFAULT_UNTIL_S), "a look is a condition: an alert");
     }
 
     #[test]

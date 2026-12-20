@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// What to watch.
@@ -36,11 +36,68 @@ pub struct Spec {
     pub audio: bool,
     /// Where frames are kept.
     pub dir: PathBuf,
+    /// What looks at frames for `until.looks`; without one, a `looks` condition never holds.
+    pub judge: Option<Judge>,
+    /// The least time between two looks: a stream changes every frame, and each look costs a
+    /// model call.
+    pub look_every: Duration,
+}
+
+/// Looks at a frame (a JPEG on disk) for what the conditions describe: `Ok(Some(what it saw))`
+/// when one of them shows in it, `Ok(None)` when none does. Called on a thread of its own, one
+/// frame at a time.
+#[derive(Clone)]
+pub struct Judge(pub Arc<dyn Fn(&Path, &[String]) -> Result<Option<String>, String> + Send + Sync>);
+
+impl std::fmt::Debug for Judge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Judge")
+    }
+}
+
+/// Looks that fail in a row before looking is given up on (the rest of the watch goes on).
+const LOOK_FAILS: u32 = 3;
+
+/// A frame looked at, and what was seen in it.
+struct Look {
+    t: u64,
+    wall: u64,
+    frame: usize,
+    seen: Result<Option<String>, String>,
+}
+
+/// Starts the thread that looks at frames: send it each frame kept (it looks at the latest one
+/// when it's free), and it sends back what it saw.
+fn looker(judge: Judge, wanted: Vec<String>, every: Duration) -> (mpsc::Sender<(u64, u64, usize, PathBuf)>, mpsc::Receiver<Look>) {
+    let (frames_tx, frames) = mpsc::channel::<(u64, u64, usize, PathBuf)>();
+    let (looks_tx, looks) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("glide-watch-looks".into())
+        .spawn(move || {
+            let mut last: Option<Instant> = None;
+            while let Ok(mut next) = frames.recv() {
+                if let Some(wait) = last.and_then(|l| every.checked_sub(l.elapsed())) {
+                    std::thread::sleep(wait);
+                }
+                // Only the newest frame matters: the ones before it are already the past.
+                while let Ok(newer) = frames.try_recv() {
+                    next = newer;
+                }
+                let (t, wall, frame, path) = next;
+                last = Some(Instant::now());
+                let seen = (judge.0)(&path, &wanted);
+                if looks_tx.send(Look { t, wall, frame, seen }).is_err() {
+                    break;
+                }
+            }
+        })
+        .expect("spawning a thread");
+    (frames_tx, looks)
 }
 
 impl Spec {
     pub fn new(target: Target, dir: PathBuf) -> Self {
-        Self { target, until: Until::default(), max: Duration::from_secs(300), fps: 2.0, read_every: Duration::from_millis(1000), audio: true, dir }
+        Self { target, until: Until::default(), max: Duration::from_secs(300), fps: 2.0, read_every: Duration::from_millis(1000), audio: true, dir, judge: None, look_every: Duration::from_millis(1_500) }
     }
 }
 
@@ -97,6 +154,8 @@ enum Cause {
     Still,
     /// Words said: they were said, it holds.
     Said,
+    /// Seen in a frame by the judge: offered again until a later look no longer sees it.
+    Look,
 }
 
 /// A hit waiting to be offered again.
@@ -137,6 +196,9 @@ pub struct Outcome {
     pub digest: Digest,
     pub stats: Stats,
     pub dir: PathBuf,
+    /// Frames looked at for `until.looks`, and why looking stopped if it did.
+    pub looks: u64,
+    pub look_error: Option<String>,
 }
 
 /// `GLIDE_WATCH_HELPER`, else `glide-watch` next to the running binary.
@@ -221,7 +283,21 @@ fn follow(events: &mpsc::Receiver<Event>, spec: &Spec, stop: &AtomicBool, child:
         digest: Digest::default(),
         stats: Stats::default(),
         dir: spec.dir.clone(),
+        looks: 0,
+        look_error: None,
     };
+    let mut looking = match (&spec.judge, spec.until.looks.is_empty()) {
+        (Some(judge), false) => Some(looker(judge.clone(), spec.until.looks.clone(), spec.look_every)),
+        (None, false) => {
+            out.look_error = Some("nothing here can look at frames".into());
+            None
+        }
+        _ => None,
+    };
+    let mut look_fails = 0;
+    // Seen, then a look that didn't see it: what lets a `repeat` fire again.
+    let mut look_armed = true;
+    let mut look_holds = false;
     let mut seen = Seen::default();
     let mut lines: Vec<String> = Vec::new();
     let mut retry: Option<Retry> = None;
@@ -276,10 +352,13 @@ fn follow(events: &mpsc::Receiver<Event>, spec: &Spec, stop: &AtomicBool, child:
                 }
                 (checker.on_frame(t, wall, px, MOVED_PX), Cause::Still)
             }
-            Event::Shot { t, wall, lines: read, boxes, ocr_ms, why, .. } => {
+            Event::Shot { t, wall, path, lines: read, boxes, ocr_ms, why } => {
                 out.stats.shots += 1;
                 out.stats.ocr_ms += ocr_ms;
                 out.digest.shot(t, why, &read);
+                if let Some((frames, _)) = &looking {
+                    let _ = frames.send((t, wall, out.stats.shots as usize, PathBuf::from(&path)));
+                }
                 seen.spots = spot::spots(seen.frame, &read, &boxes);
                 let hit = checker.on_shot(t, wall, &read);
                 lines = read;
@@ -301,11 +380,48 @@ fn follow(events: &mpsc::Receiver<Event>, spec: &Spec, stop: &AtomicBool, child:
             }
             },
         };
+        // What the judge saw, when nothing else held.
+        let (hit, from) = match (hit, &looking) {
+            (None, Some((_, looks))) => match looks.try_recv() {
+                Ok(look) => {
+                    out.looks += 1;
+                    match look.seen {
+                        Ok(Some(what)) => {
+                            look_fails = 0;
+                            look_holds = true;
+                            let fire = std::mem::replace(&mut look_armed, false);
+                            if fire {
+                                out.digest.keep(look.frame);
+                            }
+                            (fire.then(|| Hit { t: look.t, wall: look.wall, what: format!("seen (frame {}): {what}", look.frame) }), Cause::Look)
+                        }
+                        Ok(None) => {
+                            look_fails = 0;
+                            (look_armed, look_holds) = (true, false);
+                            (None, Cause::Look)
+                        }
+                        Err(e) => {
+                            look_fails += 1;
+                            if look_fails >= LOOK_FAILS {
+                                out.look_error = Some(e);
+                                looking = None;
+                            }
+                            (None, Cause::Look)
+                        }
+                    }
+                }
+                Err(_) => (None, from),
+            },
+            (hit, _) => (hit, from),
+        };
         // A new hit, else one that waits to be offered again (while the screen still shows it).
         let fresh = hit.is_some() && retry.is_none();
         let hit = hit.map(|h| (h, from)).or_else(|| {
             let r = retry.take_if(|r| r.at.elapsed() >= RETRY_EVERY)?;
             if r.from == Cause::Screen && checker.screen_holds(r.hit.t, r.hit.wall, &lines).is_none() {
+                return None;
+            }
+            if r.from == Cause::Look && !look_holds {
                 return None;
             }
             Some((r.hit, r.from))

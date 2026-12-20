@@ -14,6 +14,6 @@ pub mod spot;
 pub mod until;
 
 pub use digest::Digest;
-pub use session::{frame_path, helper, on_hit, run, Ended, Next, Outcome, Seen, Spec, Stats, Target, Watcher};
+pub use session::{frame_path, helper, on_hit, run, Ended, Judge, Next, Outcome, Seen, Spec, Stats, Target, Watcher};
 pub use spot::{locate, Frame, Spot};
 pub use until::{Hit, Until};

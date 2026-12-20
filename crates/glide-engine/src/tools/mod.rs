@@ -1,6 +1,7 @@
 //! Glide's MCP tools: the agent's hands, voice and notebook.
 
 mod desk;
+mod eyes;
 mod guard;
 mod parse;
 mod plan;

@@ -120,3 +120,59 @@ fn a_still_screen_hit_isnt_offered_again_once_the_screen_moves() {
     .expect("watched");
     assert_eq!(offered, vec![1_000], "offered again while the screen was moving (ended: {:?})", out.ended);
 }
+
+/// Frame `n` of a watch, from its file name (`shot-0000n.jpg`).
+fn frame_of(path: &std::path::Path) -> usize {
+    path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix("shot-")).and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+#[test]
+fn something_seen_in_the_picture_ends_the_watch() {
+    let Some(helper) = helper() else { return };
+    let until = Until { looks: vec!["a loaf of bread".into()], ..Default::default() };
+    // A judge that sees it from the fourth frame kept on: the frames it's shown, and what it
+    // was asked, are what's checked here.
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let judge = glide_watch::Judge(std::sync::Arc::new(move |path: &std::path::Path, wanted: &[String]| {
+        assert!(path.exists(), "the frame is on disk when it's looked at");
+        log.lock().unwrap().push((frame_of(path), wanted.to_vec()));
+        Ok((frame_of(path) >= 4).then(|| "a loaf on a board".to_string()))
+    }));
+    let mut s = spec(until);
+    s.dir = s.dir.with_extension("looks");
+    let _ = std::fs::remove_dir_all(&s.dir);
+    s.judge = Some(judge);
+    s.look_every = std::time::Duration::ZERO;
+    s.target = Target::File { path: video(), realtime: true };
+    let mut hits = vec![];
+    let out = glide_watch::run(&helper, &s, &AtomicBool::new(false), glide_watch::on_hit(|hit, _| {
+        hits.push(hit.what.clone());
+        Next::Stop
+    }))
+    .expect("watched");
+    assert_eq!(out.ended, Ended::Hit, "{:?}", out.look_error);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].starts_with("seen (frame ") && hits[0].ends_with("): a loaf on a board"), "{}", hits[0]);
+    let asked = asked.lock().unwrap();
+    assert!(asked.iter().all(|(_, w)| w == &["a loaf of bread".to_string()]));
+    let n = asked.last().unwrap().0;
+    assert!(n >= 4, "stopped at the first frame it was seen in: {asked:?}");
+    assert!(out.digest.kept().contains(&n), "the frame it was seen in is kept for the agent");
+    assert!(glide_watch::frame_path(&out.dir, n).is_some());
+}
+
+#[test]
+fn a_judge_that_keeps_failing_is_given_up_on_and_said_so() {
+    let Some(helper) = helper() else { return };
+    let mut s = spec(Until { looks: vec!["anything".into()], ..Default::default() });
+    s.dir = s.dir.with_extension("fails");
+    let _ = std::fs::remove_dir_all(&s.dir);
+    s.judge = Some(glide_watch::Judge(std::sync::Arc::new(|_: &std::path::Path, _: &[String]| Err("offline".to_string()))));
+    s.look_every = std::time::Duration::ZERO;
+    s.target = Target::File { path: video(), realtime: true };
+    s.max = std::time::Duration::from_secs(15);
+    let out = glide_watch::run(&helper, &s, &AtomicBool::new(false), glide_watch::on_hit(|_, _| Next::Stop)).expect("watched");
+    assert_eq!(out.ended, Ended::Time, "the watch goes on without looks");
+    assert_eq!(out.look_error.as_deref(), Some("offline"));
+}

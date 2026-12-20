@@ -1,12 +1,15 @@
 //! Glide's voice input: streaming speech-to-text behind [`Recognizer`].
 //!
 //! [`apple::AppleSpeech`] runs Apple's on-device SpeechAnalyzer in a small Swift helper
-//! (`helper/main.swift`) and talks to it over pipes. [`claude::WithClaude`] wraps it: while
-//! Claude is the agent, Claude Code's dictation has the last word on what was said.
+//! (`helper/main.swift`) and talks to it over pipes. [`agent::WithAgent`] wraps it: while
+//! Claude or Codex is the agent, its own voice input has the last word on what was said.
 
+pub mod agent;
 pub mod apple;
 pub mod claude;
+pub mod codex;
 mod event;
+mod live;
 mod relay;
 
 pub use event::{parse, Loudness, Mic, VoiceEvent};
@@ -34,6 +37,6 @@ pub trait Recognizer: Send + Sync {
     /// Unless more is said, [`Recognizer::next`] follows in a moment: a recognizer that takes a
     /// while to settle its words can start on it.
     fn soon(&self) {}
-    /// Use Claude Code's dictation for what was said (`None`: don't), if the recognizer can.
-    fn use_claude(&self, _with: Option<claude::ClaudeCode>) {}
+    /// Use this agent's voice input for what was said (`None`: don't), if the recognizer can.
+    fn use_agent(&self, _with: Option<agent::Ear>) {}
 }

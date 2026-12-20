@@ -179,6 +179,16 @@ impl Relay {
         self.take()
     }
 
+    /// Something else hears the user from now on: what was held goes out as Apple heard it.
+    pub fn let_go(&mut self) -> Vec<Do> {
+        self.rec = Rec::Off;
+        self.flush();
+        if let Some(t) = self.live.take() {
+            t.finals.into_iter().for_each(|f| self.emit(f));
+        }
+        self.take()
+    }
+
     /// Something from Apple's helper.
     pub fn heard_by_apple(&mut self, ev: VoiceEvent, now: u64) -> Vec<Do> {
         match ev {
@@ -548,13 +558,13 @@ impl Relay {
     }
 }
 
-fn words(text: &str) -> usize {
+pub(crate) fn words(text: &str) -> usize {
     text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
 /// Whether the two heard the same thing said. Not when Claude's has much more in it (it hears
 /// what the Mac itself plays; Apple's has that taken out) or is missing its start or a good part.
-fn same_sentence(apple: &str, claude: &str) -> bool {
+pub(crate) fn same_sentence(apple: &str, claude: &str) -> bool {
     let norm = |t: &str| -> Vec<String> {
         t.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>()).filter(|w| !w.is_empty()).collect()
     };

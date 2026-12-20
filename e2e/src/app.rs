@@ -93,7 +93,7 @@ impl GlideApp {
             ("GLIDE_VOICE_HELPER".into(), dir.join("voice.sh").display().to_string()),
             ("GLIDE_CLAUDE_BIN".into(), dir.join("claude.sh").display().to_string()),
             // Apple's words, unless the case (or the run) asks for Claude Code's dictation.
-            ("GLIDE_CLAUDE_VOICE".into(), std::env::var("GLIDE_CLAUDE_VOICE").unwrap_or("off".into())),
+            ("GLIDE_AGENT_VOICE".into(), std::env::var("GLIDE_AGENT_VOICE").unwrap_or("off".into())),
         ];
         // Helper settings from the test run (e.g. GLIDE_VOICE_MODEL=dictation) go through.
         all.extend(std::env::vars().filter(|(k, _)| k.starts_with("GLIDE_VOICE_") && !env.iter().any(|(e, _)| e == k)));
@@ -133,7 +133,7 @@ impl GlideApp {
             ("GLIDE_VOICE_HELPER".into(), dir.join("voice.sh").display().to_string()),
             ("GLIDE_CLAUDE_BIN".into(), dir.join("claude.sh").display().to_string()),
             // Apple's words, unless the case (or the run) asks for Claude Code's dictation.
-            ("GLIDE_CLAUDE_VOICE".into(), std::env::var("GLIDE_CLAUDE_VOICE").unwrap_or("off".into())),
+            ("GLIDE_AGENT_VOICE".into(), std::env::var("GLIDE_AGENT_VOICE").unwrap_or("off".into())),
             ("GLIDE_TRACE".into(), dir.join("trace.jsonl").display().to_string()),
             ("GLIDE_VOICE_VIRTUAL_MIC".into(), "1".into()),
             // No names heard ahead of time (this Mac's own files) unless a case gives some.

@@ -11,9 +11,7 @@
 //!
 //! What to do when is [`crate::relay`]'s; this file is the process, the threads and the clock.
 
-use crate::apple::AppleSpeech;
-use crate::relay::{Do, Relay};
-use crate::{Recognizer, VoiceEvent};
+use crate::agent::Msg;
 use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -22,9 +20,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::mpsc::Sender;
 
 /// How to run Claude Code for dictation.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,219 +32,13 @@ pub struct ClaudeCode {
     pub dir: PathBuf,
 }
 
-/// It stopped working (no network, signed out): tried again after this long.
-const AGAIN: Duration = Duration::from_secs(300);
-const TICK: Duration = Duration::from_millis(30);
-
 /// Languages Claude Code can take dictation in. It hears any other as English, so those stay
 /// with Apple.
-const LANGUAGES: &[&str] = &["cs", "da", "nl", "en", "fr", "de", "el", "hi", "id", "it", "ja", "ko", "no", "pl", "pt", "ru", "es", "sv", "tr", "uk"];
-
-enum Msg {
-    Start,
-    Soon,
-    Next,
-    Stop,
-    Cancel,
-    Use(Option<ClaudeCode>),
-    Apple(VoiceEvent),
-    /// From session number `.0`: what it drew, the words it was about to send, its end.
-    Drew(u64, String),
-    Heard(u64, String),
-    Gone(u64),
-}
-
-/// [`AppleSpeech`], with Claude Code's dictation for the final words when it's asked for.
-pub struct WithClaude {
-    apple: Arc<AppleSpeech>,
-    tx: Sender<Msg>,
-}
-
-impl WithClaude {
-    pub fn wrap(apple: AppleSpeech, events: Receiver<VoiceEvent>) -> Result<(Self, Receiver<VoiceEvent>), String> {
-        let apple = Arc::new(apple);
-        let (tx, rx) = channel();
-        let (out, out_rx) = channel();
-        let from_apple = tx.clone();
-        let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(f).map_err(|e| e.to_string());
-        spawn("glide-voice-apple", Box::new(move || while events.recv().is_ok_and(|ev| from_apple.send(Msg::Apple(ev)).is_ok()) {}))?;
-        let worker = Worker { apple: apple.clone(), tx: tx.clone(), out, relay: Relay::default(), with: None, session: None, number: 0, language: None, tried: None, started: Instant::now() };
-        spawn("glide-voice-relay", Box::new(move || worker.run(&rx)))?;
-        Ok((Self { apple, tx }, out_rx))
-    }
-
-    fn send(&self, m: Msg) {
-        let _ = self.tx.send(m);
-    }
-}
-
-impl Recognizer for WithClaude {
-    fn start(&self) {
-        self.send(Msg::Start);
-    }
-    fn soon(&self) {
-        self.send(Msg::Soon);
-    }
-    fn next(&self) {
-        self.send(Msg::Next);
-    }
-    fn stop(&self) {
-        self.send(Msg::Stop);
-    }
-    fn cancel(&self) {
-        self.send(Msg::Cancel);
-    }
-    fn shutdown(&self) {
-        self.send(Msg::Use(None));
-        self.apple.shutdown();
-    }
-    fn judge_turn(&self) {
-        self.apple.judge_turn();
-    }
-    fn set_context(&self, words: &[String]) {
-        self.apple.set_context(words);
-    }
-    fn use_claude(&self, with: Option<ClaudeCode>) {
-        self.send(Msg::Use(with));
-    }
-}
-
-struct Worker {
-    apple: Arc<AppleSpeech>,
-    tx: Sender<Msg>,
-    out: Sender<VoiceEvent>,
-    relay: Relay,
-    with: Option<ClaudeCode>,
-    session: Option<Session>,
-    number: u64,
-    /// The language Apple listens in, once it's up.
-    language: Option<String>,
-    /// When Claude Code was last started.
-    tried: Option<Instant>,
-    started: Instant,
-}
-
-impl Worker {
-    fn run(mut self, rx: &Receiver<Msg>) {
-        loop {
-            let msg = if self.relay.waits() {
-                match rx.recv() {
-                    Ok(m) => Some(m),
-                    Err(_) => return,
-                }
-            } else {
-                match rx.recv_timeout(TICK) {
-                    Ok(m) => Some(m),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-            };
-            let now = self.started.elapsed().as_millis() as u64;
-            let exited = matches!(msg, Some(Msg::Apple(VoiceEvent::Exited)));
-            let todo = match msg {
-                None => self.relay.time(now),
-                Some(m) => self.take(m, now),
-            };
-            if !self.act(todo) || exited {
-                return;
-            }
-            self.bring_up();
-        }
-    }
-
-    fn take(&mut self, m: Msg, now: u64) -> Vec<Do> {
-        match m {
-            Msg::Start => self.apple.start(),
-            Msg::Soon => return self.relay.soon(now),
-            // Claude first: its recording ends where Apple's utterance does.
-            Msg::Next => {
-                let todo = self.relay.cut(now);
-                self.apple.next();
-                return todo;
-            }
-            Msg::Stop => {
-                let todo = self.relay.cut(now);
-                self.apple.stop();
-                return todo;
-            }
-            Msg::Cancel => {
-                let todo = self.relay.cancelled(now);
-                self.apple.cancel();
-                return todo;
-            }
-            Msg::Use(with) => {
-                if with != self.with {
-                    self.with = with;
-                    self.tried = None;
-                    self.session = None;
-                    return self.relay.gone(now);
-                }
-            }
-            Msg::Apple(ev) => {
-                if let VoiceEvent::Ready { locale } = &ev {
-                    self.language = locale.split(['_', '-']).next().map(str::to_lowercase);
-                }
-                return self.relay.heard_by_apple(ev, now);
-            }
-            Msg::Drew(n, text) if n == self.number => return self.relay.drew(&text, now),
-            Msg::Heard(n, text) if n == self.number => return self.relay.heard_by_claude(&text, now),
-            Msg::Gone(n) if n == self.number => {
-                self.session = None;
-                return self.relay.gone(now);
-            }
-            Msg::Drew(..) | Msg::Heard(..) | Msg::Gone(_) => {}
-        }
-        vec![]
-    }
-
-    /// `false`: nobody listens to the events any more.
-    fn act(&mut self, todo: Vec<Do>) -> bool {
-        for d in todo {
-            match d {
-                Do::Emit(ev) => {
-                    if self.out.send(ev).is_err() {
-                        return false;
-                    }
-                }
-                Do::Keys(k) => {
-                    if let Some(s) = &mut self.session {
-                        s.press(k);
-                    }
-                }
-                Do::GiveUp(why) => {
-                    self.session = None;
-                    let _ = self.out.send(VoiceEvent::Status(format!("{why}; using Apple's speech recognition")));
-                }
-            }
-        }
-        true
-    }
-
-    /// Start Claude Code if it's wanted and isn't there: once the mic is first used, and again a
-    /// while after it stopped working.
-    fn bring_up(&mut self) {
-        let (Some(with), Some(language)) = (&self.with, &self.language) else { return };
-        let due = self.tried.is_none_or(|t| t.elapsed() > AGAIN);
-        if self.session.is_some() || !self.relay.is_off() || !self.relay.listening() || !due || !LANGUAGES.contains(&language.as_str()) {
-            return;
-        }
-        self.tried = Some(Instant::now());
-        self.number += 1;
-        match Session::start(with, language, self.number, &self.tx) {
-            Ok(s) => {
-                self.session = Some(s);
-                self.relay.started(self.started.elapsed().as_millis() as u64);
-            }
-            Err(e) => {
-                let _ = self.out.send(VoiceEvent::Status(format!("Claude Code's dictation: {e}")));
-            }
-        }
-    }
-}
+pub(crate) const LANGUAGES: &[&str] = &["cs", "da", "nl", "en", "fr", "de", "el", "hi", "id", "it", "ja", "ko", "no", "pl", "pt", "ru", "es", "sv", "tr", "uk"];
 
 /// Claude Code in a terminal of its own. Dropping it ends it (and if Glide dies, its terminal
 /// closes, which ends it too).
-struct Session {
+pub(crate) struct Session {
     child: Child,
     terminal: File,
     fifo: PathBuf,
@@ -257,7 +47,7 @@ struct Session {
 }
 
 impl Session {
-    fn start(with: &ClaudeCode, language: &str, number: u64, tx: &Sender<Msg>) -> Result<Self, String> {
+    pub fn start(with: &ClaudeCode, language: &str, number: u64, tx: &Sender<Msg>) -> Result<Self, String> {
         // The folder's name is a hint to the recognizer ("Glide").
         let cwd = with.dir.join("Glide");
         std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
@@ -320,7 +110,7 @@ impl Session {
         Ok(session)
     }
 
-    fn press(&mut self, keys: &str) {
+    pub fn press(&mut self, keys: &str) {
         let _ = self.terminal.write_all(keys.as_bytes()).and_then(|()| self.terminal.flush());
     }
 }
@@ -441,6 +231,10 @@ impl Plain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::TICK;
+    use crate::relay::{Do, Relay};
+    use std::sync::mpsc::channel;
+    use std::time::Instant;
 
     #[test]
     fn plain_text_survives_sequences_and_characters_split_between_reads() {
@@ -469,7 +263,7 @@ mod tests {
     fn claude_code_comes_up() {
         let dir = std::env::temp_dir().join(format!("glide-dictation-{}", std::process::id()));
         let path = format!("{}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin", std::env::var("HOME").unwrap());
-        let with = ClaudeCode { binary: std::env::var("GLIDE_CLAUDE_VOICE").unwrap_or("claude".into()), path, dir: dir.clone() };
+        let with = ClaudeCode { binary: std::env::var("GLIDE_AGENT_VOICE").unwrap_or("claude".into()), path, dir: dir.clone() };
         let (tx, rx) = channel();
         let began = Instant::now();
         let mut session = Session::start(&with, "en", 1, &tx).unwrap();

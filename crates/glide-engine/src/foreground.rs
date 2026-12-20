@@ -261,8 +261,12 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         if std::mem::take(&mut s.pick_sent) {
             s.stage.picked = None;
         }
+        let quiet = std::mem::take(&mut s.quiet_turn);
         if !ok && !interrupted && !text.is_empty() {
             s.feed.push(FeedKind::Error, text);
+        } else if ok && !interrupted && quiet && !s.is_paused() && !text.trim().is_empty() && !glide_provider::is_waiting(&text) {
+            // An answer written as plain text, never shown: it is now.
+            s.show_reply(&text);
         }
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;
@@ -367,6 +371,35 @@ mod tests {
         }
         tell("Finished: the note is written and 12 × 12 is **144**.");
         assert!(!super::keep_going(&inner, true, "Both are complete."));
+    }
+
+    #[test]
+    fn an_answer_written_as_plain_text_is_shown() {
+        // Claude, asked "How much is this one a month?", sometimes just writes "**95**" and ends:
+        // the user saw nothing. Only for a turn the user started that showed them nothing else.
+        use glide_mcp::ToolHandler;
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session: Arc<dyn glide_provider::Session> = Arc::new(crate::testing::Recorded::default());
+        let tools = crate::tools::Tools::new(inner.clone());
+        let shown = |calls: &[&str], text: &str, user: bool| {
+            inner.update(|s| s.reply = None);
+            if user {
+                crate::route::session_for_user(&inner, session.clone());
+            } else {
+                crate::route::current_session(&inner, session.clone());
+            }
+            for c in calls {
+                tools.call(c, &serde_json::json!({ "text": "Told.", "marks": [] }));
+            }
+            super::apply(&inner, glide_provider::AgentEvent::TurnEnd { ok: true, interrupted: false, text: text.into(), duration_ms: 0 });
+            inner.read(|s| s.reply.as_ref().map(|r| r.text.clone()))
+        };
+        assert_eq!(shown(&[], "**95**", true).as_deref(), Some("**95**"));
+        assert_eq!(shown(&["observe", "screenshot"], "It's **95** a month.", true).as_deref(), Some("It's **95** a month."), "it only looked");
+        assert_eq!(shown(&["annotate"], "I circled it.", true), None, "it showed the user something");
+        assert_eq!(shown(&["tell_user"], "Answered.", true).as_deref(), Some("Told."), "said once, with tell_user");
+        assert_eq!(shown(&[], "Waiting.", true), None, "waiting for an expert");
+        assert_eq!(shown(&[], "The expert agrees.", false), None, "not a turn the user started");
     }
 
     #[test]

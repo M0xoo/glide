@@ -304,7 +304,7 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
             let sender = inner.clone();
             inner.queue_send(move || {
                 let picture = pick.and_then(|p| picture_within(&sender, p, PICTURE_BUDGET));
-                send_picked(&current_session(&sender, session), message, pick, picture);
+                send_picked(&session_for_user(&sender, session), message, pick, picture);
             });
         }
         // The screen goes with it, so the model can act on what's there without looking first
@@ -416,7 +416,7 @@ fn send_with_screen(
         });
         let text = message(screen_within(&reader, SCREEN_BUDGET, pick.map(|(p, _)| p)));
         let picture = picture.and_then(|rx| rx.recv().ok().flatten());
-        send_picked(&current_session(&reader, session), text, pick, picture);
+        send_picked(&session_for_user(&reader, session), text, pick, picture);
     });
 }
 
@@ -425,9 +425,24 @@ fn send_with_screen(
 /// A restart under way (the old session already killed, the new one not stored yet) is waited
 /// for. Called off the UI thread, right before sending: the agent's turn counts as on from here.
 pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
+    start_turn(inner, queued_for, false)
+}
+
+/// [`current_session`] for the user's own words: a turn they start (not one already on) may
+/// end with an answer written as plain text, which Glide then shows them.
+pub(crate) fn session_for_user(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
+    start_turn(inner, queued_for, true)
+}
+
+fn start_turn(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>, user: bool) -> Arc<dyn glide_provider::Session> {
     foreground::wait_for_start();
     let session = inner.session().unwrap_or(queued_for);
-    inner.update(|s| s.turn_on = true);
+    inner.update(|s| {
+        if user {
+            s.quiet_turn = !s.turn_on;
+        }
+        s.turn_on = true;
+    });
     session
 }
 

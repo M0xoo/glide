@@ -38,13 +38,12 @@ pub fn restart(inner: &Arc<Inner>) {
 }
 
 fn start(inner: &Arc<Inner>) -> Result<(), String> {
-    let provider = inner.provider();
-    let settings = inner.settings();
+    let (provider, model, effort) = inner.choice();
     let health = provider.health();
     inner.update(|s| {
         s.provider = ProviderView {
             label: provider.label().into(),
-            model: settings.model.clone(),
+            model: model.clone(),
             ready: health.installed,
             detail: health.detail.clone(),
         }
@@ -55,8 +54,8 @@ fn start(inner: &Arc<Inner>) -> Result<(), String> {
     let spec = SessionSpec {
         // What the user told Glide before goes in the system prompt: cached with it.
         system_prompt: format!("{}{}", prompts::FOREGROUND, crate::profile::for_prompt(&inner.support_dir)),
-        model: settings.model,
-        effort: settings.effort,
+        model,
+        effort,
         profile: ToolProfile::Desk,
         mcp: inner.mcp.get().cloned(),
         cwd: inner.support_dir.join("work"),
@@ -92,12 +91,8 @@ fn pump(inner: &Arc<Inner>, events: &Receiver<AgentEvent>, generation: u64) {
 
 fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
     match ev {
-        AgentEvent::Ready { model, .. } => inner.update(|s| {
-            if !model.is_empty() {
-                s.provider.model = model;
-            }
-            s.provider.ready = true;
-        }),
+        // `model` stays the one picked in settings (the provider may report a dated id for it).
+        AgentEvent::Ready { .. } => inner.update(|s| s.provider.ready = true),
         // The agent's text is never shown: what the user sees, it shows with `tell_user`. The last
         // of it is kept for "keep going" (has it said it's over?).
         AgentEvent::TextDelta(t) => inner.update(|s| s.narration.push_str(&t)),
@@ -109,7 +104,7 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             });
         }
         AgentEvent::ToolUse { name, .. } => {
-            if let Some(note) = builtin_tool_note(&name) {
+            if let Some(note) = inner.provider().tool_note(&name) {
                 inner.update(|s| s.feed.push(FeedKind::Action, note));
             }
         }
@@ -119,12 +114,16 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             }
             turn_end(inner, ok, interrupted, text);
         }
-        AgentEvent::Error(e) => inner.update(|s| {
-            if is_sign_in_problem(&e) {
-                s.phase = Phase::Offline { reason: "Sign in to Claude Code: run `claude` in Terminal, log in, then try again.".into() };
-            }
-            s.feed.push(FeedKind::Error, e);
-        }),
+        AgentEvent::Error(e) => {
+            let provider = inner.provider();
+            let signed_out = provider.is_sign_in_problem(&e).then(|| provider.sign_in_hint());
+            inner.update(|s| {
+                if let Some(reason) = signed_out {
+                    s.phase = Phase::Offline { reason };
+                }
+                s.feed.push(FeedKind::Error, e);
+            });
+        }
         AgentEvent::Exited(_) => {
             inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
             inner.update(|s| {
@@ -201,19 +200,6 @@ fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
         inner.queue_send(move || crate::route::current_session(&sender, session).send(prompts::KEEP_GOING));
     }
     again
-}
-
-fn builtin_tool_note(name: &str) -> Option<&'static str> {
-    match name {
-        "WebSearch" => Some("Searching the web"),
-        "WebFetch" => Some("Reading a web page"),
-        _ => None,
-    }
-}
-
-fn is_sign_in_problem(e: &str) -> bool {
-    let e = e.to_lowercase();
-    ["not logged in", "/login", "invalid api key", "authentication", "oauth token"].iter().any(|k| e.contains(k))
 }
 
 #[cfg(test)]
@@ -295,7 +281,8 @@ mod tests {
 
     #[test]
     fn spots_sign_in_errors() {
-        assert!(super::is_sign_in_problem("Not logged in · Please run /login"));
-        assert!(!super::is_sign_in_problem("Rate limited"));
+        let p = glide_provider::by_id("claude").unwrap();
+        assert!(p.is_sign_in_problem("Not logged in · Please run /login"));
+        assert!(!p.is_sign_in_problem("Rate limited"));
     }
 }

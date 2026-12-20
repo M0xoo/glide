@@ -8,16 +8,16 @@ use glide_provider::{AgentEvent, SessionSpec, ToolProfile};
 use std::sync::Arc;
 
 pub fn spawn(inner: &Arc<Inner>, title: &str, instructions: &str) -> Result<u64, String> {
-    let settings = inner.settings();
+    let (provider, model, effort) = inner.choice();
     let spec = SessionSpec {
         system_prompt: format!("{}{}", prompts::BACKGROUND, crate::profile::for_prompt(&inner.support_dir)),
-        model: settings.model,
-        effort: settings.effort,
+        model,
+        effort,
         profile: ToolProfile::WebOnly,
         mcp: None,
         cwd: inner.support_dir.join("background"),
     };
-    let (session, events) = inner.provider().start(spec)?;
+    let (session, events) = provider.start(spec)?;
     session.send(instructions);
     let id = inner.update(|s| {
         let id = s.next_id();

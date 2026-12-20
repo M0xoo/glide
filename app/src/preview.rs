@@ -13,7 +13,12 @@ pub fn requested() -> Option<String> {
 }
 
 pub fn run(which: &str) {
-    if which == "stage" {
+    if which == "settings" {
+        rune::run(AppSpec {
+            scenes: &[("claude", scenes::settings_claude), ("codex", scenes::settings_codex), ("openrouter", scenes::settings_openrouter), ("openai", scenes::settings_openai), ("ollama", scenes::settings_ollama), ("gemini", scenes::settings_gemini)],
+            ..AppSpec::new("settings", (crate::settings::W + 80.0, crate::settings::H + 80.0), || crate::settings::Sheet::new(None), settings_view)
+        });
+    } else if which == "stage" {
         rune::run(AppSpec { scenes: &[("acting", scenes::stage_acting), ("picked", scenes::stage_picked), ("picking", scenes::stage_picking), ("pick_hint", scenes::stage_pick_hint), ("pick_asked", scenes::stage_pick_asked), ("cursor", scenes::stage_cursor), ("watching", scenes::stage_watching)], ..AppSpec::new("stage", (1440.0, 900.0), StageView::default, stage_view) });
     } else {
         rune::run(AppSpec {
@@ -36,6 +41,10 @@ fn panel_view(s: &Panel, cx: &mut Cx<Panel>) -> El {
     let w = wallpaper().padding(40.0);
     let w = if crate::dock::card_below() { w.justify_start() } else { w.justify_end() };
     w.child(panel::view(s, cx))
+}
+
+fn settings_view(s: &crate::settings::Sheet, cx: &mut Cx<crate::settings::Sheet>) -> El {
+    wallpaper().padding(40.0).child(crate::settings::view(s, cx))
 }
 
 fn stage_view(s: &StageView, cx: &mut Cx<StageView>) -> El {

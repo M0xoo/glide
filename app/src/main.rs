@@ -17,6 +17,7 @@ mod panel;
 mod picker;
 mod preview;
 mod scenes;
+mod settings;
 mod stage;
 mod theme;
 mod updates;
@@ -58,6 +59,24 @@ fn panel_spec() -> OverlaySpec<Panel> {
         .fit_content_height()
         .srgb_blend(true)
         .on_focus(on_panel_focus)
+}
+
+/// The Model sheet: centred on the main display, a little above the middle, hidden until
+/// the menu bar's Model… opens it.
+fn settings_spec() -> OverlaySpec<settings::Sheet> {
+    let (w, h) = screen_size();
+    let (sw, sh) = (settings::W, settings::H);
+    let mut spec = OverlaySpec::new("settings", (sw, sh), settings::view).options(OverlayOptions {
+        placement: Some(OverlayPlacement::Rect { x: ((w - sw) / 2.0).max(0.0), y: ((h - sh) * 0.4).max(0.0), width: sw, height: sh }),
+        display: DisplayTarget::Primary,
+        level: OverlayLevel::AboveOverlays,
+        exclude_from_capture: true,
+        keys: KeyPolicy::OnDemand,
+        input: OverlayInput::All,
+        ..Default::default()
+    });
+    spec.on_key = Some(settings::on_key);
+    spec.srgb_blend(true)
 }
 
 fn on_panel_focus(s: &mut Panel, focused: bool, _: &mut Tx) {
@@ -134,6 +153,8 @@ fn main() {
         let _ = rune::set_app_icon(menubar::APP_ICON);
         let engine = start_engine();
         let panel = app.overlay(panel_spec(), Panel::new(engine.as_ref().map(|(e, _)| e.clone())));
+        let sheet = app.overlay(settings_spec(), settings::Sheet::new(engine.as_ref().map(|(e, _)| e.clone())));
+        settings::install(sheet);
         let stages = Stages::create(&mut app);
         let refit = stages.clone();
         app = app.on_displays(move |_, displays| refit.fit(displays));

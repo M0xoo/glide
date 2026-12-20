@@ -152,7 +152,10 @@ pub fn watch(inner: &Arc<Inner>, args: &Value) -> ToolOutput {
         max: plan.max,
         fps: plan.fps,
         read_every: plan.read_every,
-        judge: (!plan.until.looks.is_empty()).then(|| super::eyes::Eyes::new(inner.provider(), inner.support_dir.join("watch").join("eyes"), &inner.settings().model).judge()),
+        judge: (!plan.until.looks.is_empty()).then(|| {
+            let (provider, model, _) = inner.choice();
+            super::eyes::Eyes::new(provider, inner.support_dir.join("watch").join("eyes"), &model)
+        }.judge()),
         ..Spec::new(Target::Window { app: plan.app.clone(), title: plan.title.clone() }, dir)
     };
     let stop_flag = Arc::new(AtomicBool::new(false));

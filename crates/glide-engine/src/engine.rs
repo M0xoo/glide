@@ -219,6 +219,12 @@ impl Engine {
         }
     }
 
+    /// Start the agent again on the same settings (its API key changed).
+    pub fn restart_agent(&self) {
+        let inner = self.inner.clone();
+        std::thread::spawn(move || foreground::restart(&inner));
+    }
+
     /// The user picked an area or a spot: it goes with their next message (and replaces any
     /// earlier pick).
     /// When the agent asked the user to point, it's the answer instead (returns true).

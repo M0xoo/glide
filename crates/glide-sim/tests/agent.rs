@@ -2,7 +2,8 @@
 //! are checked and timed, while nothing happens on this computer's screen, keyboard, mouse, mic
 //! or speakers. `cargo test -p glide-sim --test agent -- --ignored --test-threads=1`
 //! Results: target/sim/report.jsonl (one line per case), traces in target/sim/<case>/.
-//! `GLIDE_SIM_MODEL` / `GLIDE_SIM_EFFORT` pick the model and effort.
+//! `GLIDE_SIM_PROVIDER` (claude, codex, gemini, openai, openrouter, ollama) / `GLIDE_SIM_MODEL` /
+//! `GLIDE_SIM_EFFORT` pick the provider, model and effort.
 
 use glide_core::{Phase, Point, Verdict};
 use glide_engine::Engine;
@@ -41,7 +42,7 @@ impl Run {
             std::fs::write(dir.join("support").join(name), text).unwrap();
         }
         let mut settings = json!({ "voice": false });
-        for (var, key) in [("GLIDE_SIM_MODEL", "model"), ("GLIDE_SIM_EFFORT", "effort")] {
+        for (var, key) in [("GLIDE_SIM_PROVIDER", "provider"), ("GLIDE_SIM_MODEL", "model"), ("GLIDE_SIM_EFFORT", "effort")] {
             if let Ok(v) = std::env::var(var) {
                 settings[key] = json!(v);
             }

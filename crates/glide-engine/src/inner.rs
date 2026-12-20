@@ -142,6 +142,14 @@ impl Inner {
         glide_provider::by_id(&id).unwrap_or_else(|| glide_provider::registry().remove(0))
     }
 
+    /// The provider, model and effort a new session uses: settings, made to fit the provider.
+    pub fn choice(&self) -> (Arc<dyn Provider>, String, Option<String>) {
+        let (p, s) = (self.provider(), self.settings());
+        let model = glide_provider::resolve_model(&*p, &s.model);
+        let effort = glide_provider::resolve_effort(&*p, s.effort.as_deref());
+        (p, model, effort)
+    }
+
     pub fn session(&self) -> Option<Arc<dyn Session>> {
         let fg = self.foreground.lock().unwrap_or_else(|p| p.into_inner());
         fg.as_ref().filter(|f| f.session.is_alive()).map(|f| f.session.clone())

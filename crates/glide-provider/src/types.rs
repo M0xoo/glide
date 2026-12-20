@@ -63,11 +63,42 @@ pub trait Session: Send + Sync {
     fn is_alive(&self) -> bool;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Health {
+    /// The provider can run now: its CLI is installed (and, where it can tell, signed in), its
+    /// key is set, or its local server answers.
     pub installed: bool,
     pub version: Option<String>,
+    /// One sentence for the settings sheet: what it runs on, or what's missing.
     pub detail: String,
+}
+
+/// A model a provider offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// What goes in [`SessionSpec::model`] and settings.json.
+    pub id: String,
+    /// What the user sees.
+    pub label: String,
+    /// A word or two: "fastest", "balanced", "smartest", "local".
+    pub note: String,
+}
+
+impl ModelInfo {
+    pub fn new(id: &str, label: &str, note: &str) -> Self {
+        Self { id: id.into(), label: label.into(), note: note.into() }
+    }
+}
+
+/// How a provider gets access to a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// A CLI the user already signed in to, on a plan they already pay for.
+    Subscription,
+    /// An API key the user pastes into settings (kept in the Keychain, see [`crate::keys`]).
+    ApiKey { get_key_url: &'static str },
+    /// A model server on this Mac; nothing to sign in to.
+    Local,
 }
 
 pub type Started = (Box<dyn Session>, Receiver<AgentEvent>);
@@ -75,9 +106,61 @@ pub type Started = (Box<dyn Session>, Receiver<AgentEvent>);
 pub trait Provider: Send + Sync {
     fn id(&self) -> &'static str;
     fn label(&self) -> &'static str;
-    /// Model aliases offered in settings, fastest first.
-    fn models(&self) -> &'static [&'static str];
-    fn default_model(&self) -> &'static str;
+    fn access(&self) -> Access {
+        Access::Subscription
+    }
+    /// Models offered in settings, fastest first. The first one also answers quick visual
+    /// checks (watch's eyes), so it must take pictures.
+    fn models(&self) -> Vec<ModelInfo>;
+    fn default_model(&self) -> String;
+    /// Whether a model id that isn't in [`Provider::models`] may still be asked for (a router
+    /// with hundreds of models, a local server the user pulls models into).
+    fn accepts_any_model(&self) -> bool {
+        false
+    }
+    /// Reasoning efforts this provider understands, lowest first (empty: no such setting).
+    fn efforts(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// The effort a new session starts with (Glide's speed wants the lowest that still works).
+    fn default_effort(&self) -> Option<&'static str> {
+        self.efforts().first().copied()
+    }
     fn health(&self) -> Health;
+    /// What to tell the user when the provider says they're signed out or their key is bad.
+    fn sign_in_hint(&self) -> String;
+    /// Whether an error from this provider means sign-in (or the key) is the problem.
+    fn is_sign_in_problem(&self, error: &str) -> bool {
+        let e = error.to_lowercase();
+        ["not logged in", "/login", "invalid api key", "incorrect api key", "authentication", "unauthorized", "oauth token", "sign in", "log in"]
+            .iter()
+            .any(|k| e.contains(k))
+    }
+    /// A few words for the feed when the agent calls one of the provider's own tools (a web
+    /// search); `None` for tools the feed shouldn't mention.
+    fn tool_note(&self, _tool: &str) -> Option<&'static str> {
+        None
+    }
     fn start(&self, spec: SessionSpec) -> Result<Started, String>;
+}
+
+/// The model a session should use, given what settings ask for: the provider's default when
+/// settings name nothing, or a model this provider doesn't have (settings still name the last
+/// provider's model right after a switch).
+pub fn resolve_model(p: &dyn Provider, wanted: &str) -> String {
+    let wanted = wanted.trim();
+    if !wanted.is_empty() && (p.accepts_any_model() || p.models().iter().any(|m| m.id == wanted)) {
+        wanted.to_string()
+    } else {
+        p.default_model()
+    }
+}
+
+/// The effort a session should use: `None` for providers without one, the provider's default
+/// for one it doesn't know.
+pub fn resolve_effort(p: &dyn Provider, wanted: Option<&str>) -> Option<String> {
+    match wanted {
+        Some(w) if p.efforts().contains(&w) => Some(w.to_string()),
+        _ => p.default_effort().map(String::from),
+    }
 }

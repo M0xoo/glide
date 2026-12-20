@@ -114,7 +114,7 @@ impl Eyes {
     /// `check_model`: the model that confirms a yes (the agent's).
     pub fn new(provider: Arc<dyn Provider>, cwd: PathBuf, check_model: &str) -> Self {
         // The fastest the provider has: most looks are a no.
-        let quick = provider.models().first().copied().unwrap_or(provider.default_model()).to_string();
+        let quick = provider.models().first().map(|m| m.id.clone()).unwrap_or_else(|| provider.default_model());
         let check = (check_model != quick).then(|| Eye::new(check_model.to_string(), CHECK));
         Self { provider, cwd, glance: Eye::new(quick, GLANCE), check }
     }

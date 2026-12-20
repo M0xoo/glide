@@ -256,3 +256,27 @@ pub fn watching_tip(p: &mut Panel) {
 pub fn stage_watching(s: &mut StageView) {
     s.stage.watched = Some(Annotation { id: 7, rect: Rect::new(180.0, 90.0, 1080.0, 640.0), label: String::new(), until_ms: u64::MAX });
 }
+
+pub fn settings_claude(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("claude", "claude", "sonnet");
+}
+
+pub fn settings_codex(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("codex", "codex", "gpt");
+}
+
+pub fn settings_openrouter(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("openrouter", "openrouter", "google/gemini-flash");
+}
+
+pub fn settings_openai(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("openai", "claude", "sonnet");
+}
+
+pub fn settings_ollama(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("ollama", "ollama", "qwen3-vl:4b");
+}
+
+pub fn settings_gemini(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("gemini", "claude", "sonnet");
+}

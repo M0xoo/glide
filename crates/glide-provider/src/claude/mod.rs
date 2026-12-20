@@ -8,7 +8,7 @@ mod parse;
 mod session;
 
 use crate::cli_env::{child_path, find_binary};
-use crate::{Health, Provider, SessionSpec, Started};
+use crate::{Health, ModelInfo, Provider, SessionSpec, Started};
 use std::process::Command;
 
 pub struct ClaudeCli {
@@ -30,12 +30,28 @@ impl Provider for ClaudeCli {
         "Claude"
     }
 
-    fn models(&self) -> &'static [&'static str] {
-        &["haiku", "sonnet", "opus"]
+    fn models(&self) -> Vec<ModelInfo> {
+        vec![ModelInfo::new("haiku", "Haiku", "fastest"), ModelInfo::new("sonnet", "Sonnet", "balanced"), ModelInfo::new("opus", "Opus", "smartest")]
     }
 
-    fn default_model(&self) -> &'static str {
-        "sonnet"
+    fn default_model(&self) -> String {
+        "sonnet".into()
+    }
+
+    fn efforts(&self) -> &'static [&'static str] {
+        &["low", "medium", "high"]
+    }
+
+    fn sign_in_hint(&self) -> String {
+        "Sign in to Claude Code: run `claude` in Terminal, log in, then try again.".into()
+    }
+
+    fn tool_note(&self, tool: &str) -> Option<&'static str> {
+        match tool {
+            "WebSearch" => Some("Searching the web"),
+            "WebFetch" => Some("Reading a web page"),
+            _ => None,
+        }
     }
 
     fn health(&self) -> Health {

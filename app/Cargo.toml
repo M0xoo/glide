@@ -10,6 +10,7 @@ rune = { workspace = true }
 rune-objc = { workspace = true }
 glide-core = { workspace = true }
 glide-engine = { workspace = true }
+glide-provider = { workspace = true }
 glide-desktop = { workspace = true }
 glide-update = { workspace = true }
 pulldown-cmark = { version = "0.13.6", default-features = false }

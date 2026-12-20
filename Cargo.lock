@@ -75,6 +75,7 @@ dependencies = [
  "glide-core",
  "glide-desktop",
  "glide-engine",
+ "glide-provider",
  "glide-update",
  "pulldown-cmark",
  "rune",

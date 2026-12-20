@@ -85,6 +85,8 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
     if !matches!(items.last(), Some(TrayItem::Separator)) {
         items.push(TrayItem::Separator);
     }
+    let model = if snap.provider.label.is_empty() { "Model…".to_string() } else { format!("Model: {}…", model_label(&snap.provider)) };
+    items.push(action("model", &model, true));
     items.push(action("train", "Train Glide to your voice…", voice_ok && !snap.voice.mic_blocked && snap.training.is_none() && !snap.phase.is_busy()));
     items.push(TrayItem::Separator);
     let learned = engine.learned_count();
@@ -106,6 +108,17 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
     items
 }
 
+/// "Claude Sonnet", "Ollama qwen3-vl:4b": what the agent runs on, for the menu.
+fn model_label(p: &glide_core::ProviderView) -> String {
+    let model = if p.label == "Claude" { capitalized(&p.model) } else { p.model.clone() };
+    format!("{} {}", p.label, model).trim().to_string()
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
 fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
     if crate::updates::pick(id) {
         return;
@@ -121,6 +134,7 @@ fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
             show();
             e.start_training();
         }
+        ("model", _) => crate::settings::show(),
         ("learned", Some(e)) => e.edit_learned(),
         ("forget", Some(e)) => e.forget_learned(),
         ("profile", Some(e)) => e.edit_profile(),

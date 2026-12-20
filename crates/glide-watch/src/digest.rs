@@ -101,6 +101,13 @@ impl Digest {
         self.entries.push(Entry::Said { t, end, text: text.trim().to_string() });
     }
 
+    /// Keeps frame `n` (one a condition was seen in) for the agent to look at.
+    pub fn keep(&mut self, n: usize) {
+        if !self.kept.contains(&n) {
+            self.kept.push(n);
+        }
+    }
+
     /// Frames kept for the agent to look at, or that brought text: the rest can go.
     pub fn kept(&self) -> &[usize] {
         &self.kept

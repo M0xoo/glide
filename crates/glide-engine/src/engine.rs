@@ -232,6 +232,11 @@ impl Engine {
     }
 
     /// Drop the pick (the × on its chip).
+    /// Stops a watch the user no longer wants (× on its chip); the agent hears what it saw.
+    pub fn stop_watch(&self, id: u64) {
+        let _ = crate::tools::stop_watch(&self.inner, id);
+    }
+
     pub fn clear_pick(&self) {
         self.inner.update(|s| {
             s.stage.picked = None;
@@ -309,6 +314,15 @@ fn spawn_ticker(inner: Arc<Inner>) {
             let stale = inner.read(|s| s.stage.has_expired(now));
             if stale {
                 inner.update(|s| s.stage.expire(now));
+            }
+            // A watch's clock in the panel, a second at a time.
+            let behind = inner.read(|s| s.watching.iter().any(|w| now.saturating_sub(w.started_ms) / 1000 != w.elapsed_s));
+            if behind {
+                inner.update(|s| {
+                    for w in &mut s.watching {
+                        w.elapsed_s = now.saturating_sub(w.started_ms) / 1000;
+                    }
+                });
             }
         })
         .expect("spawn ticker");

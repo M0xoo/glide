@@ -66,6 +66,9 @@ pub fn view(s: &StageView, _cx: &mut Cx<StageView>) -> El {
     for a in &s.stage.annotations {
         root = root.children(mark(s, a, theme::warn(), "mark"));
     }
+    if let Some(w) = &s.stage.watched {
+        root = root.children(corners(s, w));
+    }
     if let Some(t) = &s.stage.target {
         root = root.children(mark(s, t, theme::accent(), "target"));
     }
@@ -318,6 +321,33 @@ fn arrow() -> rune::Shape {
         .stroke_path(&path, 4.0, rune::LineCap::Round, theme::BLACK.alpha(0.28))
         .stroke_path(&path, 2.4, rune::LineCap::Round, rune::Color::WHITE)
         .fill_path(&path, theme::accent_deep())
+}
+
+/// The window a watch just started on, marked at its four corners: which window, without
+/// covering it.
+fn corners(s: &StageView, a: &Annotation) -> Vec<El> {
+    const ARM: f32 = 24.0;
+    const LINE: f32 = 3.0;
+    let pad = 4.0;
+    let r = s.local(a.rect);
+    let (x0, y0) = (r.x as f32 - pad, r.y as f32 - pad);
+    let (x1, y1) = (x0 + r.w as f32 + 2.0 * pad, y0 + r.h as f32 + 2.0 * pad);
+    // Deep enough to hold up on white pages as well as dark ones, like Glide's pointer.
+    let color = theme::accent_deep();
+    let bar = |key: String, x: f32, y: f32, w: f32, h: f32| {
+        el().key(key).absolute(x, y).size(w, h).radius(1.0).fill(color).shadow(0.0, 8.0, color.alpha(0.5)).transition(Transition::opacity())
+    };
+    let mut out = Vec::new();
+    for (i, (cx, cy, dx, dy)) in [(x0, y0, 1.0, 1.0), (x1, y0, -1.0, 1.0), (x0, y1, 1.0, -1.0), (x1, y1, -1.0, -1.0)].into_iter().enumerate() {
+        // Each corner: one arm along the edge, one down (or up) the side, meeting at the corner.
+        let hx = if dx > 0.0 { cx } else { cx - ARM };
+        let vy = if dy > 0.0 { cy } else { cy - ARM };
+        let hy = if dy > 0.0 { cy } else { cy - LINE };
+        let vx = if dx > 0.0 { cx } else { cx - LINE };
+        out.push(bar(format!("watched-{}-{i}h", a.id), hx, hy, ARM, LINE));
+        out.push(bar(format!("watched-{}-{i}v", a.id), vx, vy, LINE, ARM));
+    }
+    out
 }
 
 /// A ring around `a`, and its label above it (below when there's no room, or when above would

@@ -405,7 +405,18 @@ func findWindow(_ content: SCShareableContent, opts: Options) -> SCWindow? {
         let notMe = w.owningApplication?.processID != getppid() && w.owningApplication?.processID != getpid()
         return appOk && titleOk && notMe
     }
-    return matches.min { rank($0) < rank($1) }
+    // Front to back, but an app's own windows before its popups: Chrome's address-bar
+    // suggestions, a tab's hover card or a menu are windows of their own (untitled, often a thin
+    // strip) and the front one while they show; watching one sees a black bar, not the page.
+    return matches.min { (kind($0), rank($0)) < (kind($1), rank($1)) }
+}
+
+/// 0: a titled window of a real size (what an app's window is); 1: untitled but sizable;
+/// 2: small or strip-shaped (a popup, a bar).
+func kind(_ w: SCWindow) -> Int {
+    let big = w.frame.width >= 200 && w.frame.height >= 150 && w.frame.width / max(w.frame.height, 1) <= 6
+    if !big { return 2 }
+    return (w.title ?? "").isEmpty ? 1 : 0
 }
 
 func watchLive(_ opts: Options) async {
@@ -418,11 +429,14 @@ func watchLive(_ opts: Options) async {
     if opts.list {
         for w in content.windows where w.windowLayer == 0 && w.frame.width > 80 {
             emit(["type": "window", "window": w.windowID, "app": w.owningApplication?.applicationName ?? "", "title": w.title ?? "",
-                  "on_screen": w.isOnScreen])
+                  "on_screen": w.isOnScreen, "w": Int(w.frame.width), "h": Int(w.frame.height), "kind": kind(w)])
         }
         exit(0)
     }
-    guard let window = findWindow(content, opts: opts) else { fail("No such window is open.") }
+    guard let window = findWindow(content, opts: opts) else {
+        let asked = [opts.app.map { "of “\($0)”" }, opts.title.map { "titled “\($0)”" }].compactMap { $0 }.joined(separator: " ")
+        fail(asked.isEmpty ? "No such window is open." : "No window \(asked) is open.")
+    }
     let looker = Looker(opts)
     let ears: Ears? = opts.audio ? await Ears() : nil
     try? await ears?.start()

@@ -69,6 +69,8 @@ pub struct Snapshot {
     pub reply: Option<Reply>,
     /// Training Glide to the user's voice, while they do (see `glide_core::training`).
     pub training: Option<crate::training::Training>,
+    /// Watches running on this Mac (the `watch` tool), oldest first.
+    pub watching: Vec<crate::Watching>,
 }
 
 /// An answer from Glide: something the screen doesn't show (a finding, a number, a summary).

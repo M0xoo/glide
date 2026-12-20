@@ -155,6 +155,7 @@ pub fn stage_acting(s: &mut StageView) {
         driving: true,
         caption: None,
         picked: None,
+        watched: None,
     };
 }
 
@@ -236,4 +237,22 @@ pub fn answer_top(p: &mut Panel) {
 pub fn ask_top(p: &mut Panel) {
     ask(p);
     crate::dock::set_side(crate::dock::Side::Top);
+}
+
+fn a_watch(p: &mut Panel, elapsed_s: u64) {
+    p.snap.watching = vec![Watching { id: 7, app: "Google Chrome".into(), what: "for the streamer's champion to die".into(), started_ms: 0, elapsed_s }];
+}
+
+pub fn watching(p: &mut Panel) {
+    idle(p);
+    a_watch(p, 134);
+}
+
+pub fn watching_tip(p: &mut Panel) {
+    watching(p);
+    p.watch_tip = Some(7);
+}
+
+pub fn stage_watching(s: &mut StageView) {
+    s.stage.watched = Some(Annotation { id: 7, rect: Rect::new(180.0, 90.0, 1080.0, 640.0), label: String::new(), until_ms: u64::MAX });
 }

@@ -105,6 +105,76 @@ fn pick(s: &Panel) -> El {
         .on_press(|_: &mut Panel| crate::picker::toggle())
 }
 
+/// A watch running (the agent's `watch` tool): an eye and the time so far, in the line. The
+/// time shows what it waits for (`watch_tip`); × stops it. The newest watch when there are
+/// several; the tip lists them all.
+pub fn watch_chip(s: &Panel) -> Option<El> {
+    let w = s.snap.watching.last()?;
+    let (id, others) = (w.id, s.snap.watching.len() - 1);
+    let clock = if others > 0 { format!("{} +{others}", w.clock()) } else { w.clock() };
+    let eye = el()
+        .size(12.0, 8.0)
+        .radius(4.0)
+        .border(1.5, theme::accent())
+        .center()
+        .child(el().size(3.0, 3.0).radius(1.5).fill(theme::accent()));
+    let time = row()
+        .key("watch-time")
+        .role("button")
+        .label(w.sentence())
+        .h(22.0)
+        .gap(5.0)
+        .items_center()
+        .child(eye)
+        .child(text(clock).font(font::LABEL).color(theme::accent()).font_features([(*b"tnum", 1)]))
+        .on_press(move |s: &mut Panel| s.watch_tip = if s.watch_tip == Some(id) { None } else { Some(id) });
+    let stop = row()
+        .key("watch-stop")
+        .role("button")
+        .label("Stop watching")
+        .size(14.0, 22.0)
+        .center()
+        .child(text("×").font(font::LABEL).color(theme::text_dim()))
+        .on_press(move |s: &mut Panel| {
+            s.watch_tip = None;
+            s.with_engine(|e| e.stop_watch(id));
+        });
+    Some(
+        row()
+            .key("watch-chip")
+            .h(22.0)
+            .pl(8.0)
+            .pr(4.0)
+            .gap(3.0)
+            .items_center()
+            .radius(11.0)
+            .fill(theme::accent().alpha(0.16))
+            .no_window_drag()
+            .child(time)
+            .child(stop)
+            .transition(rune::Transition::opacity()),
+    )
+}
+
+/// What the watches wait for, opened by a click on the chip's time: one quiet line each.
+pub fn watch_tip(s: &Panel) -> Option<El> {
+    let open = s.watch_tip?;
+    if !s.snap.watching.iter().any(|w| w.id == open) {
+        return None;
+    }
+    Some(
+        col()
+            .key("watch-tip")
+            .w_full()
+            .px(16.0)
+            .pt(10.0)
+            .pb(2.0)
+            .gap(3.0)
+            .children(s.snap.watching.iter().rev().map(|w| text(w.sentence()).font(font::DETAIL).color(theme::text_dim()).wrap().max_lines(2)))
+            .transition(rune::Transition::opacity()),
+    )
+}
+
 /// What's picked, as a chip in the line; its × lets go of it.
 pub fn picked_chip(s: &Panel) -> Option<El> {
     let p = s.snap.stage.picked.as_ref()?;

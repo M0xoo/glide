@@ -13,6 +13,9 @@ pub struct Until {
     pub said: Vec<String>,
     /// The screen held still this long (a video ended, a download finished).
     pub still_ms: Option<u64>,
+    /// Seen in the picture, as described (“a kill feed entry”, “the streamer's face cam is
+    /// gone”): checked by a model looking at frames as they change, not by reading text.
+    pub looks: Vec<String>,
 }
 
 /// What made a watch stop.
@@ -28,7 +31,7 @@ pub struct Hit {
 
 impl Until {
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.gone.is_empty() && self.said.is_empty() && self.still_ms.is_none()
+        self.text.is_empty() && self.gone.is_empty() && self.said.is_empty() && self.still_ms.is_none() && self.looks.is_empty()
     }
 }
 

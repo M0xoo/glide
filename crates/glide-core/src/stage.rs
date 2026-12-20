@@ -45,6 +45,9 @@ pub struct Stage {
     pub caption: Option<Caption>,
     /// What the user pointed Glide at, ringed until the agent has answered about it.
     pub picked: Option<crate::pick::Pick>,
+    /// The window a watch just started on: marked at its corners for a moment, so the user sees
+    /// which one it is.
+    pub watched: Option<Annotation>,
 }
 
 impl Stage {
@@ -70,6 +73,7 @@ impl Stage {
         self.annotations.iter().any(|a| a.until_ms <= now_ms)
             || self.target.as_ref().is_some_and(|t| t.until_ms <= now_ms)
             || self.caption.as_ref().is_some_and(|c| !c.live && c.until_ms <= now_ms)
+            || self.watched.as_ref().is_some_and(|w| w.until_ms <= now_ms)
     }
 
     pub fn expire(&mut self, now_ms: u64) {
@@ -79,6 +83,9 @@ impl Stage {
         self.annotations.retain(|a| a.until_ms > now_ms);
         if self.target.as_ref().is_some_and(|t| t.until_ms <= now_ms) {
             self.target = None;
+        }
+        if self.watched.as_ref().is_some_and(|w| w.until_ms <= now_ms) {
+            self.watched = None;
         }
     }
 }

@@ -130,7 +130,7 @@ pub fn all() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "watch",
-            description: "Watch a window over time (a video, a live score, a build or upload, a page that's loading) without screenshots: Glide captures it on this Mac, reads the text on screen when it changes and transcribes its sound, and you hear back only when `until` holds (an alert) or, with no `until`, when the time is up (a timeline of the text as it first showed and what was said, ~300 tokens a minute). Returns at once; keep working or end your turn. `then`: actions to run the moment `until` holds, without asking you first (same format as `act`; aim a click at text read on screen with {\"do\": \"click\", \"at_text\": \"Skip Ad\"}, since element ids will be stale by then). `repeat`: run `then` each time it holds again, until `duration_s` runs out. Keys and typing go to the app in front. Stop one with {\"stop\": id}.",
+            description: "Watch a window over time (a video, a live score, a build or upload, a page that's loading) without screenshots: Glide captures it on this Mac, reads the text on screen when it changes and transcribes its sound, and you hear back only when `until` holds (an alert) or, with no `until`, when the time is up (a timeline of the text as it first showed and what was said, ~300 tokens a minute). Returns at once; keep working or end your turn. `then`: actions to run the moment `until` holds, without asking you first (same format as `act`; aim a click at text read on screen with {\"do\": \"click\", \"at_text\": \"Skip Ad\"}, since element ids will be stale by then). `repeat`: run `then` each time it holds again, until `duration_s` runs out. Keys and typing go to the app in front. For what has no words (a game, a stream, a face, a chart, a colour), use `until.looks`: a small model looks at the window's frames as they change, about every 1.5 s, and the watch ends when it sees what you describe; text and speech conditions are faster and free, so prefer them when the thing comes with words. Stop one with {\"stop\": id}.",
             input_schema: json!({"type": "object", "properties": {
                 "app": {"type": "string", "description": "App whose window to watch (default: the one in front)"},
                 "title": {"type": "string", "description": "Part of the window's title, to pick one of the app's windows"},
@@ -138,7 +138,8 @@ pub fn all() -> Vec<ToolDef> {
                     "text": {"description": "Shown on screen", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                     "gone": {"description": "No longer on screen", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                     "said": {"description": "Said in the window's sound", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-                    "still_s": {"type": "number", "description": "The screen held still this many seconds"}
+                    "still_s": {"type": "number", "description": "The screen held still this many seconds"},
+                    "looks": {"description": "Seen in the picture, described as you'd tell a person (\"a kill shows in the kill feed\", \"the streamer is on camera\", \"a red error banner\"): checked by looking, not by reading text", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}
                 }},
                 "then": {"type": "array", "items": {"type": "object"}, "description": "Actions to run when `until` holds"},
                 "repeat": {"type": "boolean"},

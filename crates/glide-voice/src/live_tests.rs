@@ -273,3 +273,95 @@ fn an_error_after_next_keeps_the_settling_turns_words() {
     d.extend(l.time(3_500));
     assert_eq!(sent(&d), ["Open the big report."], "Apple's Final was dropped");
 }
+
+
+/// A short turn goes out on Apple's words while Codex hasn't ended its previous turn yet. That
+/// turn's `codex_done` zeroes `owed`, so the short turn's words, which Codex says in its next
+/// turn, are prepended to the turn after.
+#[test]
+fn codex_ending_its_previous_turn_doesnt_cancel_what_a_short_turn_is_owed() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "open the big report", &["open the big report"]);
+    assert_eq!(sent(&l.time(3_300)), ["open the big report"], "on Codex's words, before its turn ends");
+    // "Stop." goes out at once, before Codex has said it.
+    assert_eq!(sent(&say(&mut l, 2, 4_000, "Stop.", &[])), ["Stop."]);
+    // Only now does Codex end its first turn, then say "Stop." as a turn of its own.
+    l.codex_done("Open the big report.", 6_200);
+    l.heard_by_codex("Stop.", 6_300);
+    l.codex_done("Stop.", 6_400);
+    let mut d = say(&mut l, 3, 8_000, "open the mail app please", &[" Open the mail app please."]);
+    d.extend(l.codex_done("Open the mail app please.", 10_100));
+    d.extend(l.time(11_500));
+    assert_eq!(sent(&d), ["Open the mail app please."], "\"Stop.\" went out twice");
+}
+
+/// The usual flush: the next turn is cut while the first still settles. `close()` takes the live
+/// turn before `flush()`, so `spend` sees no live turn, uses `until = now`, and gives every Codex
+/// word so far (the next turn's) to the flushed one.
+#[test]
+fn a_flush_on_the_next_cut_leaves_the_next_turns_codex_words_alone() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "open the big report"), 1_300);
+    l.answered();
+    l.cut(2_000);
+    l.heard_by_apple(fin(1, "Open the big report."), 2_050);
+    l.heard_by_apple(ended(1), 2_060);
+    // Turn 2 starts at 2 200; Codex missed turn 1 but hears turn 2.
+    l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 2_100);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 2_200);
+    l.heard_by_apple(partial(2, "and email it to Sir Sean"), 2_500);
+    l.heard_by_codex("and email it to Saoirse", 2_700);
+    let mut d = l.cut(2_900);
+    assert_eq!(sent(&d), ["Open the big report."], "turn 1 flushed on Apple's words");
+    d = l.heard_by_apple(fin(2, "and email it to Sir Sean"), 2_950);
+    d.extend(l.heard_by_apple(ended(2), 2_960));
+    d.extend(l.time(3_300));
+    d.extend(l.time(4_200));
+    assert_eq!(sent(&d), ["and email it to Saoirse"], "turn 2's Codex words went to turn 1 ({})", source(&d));
+}
+
+/// `spend` adds to `owed` but doesn't `pay()`: Codex words already there (after the next turn's
+/// start + 300 ms) stay unpaid, and the next turn gets them in front of its own.
+#[test]
+fn words_owed_are_paid_from_what_codex_already_said() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "open the big report"), 1_300);
+    l.answered();
+    l.cut(2_000);
+    l.heard_by_apple(fin(1, "Open the big report."), 2_050);
+    l.heard_by_apple(ended(1), 2_060);
+    l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 2_100);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 2_200);
+    l.heard_by_apple(partial(2, "and email it to Sir Sean"), 2_500);
+    // Codex mishears turn 1 (lagging), then hears turn 2, all before turn 1 runs out of time.
+    l.heard_by_codex("Oprah a bigger pot.", 2_700);
+    l.heard_by_codex(" And email it to Saoirse", 2_900);
+    assert_eq!(sent(&l.time(3_200)), ["Open the big report."], "turn 1 on Apple's words");
+    l.heard_by_apple(VoiceEvent::Level(0.05), 3_250);
+    let mut d = l.cut(3_300);
+    d.extend(l.heard_by_apple(fin(2, "and email it to Sir Sean"), 3_350));
+    d.extend(l.heard_by_apple(ended(2), 3_360));
+    d.extend(l.time(3_700));
+    d.extend(l.time(4_600));
+    assert_eq!(sent(&d), ["And email it to Saoirse"], "turn 1's words were left for turn 2");
+}
+
+/// Delivered on one word fewer after 600 ms (the "Figma" rule), Codex's last word comes later
+/// still: nothing marks it as the old turn's, and it starts the next turn.
+#[test]
+fn a_last_word_later_than_600_ms_doesnt_start_the_next_turn() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "go to the home page", &["go to the home"]);
+    l.time(3_300);
+    l.time(3_600);
+    l.heard_by_codex(" page", 3_700);
+    l.codex_done("Go to the home page.", 3_800);
+    let mut d = say(&mut l, 2, 5_000, "open the mail app please", &[" Open the mail app please."]);
+    d.extend(l.codex_done("Open the mail app please.", 7_100));
+    d.extend(l.time(8_500));
+    assert_eq!(sent(&d), ["Open the mail app please."], "\"page\" went to the next turn");
+}

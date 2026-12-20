@@ -39,6 +39,22 @@ pub fn activate(pid: i32) -> bool {
     }
 }
 
+/// The process id of `NSWorkspace`'s frontmost (active) app.
+pub fn frontmost() -> Option<i32> {
+    // SAFETY: objc_msgSend through the exact signatures of the methods named; the objects are
+    // autoreleased into the pool around the calls.
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let send: extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let pid: extern "C" fn(Id, Sel) -> i32 = std::mem::transmute(objc_msgSend as *const ());
+        let ws = send(objc_getClass(c"NSWorkspace".as_ptr()), sel_registerName(c"sharedWorkspace".as_ptr()));
+        let app = if ws.is_null() { ws } else { send(ws, sel_registerName(c"frontmostApplication".as_ptr())) };
+        let out = (!app.is_null()).then(|| pid(app, sel_registerName(c"processIdentifier".as_ptr())));
+        objc_autoreleasePoolPop(pool);
+        out
+    }
+}
+
 /// The names the app with process id `pid` goes by: its display name ("iTerm2", "Code") and its
 /// bundle's file name ("iTerm", "Visual Studio Code"), which is what `open -a` takes.
 pub fn names_of(pid: i32) -> Vec<String> {

@@ -359,6 +359,13 @@ impl Desktop for MacDesktop {
         windows::window_frame(id)
     }
 
+    fn keys_whereabouts(&self) -> String {
+        let me = std::process::id() as i32;
+        let name = |pid: Option<i32>| pid.map_or("none".to_string(), |p| format!("{} ({p})", activate::names_of(p).first().cloned().unwrap_or_default()));
+        let focused = Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid());
+        format!("focused {}, frontmost {}, hand to {}", name(focused), name(activate::frontmost()), name(windows::front_app_besides(me)))
+    }
+
     fn keyboard_on_glide(&self) -> bool {
         let me = std::process::id() as i32;
         Ax::system_wide().element("AXFocusedApplication").and_then(|a| a.pid()) == Some(me)

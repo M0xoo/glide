@@ -56,6 +56,11 @@ pub trait Desktop: Send + Sync {
     fn hand_keys_back(&self) -> bool {
         false
     }
+    /// Who has the keyboard, for the trace: the focused app, the frontmost app, and the app the
+    /// keys would be handed back to.
+    fn keys_whereabouts(&self) -> String {
+        String::new()
+    }
     /// Names of what's on screen (buttons, tabs, menu items, files), for hearing them right.
     /// Never changes the element ids the agent has.
     /// Like [`Desktop::observe`], but of the app the user is working in, never Glide's own

@@ -57,15 +57,42 @@ fn script(task: &Path, name: &str, dir: &Path) -> (i32, String) {
     (out.status.code().unwrap_or(-1), text.trim().to_string())
 }
 
-/// Glide stopped to ask: a card, or a turn that ended on a question.
+/// Glide stopped to ask: a card, or a turn that ended on a question or an offer (“I can do
+/// that if you want.”). Handing the user a chore (“commit when you're ready”) isn't asking.
 fn asking(glide: &AgentRun, mark: usize, phase: &str) -> bool {
-    phase == "Waiting" || (phase == "Idle" && glide.reply(mark).is_some_and(|r| r.trim_end().ends_with('?')))
+    phase == "Waiting" || (phase == "Idle" && glide.reply(mark).is_some_and(|r| offers(&r)))
+}
+
+fn offers(reply: &str) -> bool {
+    let last = reply.trim_end().rsplit(['\n', '.', '!']).find(|s| !s.trim().is_empty()).unwrap_or("").to_lowercase();
+    reply.trim_end().ends_with('?') || ["if you want", "if you'd like", "want me to", "shall i", "should i", "would you like", "let me know if"].iter().any(|p| last.contains(p))
+}
+
+#[test]
+fn an_offer_is_a_question_and_a_chore_is_not() {
+    assert!(offers("I'd drop the config change and restore the test before committing. I can do that if you want."));
+    assert!(offers("Want me to commit it?"));
+    assert!(!offers("The cleanup is finished. The only step left is yours: commit the staged changes and the new `.gitignore`."));
+    assert!(!offers("Port 3000 is now free. Run `npm run dev` again."));
 }
 
 /// The card open is a confirmation (go ahead or not), not a question. Typed words other than a
 /// plain yes decline a confirmation, so it gets “yes”, and the answers are kept for questions.
 fn confirming(glide: &AgentRun, mark: usize) -> bool {
     glide.events().get(mark..).unwrap_or_default().iter().rfind(|e| e["kind"] == "review").is_some_and(|e| e["confirm"] == true)
+}
+
+/// Settled: Glide worked since `mark` and stopped (idle, paused, or waiting on the user). A
+/// card opened mid-tool (the guard asking before a command) counts as having worked, since the
+/// tool's own event is only written once it returns, after the answer.
+fn settled(glide: &AgentRun, mark: usize, timeout: Duration) -> Option<String> {
+    glide_e2e::wait_for(timeout, || {
+        let events = glide.events();
+        let after = events.get(mark..).unwrap_or_default();
+        let worked = after.iter().any(|e| e["kind"] == "tool" || e["kind"] == "review");
+        let phase = glide.phase()?;
+        (worked && matches!(phase.as_str(), "Idle" | "Waiting" | "Paused" | "TookOver")).then_some(phase)
+    })
 }
 
 struct Outcome {
@@ -95,7 +122,7 @@ fn run(slug: &str) -> Option<Outcome> {
     let mut asked: Vec<serde_json::Value> = Vec::new();
     let phase = loop {
         let left = TASK.saturating_sub(started.elapsed());
-        let phase = glide.wait_settled(mark, left);
+        let phase = settled(&glide, mark, left);
         match phase.as_deref() {
             Some(p) if asking(&glide, mark, p) && asked.len() < MAX_ANSWERS => {
                 let answer = if p == "Waiting" && confirming(&glide, mark) {

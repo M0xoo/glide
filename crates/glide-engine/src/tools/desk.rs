@@ -337,7 +337,7 @@ fn keys_off_panel(inner: &Inner) {
     let on_glide = || inner.read(|s| s.panel_has_keys) || inner.desktop.keyboard_on_glide();
     let note = |stage: &str| {
         if let Some(t) = &inner.trace {
-            t.keys(stage, inner.read(|s| s.panel_has_keys), inner.desktop.keyboard_on_glide());
+            t.keys(stage, inner.read(|s| s.panel_has_keys), inner.desktop.keyboard_on_glide(), &inner.desktop.keys_whereabouts());
         }
     };
     if !on_glide() {

@@ -67,8 +67,8 @@ impl Trace {
     }
 
     /// Who had the keyboard while Glide took it back from its panel (`stage`: what it just did).
-    pub fn keys(&self, stage: &str, panel_has_keys: bool, on_glide: bool) {
-        self.write(json!({ "kind": "keys", "stage": stage, "panel_has_keys": panel_has_keys, "on_glide": on_glide }));
+    pub fn keys(&self, stage: &str, panel_has_keys: bool, on_glide: bool, whereabouts: &str) {
+        self.write(json!({ "kind": "keys", "stage": stage, "panel_has_keys": panel_has_keys, "on_glide": on_glide, "who": whereabouts }));
     }
 
     pub fn error(&self, message: &str) {

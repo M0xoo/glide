@@ -22,6 +22,9 @@ use glide_mcp::{ToolDef, ToolHandler, ToolOutput};
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Tools that only look or take notes: a turn of these alone has shown the user nothing.
+const QUIET: [&str; 4] = ["observe", "screenshot", "plan", "remember"];
+
 pub struct Tools {
     inner: Arc<Inner>,
 }
@@ -69,6 +72,10 @@ impl ToolHandler for Tools {
         };
         if let Some(t) = &inner.trace {
             t.tool(name, args, started.elapsed().as_millis() as u64, out.is_error, out.first_text());
+        }
+        // Anything but looking acts or speaks for itself: the turn's closing words aren't its answer.
+        if !QUIET.contains(&name) {
+            inner.update(|s| s.quiet_turn = false);
         }
         // Whatever the user said, and finished background work, rides along with any result. Not
         // once the user stopped it: that result goes to a turn cut off, and the notes with it.

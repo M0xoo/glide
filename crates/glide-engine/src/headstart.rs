@@ -139,27 +139,33 @@ fn ask(inner: &Arc<Inner>, text: String, quiet: bool) {
 /// The judge's answer to `ask`, `ms` after it was asked: the first action to start, if any.
 pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::judge::Start>, ms: u64) {
     // About another turn, or older than an answer already in: what it judged has moved on.
-    let mut current = false;
-    inner.update_quiet(|s| {
-        current = ask.turn == s.head_turn && ask.seq >= s.head_answered;
-        if current {
-            s.head_answered = ask.seq;
-            s.head_asks += 1;
-        }
-        false
-    });
+    let current = inner.read(|s| ask.turn == s.head_turn && ask.seq >= s.head_answered);
     if !current {
         return;
     }
-    let Some(start) = answer else { return };
-    // The recognizer may have changed its words since: what starts must still be what's said.
+    // The recognizer may have changed its words since: what starts must still be what's said,
+    // and not taken back by what followed.
     let now = so_far(inner);
-    let Some((said, after)) = still_said(&now, &ask.text, &start.said, ask.quiet) else { return };
-    let start = crate::judge::Start { said, go: start.go };
-    // Safety: what was said after it takes it back.
-    if takes_back(&after) {
-        return;
+    let wait = answer.is_none();
+    let start = answer.and_then(|start| {
+        // A move ending at a comma or a full stop has been gone past, as a pause would.
+        let past = ask.quiet || start.go && now.trim_end().ends_with([',', '.', ';']);
+        let (said, after) = still_said(&now, &ask.text, &start.said, past)?;
+        (!takes_back(&after)).then_some(crate::judge::Start { said, go: start.go })
+    });
+    // A wait, or a start that holds, is the newest answer; a start refused here outranks nothing
+    // (an older answer, told the user went quiet, may still come in and hold).
+    if start.is_some() || wait {
+        inner.update_quiet(|s| {
+            s.head_answered = s.head_answered.max(ask.seq);
+            false
+        });
     }
+    inner.update_quiet(|s| {
+        s.head_asks += 1;
+        false
+    });
+    let Some(start) = start else { return };
     let idle = inner.read(|s| free(s) && matches!(s.phase, Phase::Idle | Phase::Starting));
     // A move to an installed app, with Glide doing nothing else: Glide opens it itself, now.
     if start.go && idle {
@@ -901,6 +907,42 @@ mod tests {
     fn nothing_said_after_it_is_not_gone_past_it() {
         let asked = "Search for flights to Lisbon and sort";
         assert_eq!(still_said("Search for flights to Lisbon", asked, "Search for flights to Lisbon", false), None, "the second verb the judge saw is gone");
+    }
+
+    // review6 #1: the Final of the same words, asked about after the quiet question, answers
+    // first and is refused (nothing said after it, not quiet); the quiet answer, older, is then
+    // passed over, and the short move never starts.
+    #[test]
+    fn a_quiet_answer_is_not_lost_to_the_final_of_the_same_words() {
+        let (inner, _session) = listening();
+        inner.update(|s| s.transcript.guess("Go to Gmail."));
+        let turn = inner.read(|s| s.head_turn);
+        let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq };
+        // The Final's question (newer, not quiet) is answered first: the judge goes by the full stop.
+        decided(&inner, &ask("Go to Gmail.", false, 21), Some(crate::judge::Start { said: "Go to Gmail.".into(), go: true }), 500);
+        // The quiet question (older) comes in after it.
+        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 600);
+        // (Alone, or in the other order, the quiet answer starts it.)
+        assert!(inner.read(|s| s.head.is_some()), "the quiet answer was passed over for a refused newer one");
+    }
+
+    // review6 #2: two requests held as one rest are joined with a bare space: sent afresh (the
+    // session is gone), the first one's dictated words run into the second.
+    #[test]
+    fn a_combined_rest_keeps_its_requests_apart() {
+        let (inner, session) = listening();
+        head_sent(&inner);
+        route::submit(&inner, WHOLE);
+        over(&inner);
+        hear(&inner, "Open my calendar and add a meeting at three");
+        turn_over(&inner);
+        let before = sent(&inner, &session).len();
+        // The session ended (foreground: Exited): idle, and the rest goes to the next one.
+        inner.update(|s| s.phase = Phase::Idle);
+        route::send_rest_afresh(&inner);
+        let got = sent(&inner, &session);
+        let afresh = got[before..].join("\n");
+        assert!(!afresh.contains("I'm late Open my calendar"), "run together: {afresh}");
     }
 
     #[test]

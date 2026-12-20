@@ -126,7 +126,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                     let message = with_also(whole.clone(), &also);
                     // One still waiting (the last request's) goes first, not overwritten.
                     s.rest = Some(match s.rest.take() {
-                        Some(old) => crate::state::Rest { said: format!("{} {text}", old.said), message: format!("{}\n\n{message}", old.message) },
+                        Some(old) => crate::state::Rest { said: format!("{}\n\n{text}", old.said), message: format!("{}\n\n{message}", old.message) },
                         None => crate::state::Rest { said: text.to_string(), message },
                     });
                 }

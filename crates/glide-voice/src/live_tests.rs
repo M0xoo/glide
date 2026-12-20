@@ -365,3 +365,74 @@ fn a_last_word_later_than_600_ms_doesnt_start_the_next_turn() {
     d.extend(l.time(8_500));
     assert_eq!(sent(&d), ["Open the mail app please."], "\"page\" went to the next turn");
 }
+
+/// Review of 27b87b8: a soft debt made while the next turn already talks is never dropped (the
+/// Level handler only drops them when a turn *starts* talking), so it eats that turn's first word.
+#[test]
+fn soft_debt_made_while_the_next_turn_talks_eats_its_first_word() {
+    let mut l = up();
+    // "Figma" case: Codex one word short ("fig my" -> "Figma"), its turn not ended yet.
+    say(&mut l, 1, 1_000, "open the fig my file", &["Open the Figma file"]);
+    // The user goes on at once, before turn 1 goes out on Codex's words (cut + 600).
+    l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_100);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 3_200);
+    l.time(3_300);
+    let d = l.time(3_600);
+    assert_eq!(sent(&d), ["Open the Figma file"], "turn 1 on Codex's words, one short");
+    // Codex runs both into one turn of its own: no `codex_done` in between.
+    l.heard_by_apple(partial(2, "and share it with Sam"), 3_500);
+    l.heard_by_codex(" and share it with Sam.", 4_300);
+    let mut d = l.cut(5_000);
+    d.extend(l.heard_by_apple(fin(2, "and share it with Sam"), 5_050));
+    d.extend(l.heard_by_apple(ended(2), 5_060));
+    d.extend(l.codex_done("Open the Figma file and share it with Sam.", 5_100));
+    d.extend(l.time(6_500));
+    assert_eq!((sent(&d), source(&d)), (vec!["and share it with Sam.".into()], "codex, 100 ms".into()));
+}
+
+/// Review of 27b87b8: a turn that goes out on Apple's words after Codex already ended its own turn
+/// for it owes words that no later `codex_done` settles before the next turn's words pay them. The
+/// next turn then misses its first words, goes out on Apple's after the full wait, owes in turn,
+/// and so on: Codex is never used again.
+#[test]
+fn debt_owed_after_codex_ended_its_turn_eats_every_next_turn() {
+    let mut l = up();
+    // Turn 1: Codex mishears it in fewer words and ends its turn before Apple's.
+    say(&mut l, 1, 1_000, "open the big report", &["Oprah bigger pot."]);
+    l.codex_done("Oprah bigger pot.", 3_070);
+    let d = l.time(4_300);
+    assert_eq!(source(&d), "apple: Codex heard something else");
+    // Turns 2 and 3: Codex hears each right, and ends its turn before Apple's.
+    let mut sources = vec![];
+    for t in [5_000, 9_000] {
+        let mut d = say(&mut l, t / 4_000, t, "and email it to Sam", &[" And email it to Sam."]);
+        d.extend(l.codex_done("And email it to Sam.", t + 2_070));
+        d.extend(l.time(t + 2_400));
+        d.extend(l.time(t + 3_300));
+        sources.push(source(&d));
+    }
+    assert_eq!(sources, ["codex, 70 ms", "codex, 70 ms"]);
+}
+
+/// Review of 27b87b8: the soft debt is dropped as soon as the user talks again, but Codex's late
+/// last word may come just after: it is then sent again, at the start of the next turn.
+#[test]
+fn a_late_last_word_after_the_next_turn_starts_is_sent_twice() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "go to the home page", &["go to the home"]);
+    l.time(3_300);
+    assert_eq!(sent(&l.time(3_600)), ["go to the home"]);
+    // The user goes on 100 ms later; Codex's "page" comes 200 ms after that.
+    l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_690);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 3_700);
+    l.heard_by_codex(" page", 3_900);
+    l.codex_done("Go to the home page.", 4_000);
+    l.heard_by_apple(partial(2, "open the mail app please"), 4_000);
+    l.heard_by_codex(" Open the mail app please.", 5_000);
+    let mut d = l.cut(5_700);
+    d.extend(l.heard_by_apple(fin(2, "open the mail app please"), 5_750));
+    d.extend(l.heard_by_apple(ended(2), 5_760));
+    d.extend(l.codex_done("Open the mail app please.", 5_800));
+    d.extend(l.time(7_500));
+    assert_eq!(sent(&d), ["Open the mail app please."], "\"page\" went out twice");
+}

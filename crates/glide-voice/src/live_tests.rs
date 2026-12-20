@@ -684,3 +684,109 @@ fn a_last_word_only_codex_heard_is_kept() {
     d.extend(l.time(4_300));
     assert_eq!(sent(&d), ["Reply to Sam on Slack."], "{}", source(&d));
 }
+
+
+/// One long request with a breath in it. Codex ends a turn of its own at the pause (`done`), and
+/// its words for the part after it only start coming a moment after the key is let go. Until the
+/// first of them, `done` still holds from the first part, and the first part alone passes
+/// `same_sentence` (room is 35% of Apple's words): `all` is true at once and the request goes out
+/// without its end.
+#[test]
+fn a_long_request_with_a_pause_keeps_its_end() {
+    let mut l = up();
+    let first = "can you open the quarterly sales report from last week and";
+    let all = "can you open the quarterly sales report from last week and email it to Sam";
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, first), 2_500);
+    l.answered();
+    l.heard_by_codex(" Can you open the quarterly sales report from last week and", 3_000);
+    l.codex_done("Can you open the quarterly sales report from last week and", 3_300);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 3_600);
+    l.heard_by_apple(partial(1, all), 4_200);
+    let mut d = l.cut(4_500);
+    d.extend(l.heard_by_apple(fin(1, all), 4_550));
+    d.extend(l.heard_by_apple(ended(1), 4_560));
+    d.extend(l.heard_by_codex(" email it to Sam.", 4_900));
+    d.extend(l.codex_done("email it to Sam.", 5_000));
+    d.extend(l.time(6_000));
+    assert_eq!(sent(&d), ["Can you open the quarterly sales report from last week and email it to Sam."], "{}", source(&d));
+}
+
+/// "open the big report … and email it": Codex ends a turn at the pause, and its words for the
+/// rest come after Apple's went out (Codex slow, over 1 200 ms) and after the user began the next
+/// request. `spend` now clears `behind` since `done && used > 0` (the done turn was only the first
+/// half), so nothing marks "And email it." as owed: it goes out again in front of the next request.
+#[test]
+fn the_rest_after_a_pause_isnt_sent_again_with_the_next_request() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "open the big report"), 1_300);
+    l.answered();
+    l.heard_by_codex("Open the big report.", 1_800);
+    l.codex_done("Open the big report.", 1_900);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 2_200);
+    l.heard_by_apple(partial(1, "open the big report and email it"), 2_500);
+    l.cut(3_000);
+    l.heard_by_apple(fin(1, "open the big report and email it"), 3_050);
+    l.heard_by_apple(ended(1), 3_060);
+    assert_eq!(sent(&l.time(4_300)), ["open the big report and email it"]);
+    // The next request begins; Codex's rest of turn 1 comes just after.
+    let next = "can you ask Sir Sean to send me the slides before the meeting";
+    l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 4_390);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 4_400);
+    l.heard_by_codex(" And email it.", 4_600);
+    l.codex_done("And email it.", 4_700);
+    l.heard_by_apple(partial(2, next), 5_000);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 6_000);
+    l.heard_by_codex(" Can you ask Saoirse to send me the slides before the meeting?", 6_300);
+    let mut d = l.cut(6_600);
+    d.extend(l.heard_by_apple(fin(2, next), 6_650));
+    d.extend(l.heard_by_apple(ended(2), 6_660));
+    d.extend(l.codex_done("Can you ask Saoirse to send me the slides before the meeting?", 6_700));
+    d.extend(l.time(8_000));
+    assert_eq!(sent(&d), ["Can you ask Saoirse to send me the slides before the meeting?"], "{}", source(&d));
+}
+
+/// Two requests in a row, the key let go as the last word of the first is said: Apple misses
+/// "Slack", Codex has it, but (it lags) its "Slack" comes after the user began the next request.
+/// `past` lets that word be an end again, and "reply to Sam on" (Apple's count) wins: "Slack." goes
+/// with the next request instead.
+#[test]
+fn a_last_word_only_codex_heard_stays_with_its_turn_when_the_next_follows() {
+    let mut l = up();
+    l.heard_by_apple(VoiceEvent::Listening { u: 1 }, 990);
+    l.heard_by_apple(VoiceEvent::Level(0.05), 1_000);
+    l.heard_by_apple(partial(1, "reply to Sam on"), 1_300);
+    l.answered();
+    let mut d = l.heard_by_codex(" Reply to Sam on", 2_500);
+    d.extend(l.cut(3_000));
+    d.extend(l.heard_by_apple(fin(1, "reply to Sam on"), 3_050));
+    d.extend(l.heard_by_apple(ended(1), 3_060));
+    d.extend(l.heard_by_apple(VoiceEvent::Listening { u: 2 }, 3_090));
+    d.extend(l.heard_by_apple(VoiceEvent::Level(0.05), 3_100));
+    d.extend(l.heard_by_codex(" Slack.", 3_200));
+    d.extend(l.time(3_400));
+    d.extend(l.heard_by_apple(partial(2, "and tell him I'm late"), 3_500));
+    d.extend(l.time(4_300));
+    assert_eq!(sent(&d), ["Reply to Sam on Slack."], "{}", source(&d));
+}
+
+/// Turn 1 is slow on Codex (Apple's go out), then "Stop." goes out at once, then a request that
+/// starts on a word Apple and Codex spell differently ("OK" / "Okay,"). "Stop." goes out twice.
+#[test]
+fn stop_after_a_slow_turn_isnt_sent_twice_before_okay() {
+    let mut l = up();
+    say(&mut l, 1, 1_000, "open the big report", &[]);
+    assert_eq!(sent(&l.time(4_300)), ["open the big report"]);
+    l.heard_by_codex("Open the big report.", 4_500);
+    l.codex_done("Open the big report.", 4_600);
+    assert_eq!(sent(&say(&mut l, 2, 5_000, "Stop.", &[])), ["Stop."]);
+    l.heard_by_codex("Stop.", 7_300);
+    l.codex_done("Stop.", 7_400);
+    let mut d = say(&mut l, 3, 9_000, "OK open the mail app", &[" Okay, open the mail app."]);
+    d.extend(l.codex_done("Okay, open the mail app.", 11_100));
+    d.extend(l.time(12_500));
+    assert_eq!(sent(&d), ["Okay, open the mail app."], "{}", source(&d));
+}

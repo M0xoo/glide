@@ -27,7 +27,7 @@ pub struct AgentRun {
 }
 
 /// The real `claude`: `GLIDE_E2E_CLAUDE`, else where Claude Code installs it.
-fn real_claude() -> PathBuf {
+pub(crate) fn real_claude() -> PathBuf {
     if let Some(p) = std::env::var_os("GLIDE_E2E_CLAUDE") {
         return p.into();
     }

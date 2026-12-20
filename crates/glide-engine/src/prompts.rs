@@ -174,6 +174,11 @@ pub fn head_start(part: &str) -> String {
     format!("{part}\n\n(They are still talking: this is only the first part of their request, and the rest follows in a moment. Do just this part now, in one `act` if you can, then stop: no other tool, nothing to tell them.)")
 }
 
+/// [`head_start`], said while the agent works on something else.
+pub fn head_start_mid(part: &str) -> String {
+    format!("{part}\n\n(They are still talking: this is only the first part of what they're saying now, and the rest follows in a moment. Start on it, alongside what you're doing if it goes with it.)")
+}
+
 /// The whole of a request whose first part the agent already has.
 pub fn whole_request(whole: &str, part: &str) -> String {
     format!("{whole}\n\n(Their whole request. You already have its first part, “{part}”: don't do that again, go on with the rest. If these words say it differently, go by these.)")

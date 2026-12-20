@@ -66,6 +66,7 @@ pub fn start(inner: &Arc<Inner>) {
 /// Hear the user through `rec`, whose events arrive on `events`.
 pub(crate) fn listen_to(inner: &Arc<Inner>, rec: Arc<dyn Recognizer>, events: Receiver<VoiceEvent>) {
     let _ = inner.voice.set(rec);
+    crate::headstart::warm(inner);
     let pump = inner.clone();
     std::thread::Builder::new().name("glide-voice-events".into()).spawn(move || run(&pump, &events)).expect("spawn voice pump");
     let ticker = inner.clone();
@@ -92,6 +93,8 @@ pub(crate) fn follow_provider(inner: &Arc<Inner>) {
         _ => None,
     };
     rec.use_agent(ear);
+    // The judge runs on the provider's fastest model: a new one's session starts now.
+    crate::headstart::warm(inner);
 }
 
 /// The push-to-talk key went down or up.

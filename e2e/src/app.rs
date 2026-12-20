@@ -47,6 +47,17 @@ fn seed(dir: &Path, support: &[(&str, String)]) {
     }
 }
 
+/// A stand-in for Claude Code: each line Glide sends, stamped with when it arrived (ms since
+/// 1970), and no answer. Glide's head-start judge (its own small session) gets the real one.
+fn stub_claude(log: &Path) -> String {
+    let marker = glide_engine::JUDGE_PROMPT_START;
+    format!(
+        "for a in \"$@\"; do case \"$a\" in \"{marker}\"*) exec '{}' \"$@\";; esac; done\nperl -MTime::HiRes=time -ne '$|=1; printf \"%d %s\", time()*1000, $_' >> '{}'",
+        crate::agent::real_claude().display(),
+        log.display()
+    )
+}
+
 fn script(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/bash\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -81,10 +92,7 @@ impl GlideApp {
         let helper = app.join("Contents/MacOS/glide-voice");
         script(&dir.join("voice.sh"), &format!("'{}' \"$@\" | tee -a '{}'", helper.display(), voice_log.display()));
         // Each line Glide sends, stamped with when it arrived (ms since 1970).
-        script(
-            &dir.join("claude.sh"),
-            &format!("perl -MTime::HiRes=time -ne '$|=1; printf \"%d %s\", time()*1000, $_' >> '{}'", claude_log.display()),
-        );
+        script(&dir.join("claude.sh"), &stub_claude(&claude_log));
 
         let mut open = Command::new("open");
         open.args(["-n", "-a"]).arg(&app);
@@ -124,10 +132,7 @@ impl GlideApp {
         let helper = root().join("target/debug/glide-voice");
         assert!(helper.exists(), "{} is missing: cargo build -p glide-voice", helper.display());
         script(&dir.join("voice.sh"), &format!("'{}' \"$@\" | tee -a '{}'", helper.display(), voice_log.display()));
-        script(
-            &dir.join("claude.sh"),
-            &format!("perl -MTime::HiRes=time -ne '$|=1; printf \"%d %s\", time()*1000, $_' >> '{}'", claude_log.display()),
-        );
+        script(&dir.join("claude.sh"), &stub_claude(&claude_log));
         let mut all: Vec<(String, String)> = vec![
             ("GLIDE_SUPPORT_DIR".into(), dir.join("support").display().to_string()),
             ("GLIDE_VOICE_HELPER".into(), dir.join("voice.sh").display().to_string()),

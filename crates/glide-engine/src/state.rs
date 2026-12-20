@@ -65,6 +65,11 @@ pub struct State {
     pub rest: Option<Rest>,
     /// The words last looked at for a head start in a pause.
     pub head_tried: String,
+    /// For the voice log: what the head start did this turn (or why it didn't), and when (engine ms).
+    pub head_log: Option<(String, u64)>,
+    /// The words the judge was last asked about, and how many times it was asked this turn.
+    pub head_asked: String,
+    pub head_asks: u32,
     /// The current utterance began hands-free (its stray words are filtered as such).
     pub opened_hands_free: bool,
     /// Engine clock (ms) of the last loud input, to tell when a hands-free speaker paused.

@@ -483,20 +483,31 @@ fn trace_now(run: &Run) -> u64 {
 /// the user starts talking: `app_up_ms` (the app named is in front), `done_ms`, and `talk_ms`
 /// (how long they talked). `GLIDE_HEAD_START=0` for the numbers without head starts.
 fn spoken(case: &str, desk: SimDesktop, words: &str, app: Option<&str>, good: impl Fn(&Run) -> (bool, Value)) {
+    let up = |r: &Run| app.is_some_and(|app| r.desk.front_app().as_deref() == Some(app));
+    spoken_until(case, desk, None, words, app.is_some().then_some(&up as &(dyn Fn(&Run) -> bool + Sync)), good);
+}
+
+/// [`spoken`], timing `first` (the first action's result showing) as `app_up_ms`, and with a
+/// task typed first (`busy`), the words said while the agent works on it.
+fn spoken_until(case: &str, desk: SimDesktop, busy: Option<&str>, words: &str, first: Option<&(dyn Fn(&Run) -> bool + Sync)>, good: impl Fn(&Run) -> (bool, Value)) {
     let run = Run::start(case, desk);
     let (speaker, events) = glide_sim::Speaker::new();
     run.engine.listen_to(speaker.clone(), events);
     run.until(Duration::from_secs(5), |s| s.voice.hands_free).expect("not listening");
     // The agent just started: as in real use, the user talks to one that has been up a while.
-    std::thread::sleep(Duration::from_secs(6));
+    std::thread::sleep(Duration::from_secs(8));
+    if let Some(task) = busy {
+        run.engine.submit(task);
+        run.until(Duration::from_secs(20), |s| s.phase == Phase::Acting).expect("never got to work");
+    }
     let started = Instant::now();
     let up = std::sync::Mutex::new(None);
     let (mut phase, mut done) = (Phase::Idle, 0);
     std::thread::scope(|sc| {
         let talk = sc.spawn(|| speaker.say(words));
-        if let Some(app) = app {
+        if let Some(first) = first {
             while started.elapsed() < TASK_MAX {
-                if run.desk.front_app().as_deref() == Some(app) {
+                if first(&run) {
                     *up.lock().unwrap() = Some(started.elapsed().as_millis() as u64);
                     break;
                 }
@@ -504,7 +515,7 @@ fn spoken(case: &str, desk: SimDesktop, words: &str, app: Option<&str>, good: im
             }
         }
         // Sent once: every word the user said goes to the agent or is done by Glide.
-        while !run.events().iter().any(|e| e["kind"] == "submit") && started.elapsed() < TASK_MAX {
+        while !run.events().iter().any(|e| e["kind"] == "submit" && busy.is_none_or(|b| e["text"] != b)) && started.elapsed() < TASK_MAX {
             std::thread::sleep(Duration::from_millis(25));
         }
         phase = run.finish(no);
@@ -563,6 +574,33 @@ fn spoken_go_to_a_site_then_read() {
     spoken("say-gmail", SimDesktop::default(), words, Some("Google Chrome"), |r| {
         let (reply, open) = (r.reply(), r.desk.state_of("Google Chrome").unwrap_or_default());
         (reply.contains("12:45") && open.contains("Lunch"), json!({ "reply": reply, "open": open }))
+    });
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_do_then_more() {
+    let words = "Make a new folder called Trips in my Documents folder and then open TextEdit and write packing list for Lisbon";
+    let made = |r: &Run| r.desk.files().is_folder("~/Documents/Trips");
+    spoken_until("say-do-first", SimDesktop::default(), None, words, Some(&made), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default();
+        let ok = r.desk.files().is_folder("~/Documents/Trips") && t.to_lowercase().contains("packing list for lisbon");
+        (ok, json!({ "text": t }))
+    });
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_while_it_works() {
+    const FOLDERS: [&str; 4] = ["Alpha", "Bravo", "Charlie", "Delta"];
+    let busy = "In Finder, make four folders in my Documents folder, one at a time: Alpha, Bravo, Charlie and Delta.";
+    let words = "Also open Calculator and work out 128 times 46 for me";
+    let up = |r: &Run| r.desk.front_app().as_deref() == Some("Calculator");
+    spoken_until("say-mid-task", SimDesktop::default(), Some(busy), words, Some(&up), |r| {
+        let files = r.desk.files();
+        let folders = FOLDERS.iter().all(|f| files.is_folder(&format!("~/Documents/{f}")));
+        let t = r.desk.state_of("Calculator").unwrap_or_default();
+        (folders && t.replace(',', "").contains("5888"), json!({ "shows": t, "folders": folders }))
     });
 }
 

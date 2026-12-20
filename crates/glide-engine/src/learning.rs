@@ -150,7 +150,14 @@ pub fn voice_note(heard: &Heard) -> String {
 
 /// Append one voice request to the log (on a thread of its own).
 pub fn log(inner: &Inner, heard: &Heard, sent: &str, learned: Option<(String, String)>) {
+    // What Glide started while the user still talked, and how long before the whole went.
+    let now = inner.now_ms();
+    let head = inner.read(|s| match &s.head_log {
+        Some((did, at)) => Some(serde_json::json!({ "did": did, "ms_before_sent": now.saturating_sub(*at), "asked": s.head_asks })),
+        None => (s.head_asks > 0).then(|| serde_json::json!({ "did": "nothing started", "asked": s.head_asks })),
+    });
     let line = serde_json::json!({
+        "head": head,
         "t": wall_ms(),
         "heard": heard.first,
         "alts": heard.alts,

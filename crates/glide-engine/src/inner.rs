@@ -36,6 +36,8 @@ pub struct Inner {
     /// The app and window in front when the model last saw the screen (a tool result, a
     /// request): an action written since is stale if they changed.
     pub seen_front: Mutex<Option<(String, Option<String>)>>,
+    /// The small model that decides what can start while the user still talks.
+    pub judge: crate::judge::Judge,
     /// Set by [`crate::Engine::shutdown`]: the background loops end.
     pub closed: std::sync::atomic::AtomicBool,
     /// Running watches (`watch` tool), by id: set one's flag to stop it.
@@ -108,6 +110,7 @@ impl Inner {
             early: Mutex::default(),
             looks: Mutex::default(),
             seen_front: Mutex::default(),
+            judge: Default::default(),
             closed: std::sync::atomic::AtomicBool::new(false),
             watches: Mutex::default(),
             clock: Instant::now(),

@@ -31,13 +31,16 @@ const NOISE_MS: u64 = 20_000;
 const ANSWER_MS: u64 = 1_200;
 /// Claude Code leaves a short dictation in its prompt, unsent: Return sends it. By now one it
 /// sends by itself is in. (On an empty prompt Return does nothing.)
-const RETURN_MS: u64 = 400;
+const RETURN_MS: u64 = 500;
 /// This many turns in a row without an answer: leave it for now.
 const GIVE_UP_AFTER: u8 = 3;
 /// Fewer words than this aren't submitted by Claude Code.
 const MIN_WORDS: usize = 3;
 /// After a key that empties the prompt, this long before the next recording can start.
 const SETTLE_MS: u64 = 150;
+/// A Return that crossed Claude Code's own sending sends the text twice, and the second one is
+/// put back after the prompt was emptied: empty it again this much later.
+const AGAIN_MS: u64 = 500;
 /// The prompt comes back once the hook has blocked it; without a sign of that, clear it anyway.
 const BLOCK_MS: u64 = 500;
 /// Starting, Claude Code has drawn what it will once its screen has been still this long.
@@ -73,11 +76,13 @@ enum Rec {
     Up,
     Probe { since: u64 },
     Idle,
-    Recording { since: u64 },
+    /// `on`: Claude Code showed that it's recording. With text left in its prompt it doesn't
+    /// (Space is a space then), and what it would send is something said before.
+    Recording { since: u64, on: bool },
     /// Asked for the words. `returned`: Return was pressed for them too.
     Sending { since: u64, returned: bool },
     /// The words came; the blocked prompt is about to be put back.
-    Blocked { since: u64 },
+    Blocked { since: u64, returned: bool },
     /// A recording was dropped: its prompt is emptied at `at`.
     Dropped { at: u64 },
     Settling { until: u64 },
@@ -105,6 +110,8 @@ enum Ask {
     #[default]
     No,
     Waiting,
+    /// Claude Code never started recording.
+    NotRecorded,
     Got(String),
 }
 
@@ -275,12 +282,17 @@ impl Relay {
     pub fn heard_by_claude(&mut self, text: &str, now: u64) -> Vec<Do> {
         // Not asked for (any more): too late, or it stopped by itself. Its prompt still has to
         // be emptied.
+        let returned = match self.rec {
+            Rec::Sending { returned, .. } => returned,
+            // One nobody asked for may be a second sending.
+            _ => true,
+        };
         if matches!(self.rec, Rec::Sending { .. }) {
             self.failures = 0;
             self.answer(Some(text.trim().to_string()), now);
         }
         if self.rec != Rec::Off {
-            self.rec = Rec::Blocked { since: now };
+            self.rec = Rec::Blocked { since: now, returned };
         }
         self.time(now)
     }
@@ -293,6 +305,9 @@ impl Relay {
             self.screen.drain(..cut);
         }
         self.drawn_at = now;
+        if let Rec::Recording { on, .. } = &mut self.rec {
+            *on |= self.screen.contains("REC");
+        }
         self.time(now)
     }
 
@@ -319,11 +334,11 @@ impl Relay {
                     if let Some(t) = &mut self.live {
                         t.held = true;
                         self.keys(TAP);
-                        self.rec = Rec::Recording { since: now };
+                        self.rec = Rec::Recording { since: now, on: false };
                     }
                 }
             }
-            Rec::Recording { since } => {
+            Rec::Recording { since, .. } => {
                 let quiet = now.saturating_sub(self.last_loud) > NOT_SPEECH_MS;
                 if wordless && (quiet || now.saturating_sub(since) > NOISE_MS) {
                     if let Some(t) = &mut self.live {
@@ -345,9 +360,9 @@ impl Relay {
                 self.keys(ENTER);
                 self.rec = Rec::Sending { since, returned: true };
             }
-            Rec::Blocked { since } if self.screen.contains("blocked") || now.saturating_sub(since) > BLOCK_MS => {
+            Rec::Blocked { since, returned } if self.screen.contains("blocked") || now.saturating_sub(since) > BLOCK_MS => {
                 self.keys(CLEAR);
-                self.rec = Rec::Settling { until: now + SETTLE_MS };
+                self.rec = if returned { Rec::Dropped { at: now + AGAIN_MS } } else { Rec::Settling { until: now + SETTLE_MS } };
             }
             Rec::Dropped { at } if now >= at => {
                 self.keys(CLEAR);
@@ -408,10 +423,21 @@ impl Relay {
 
     /// End Claude's recording of the live turn and ask for its words, if it's worth it.
     fn ask(&mut self, now: u64) {
-        let recording = matches!(self.rec, Rec::Recording { .. });
-        let Some(t) = self.live.as_mut().filter(|t| t.held && recording) else { return };
+        let Rec::Recording { on, .. } = self.rec else { return };
+        let Some(t) = self.live.as_mut().filter(|t| t.held) else { return };
         let said = words(&t.text());
         if said < MIN_WORDS {
+            return;
+        }
+        if !on {
+            t.ask = Ask::NotRecorded;
+            self.failures += 1;
+            if self.failures >= GIVE_UP_AFTER {
+                self.give_up("Claude Code's dictation stopped recording");
+            } else {
+                // Empties the prompt too, so the next turn is recorded.
+                self.drop_keys(now);
+            }
             return;
         }
         (t.ask, t.asked_at) = (Ask::Waiting, Some((said, now)));
@@ -439,6 +465,7 @@ impl Relay {
         let (u, apple) = (p.turn.u, if p.turn.finals.is_empty() { p.turn.text() } else { p.turn.settled.trim().to_string() });
         match p.turn.ask {
             Ask::Got(text) if same_sentence(&apple, &text) => {
+                let text = with_its_start(&apple, text);
                 let ms = now.saturating_sub(p.asked);
                 self.emit(VoiceEvent::Source(format!("claude, {ms} ms")));
                 // Apple's readings stay on as the others: one may have a name Glide knows.
@@ -452,6 +479,7 @@ impl Relay {
             ask => {
                 let why = match (ask, p.turn.asked_at) {
                     (Ask::Got(_), _) => "Claude heard something else",
+                    (Ask::NotRecorded, _) => "Claude wasn't recording",
                     (_, Some(_)) => "no answer from Claude",
                     _ => "too short for Claude",
                 };
@@ -539,6 +567,20 @@ fn same_sentence(apple: &str, claude: &str) -> bool {
     }
     let room = (a.len() * 35 / 100).max(2);
     a.len().abs_diff(c.len()) <= room && in_common(&a, &c) * 3 >= a.len().min(c.len())
+}
+
+/// Claude's words, with the first word back if its mic opened just after it: Apple's second and
+/// third are Claude's first two ("Go to my…" / "to my…"). A lost "don't" would turn it around.
+fn with_its_start(apple: &str, claude: String) -> String {
+    let norm = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let mut a = apple.split_whitespace();
+    let (first, next) = (a.next(), [a.next(), a.next()].map(|w| w.map(norm)));
+    let mut c = claude.split_whitespace();
+    let start = [c.next(), c.next()].map(|w| w.map(norm));
+    match first {
+        Some(first) if next == start && start.iter().all(Option::is_some) && Some(norm(first)) != start[0] => format!("{first} {claude}"),
+        _ => claude,
+    }
 }
 
 /// Words in both, in the same order (longest common subsequence).

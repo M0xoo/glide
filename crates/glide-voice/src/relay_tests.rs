@@ -36,6 +36,7 @@ fn ready() -> Relay {
 /// A sentence said from t = 10 000, cut at 12 000.
 fn said(r: &mut Relay, u: u64, text: &str) -> Vec<Do> {
     assert_eq!(keys(&r.heard_by_apple(VoiceEvent::Level(0.03), 10_000)), TAP);
+    r.drew("● REC · tap to send", 10_100);
     r.heard_by_apple(partial(u, text), 11_000);
     r.cut(12_000)
 }
@@ -82,6 +83,7 @@ fn without_an_answer_apples_words_go_and_after_three_it_gives_up() {
             r.heard_by_apple(VoiceEvent::Listening { u: n }, at - 1);
         }
         assert_eq!(keys(&r.heard_by_apple(VoiceEvent::Level(0.03), at)), TAP);
+        r.drew("● REC · tap to send", at + 100);
         r.heard_by_apple(partial(n, "open the big report"), at + 500);
         r.cut(at + 1_000);
         r.heard_by_apple(fin(n, "Open the big report."), at + 1_100);
@@ -104,7 +106,8 @@ fn a_late_answer_is_not_taken_for_the_next_turn() {
     let d = r.heard_by_claude("Open the big report.", 13_350);
     assert_eq!(sent(&d), (vec![], false));
     r.time(13_900);
-    r.time(14_100);
+    r.time(14_500);
+    r.time(14_700);
     assert_eq!(r.rec, Rec::Idle);
 }
 
@@ -182,6 +185,7 @@ fn held_words_show_as_they_come() {
 fn asked_just_before_the_cut_claudes_words_cost_no_time() {
     let mut r = ready();
     r.heard_by_apple(VoiceEvent::Level(0.03), 10_000);
+    r.drew("● REC · tap to send", 10_100);
     r.heard_by_apple(partial(1, "Ask Siobhan about the cuba needs deploy"), 11_000);
     assert_eq!(keys(&r.soon(11_800)), TAP);
     assert_eq!(keys(&r.soon(11_840)), "", "once");
@@ -197,18 +201,19 @@ fn a_dictation_left_in_the_prompt_is_sent_with_return() {
     let mut r = ready();
     said(&mut r, 1, "open google chrome");
     r.heard_by_apple(ended(1), 12_050);
-    assert_eq!(keys(&r.time(12_350)), "");
-    assert_eq!(keys(&r.time(12_401)), ENTER);
-    assert_eq!(keys(&r.time(12_450)), "", "once");
-    let d = r.heard_by_claude("Open Google Chrome.", 12_480);
+    assert_eq!(keys(&r.time(12_450)), "");
+    assert_eq!(keys(&r.time(12_501)), ENTER);
+    assert_eq!(keys(&r.time(12_550)), "", "once");
+    let d = r.heard_by_claude("Open Google Chrome.", 12_580);
     assert_eq!(sent(&d), (vec!["Open Google Chrome.".into()], true));
-    assert!(d.contains(&Do::Emit(VoiceEvent::Source("claude, 480 ms".into()))));
+    assert!(d.contains(&Do::Emit(VoiceEvent::Source("claude, 580 ms".into()))));
 }
 
 #[test]
 fn going_on_after_it_was_asked_keeps_every_word() {
     let mut r = ready();
     r.heard_by_apple(VoiceEvent::Level(0.03), 10_000);
+    r.drew("● REC · tap to send", 10_100);
     r.heard_by_apple(partial(1, "open the big report"), 11_000);
     r.soon(11_800);
     r.heard_by_apple(VoiceEvent::Level(0.03), 11_900);
@@ -276,4 +281,49 @@ fn only_the_same_sentence_counts() {
     assert!(!same_sentence("turn that down a bit", "and in other news tonight the minister said turn that down a bit that the talks would go on"));
     assert!(!same_sentence("open the big report", "thanks for watching"));
     assert!(!same_sentence("open the report", ""));
+}
+
+/// As seen on a real Mac: "Go to the home page." went out three times, for three different things
+/// said. It was left in the prompt, so Space started no recording, and Return sent it again.
+#[test]
+fn what_was_said_before_never_goes_out_again() {
+    let mut r = ready();
+    // Space typed a space: nothing says it's recording.
+    r.heard_by_apple(VoiceEvent::Level(0.03), 10_000);
+    r.heard_by_apple(partial(1, "go back to wisp"), 11_000);
+    assert_eq!(keys(&r.cut(12_000)), ESC, "neither sent nor waited for");
+    r.heard_by_apple(fin(1, "Go back to wisp."), 12_050);
+    let d = r.heard_by_apple(ended(1), 12_060);
+    assert_eq!(sent(&d), (vec!["Go back to wisp.".into()], true));
+    assert!(d.contains(&Do::Emit(VoiceEvent::Source("apple: Claude wasn't recording".into()))));
+    // The prompt is emptied, so the next one is recorded.
+    assert_eq!(keys(&r.time(12_200)), CLEAR);
+    r.time(12_400);
+    assert_eq!(r.rec, Rec::Idle);
+}
+
+#[test]
+fn a_return_that_crossed_its_own_sending_empties_the_prompt_twice() {
+    let mut r = ready();
+    said(&mut r, 1, "go to the home page");
+    r.heard_by_apple(ended(1), 12_100);
+    assert_eq!(keys(&r.time(12_501)), ENTER);
+    r.heard_by_claude("Go to the home page.", 12_510);
+    assert_eq!(keys(&r.drew("operation blocked by hook", 12_550)), CLEAR);
+    // Sent a second time: not an answer to anything.
+    assert_eq!(sent(&r.heard_by_claude("Go to the home page.", 12_600)), (vec![], false));
+    r.drew("operation blocked by hook", 12_650);
+    r.time(13_200);
+    r.time(13_400);
+    assert_eq!(r.rec, Rec::Idle);
+}
+
+#[test]
+fn a_first_word_claude_missed_is_put_back() {
+    let with = |a: &str, c: &str| with_its_start(a, c.into());
+    assert_eq!(with("Go to my homepage in X. Without the Mutop, please.", "to my home page in X without a new tab, please."), "Go to my home page in X without a new tab, please.");
+    assert_eq!(with("Don't open the fig my file", "open the Figma file."), "Don't open the Figma file.");
+    assert_eq!(with("Go to the home page", "Go to the home page."), "Go to the home page.");
+    assert_eq!(with("#ah Greek and remove.", "click and remove"), "click and remove");
+    assert_eq!(with("stop", "stop"), "stop");
 }

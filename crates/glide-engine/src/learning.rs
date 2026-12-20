@@ -157,6 +157,7 @@ pub fn log(inner: &Inner, heard: &Heard, sent: &str, learned: Option<(String, St
         "fixes": heard.fixes,
         "sent": sent,
         "learned": learned,
+        "by": heard.by,
     })
     .to_string();
     let path = inner.support_dir.join(LOG_FILE);

@@ -1,11 +1,13 @@
 //! Glide's voice input: streaming speech-to-text behind [`Recognizer`].
 //!
-//! The macOS implementation, [`apple::AppleSpeech`], runs Apple's on-device SpeechAnalyzer in a
-//! small Swift helper (`helper/main.swift`) and talks to it over pipes. A cloud recognizer
-//! would implement the same trait and emit the same [`VoiceEvent`]s.
+//! [`apple::AppleSpeech`] runs Apple's on-device SpeechAnalyzer in a small Swift helper
+//! (`helper/main.swift`) and talks to it over pipes. [`claude::WithClaude`] wraps it: while
+//! Claude is the agent, Claude Code's dictation has the last word on what was said.
 
 pub mod apple;
+pub mod claude;
 mod event;
+mod relay;
 
 pub use event::{parse, Loudness, Mic, VoiceEvent};
 
@@ -29,4 +31,9 @@ pub trait Recognizer: Send + Sync {
     /// Does the turn so far sound finished? Answered with [`VoiceEvent::Turn`], if the
     /// recognizer can tell.
     fn judge_turn(&self) {}
+    /// Unless more is said, [`Recognizer::next`] follows in a moment: a recognizer that takes a
+    /// while to settle its words can start on it.
+    fn soon(&self) {}
+    /// Use Claude Code's dictation for what was said (`None`: don't), if the recognizer can.
+    fn use_claude(&self, _with: Option<claude::ClaudeCode>) {}
 }

@@ -110,6 +110,11 @@ pub enum Access {
 pub type Started = (Box<dyn Session>, Receiver<AgentEvent>);
 
 pub trait Provider: Send + Sync {
+    /// The CLI with Claude Code's voice dictation, if this provider is one, and the PATH to run
+    /// it with.
+    fn dictation(&self) -> Option<(String, String)> {
+        None
+    }
     fn id(&self) -> &'static str;
     fn label(&self) -> &'static str;
     fn access(&self) -> Access {

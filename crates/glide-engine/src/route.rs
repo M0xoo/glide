@@ -306,10 +306,12 @@ fn send_with_screen(
 /// The session to send to now: the one a message was queued for may have been replaced while
 /// it waited (a model change restarts it), and a message sent to the old one is lost.
 /// A restart under way (the old session already killed, the new one not stored yet) is waited
-/// for. Called off the UI thread.
+/// for. Called off the UI thread, right before sending: the agent's turn counts as on from here.
 pub(crate) fn current_session(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>) -> Arc<dyn glide_provider::Session> {
     foreground::wait_for_start();
-    inner.session().unwrap_or(queued_for)
+    let session = inner.session().unwrap_or(queued_for);
+    inner.update(|s| s.turn_on = true);
+    session
 }
 
 /// The user's screen, if it can be read within `budget`: an app that hangs makes every

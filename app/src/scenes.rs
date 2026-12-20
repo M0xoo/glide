@@ -281,6 +281,10 @@ pub fn settings_gemini(s: &mut crate::settings::Sheet) {
     *s = crate::settings::preview("gemini", "claude", "sonnet");
 }
 
+pub fn settings_antigravity(s: &mut crate::settings::Sheet) {
+    *s = crate::settings::preview("antigravity", "antigravity", "gemini-helium");
+}
+
 pub fn offline(p: &mut Panel) {
     base(p);
     p.snap.provider = ProviderView { label: "Ollama".into(), fix: "Start Ollama".into(), model: "nemotron-3.5-bolt:e4b".into(), ready: false, detail: String::new() };

@@ -292,6 +292,8 @@ pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
             return false;
         }
         s.phase = Phase::Paused { took_over };
+        // Only a turn that's running has an end to wait for.
+        s.stopping = s.turn_on;
         s.to_the_end = None;
         s.stage.driving = false;
         s.stage.target = None;

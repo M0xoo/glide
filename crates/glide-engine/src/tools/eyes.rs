@@ -47,8 +47,17 @@ impl Eye {
         Self { model, prompt, open: None }
     }
 
-    /// Its answer to `question` about the picture.
+    /// Its answer to `question` about the picture. A look that fails ends the session: its late
+    /// events would otherwise be read as the next look's answer, about another picture.
     fn ask(&mut self, provider: &dyn Provider, cwd: &Path, question: &str, jpeg_base64: &str) -> Result<String, String> {
+        let answer = self.ask_open(provider, cwd, question, jpeg_base64);
+        if answer.is_err() {
+            self.close();
+        }
+        answer
+    }
+
+    fn ask_open(&mut self, provider: &dyn Provider, cwd: &Path, question: &str, jpeg_base64: &str) -> Result<String, String> {
         if self.open.as_ref().is_some_and(|o| o.looks >= LOOKS_PER_SESSION || !o.session.is_alive()) {
             self.close();
         }
@@ -83,7 +92,6 @@ impl Eye {
             }
         };
         if answer.trim().is_empty() {
-            self.close();
             return Err("an empty answer".into());
         }
         Ok(answer)
@@ -168,6 +176,50 @@ mod tests {
         assert_eq!(parse("\n\nNO\n"), None);
         assert_eq!(parse(""), None);
         assert_eq!(parse("Yesterday's match, not this one"), None, "a word that starts with yes isn't one");
+    }
+
+    /// Its first session fails a look and answers it late; the next one answers at once.
+    #[derive(Default)]
+    struct Late(std::sync::atomic::AtomicUsize);
+
+    impl Provider for Late {
+        fn id(&self) -> &'static str {
+            "late"
+        }
+        fn label(&self) -> &'static str {
+            "Late"
+        }
+        fn health(&self) -> glide_provider::Health {
+            Default::default()
+        }
+        fn models(&self) -> Vec<glide_provider::ModelInfo> {
+            Vec::new()
+        }
+        fn default_model(&self) -> String {
+            "m".into()
+        }
+        fn sign_in_hint(&self) -> String {
+            String::new()
+        }
+        fn start(&self, _: SessionSpec) -> Result<glide_provider::Started, String> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let end = |text: &str| AgentEvent::TurnEnd { ok: true, interrupted: false, text: text.into(), duration_ms: 0 };
+            if self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                let _ = tx.send(AgentEvent::Error("overloaded".into()));
+                let _ = tx.send(end("about the first picture"));
+            } else {
+                let _ = tx.send(end("about the second picture"));
+            }
+            Ok((Box::new(crate::testing::Recorded::default()), rx))
+        }
+    }
+
+    #[test]
+    fn a_failed_looks_late_answer_isnt_the_next_ones() {
+        let (p, cwd) = (Late::default(), std::env::temp_dir().join("glide-eyes-late"));
+        let mut eye = Eye::new("m".into(), "");
+        assert!(eye.ask(&p, &cwd, "?", "").is_err());
+        assert_eq!(eye.ask(&p, &cwd, "?", "").as_deref(), Ok("about the second picture"));
     }
 
     fn asset(name: &str) -> PathBuf {

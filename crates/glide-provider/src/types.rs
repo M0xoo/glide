@@ -48,6 +48,8 @@ pub enum AgentEvent {
     TurnEnd { ok: bool, interrupted: bool, text: String, duration_ms: u64 },
     /// Something the user should see: sign-in, rate limits, crashes.
     Error(String),
+    /// Something the user should know that stops nothing (another model answers than the one picked).
+    Notice(String),
     /// The provider process ended.
     Exited(Option<i32>),
 }

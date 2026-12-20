@@ -13,7 +13,7 @@ use rune::{col, el, row, text, text_input, Cx, El, OverlayHandle, Shadow, System
 use std::sync::OnceLock;
 
 pub const W: f32 = 560.0;
-pub const H: f32 = 372.0;
+pub const H: f32 = 384.0;
 const LIST_W: f32 = 168.0;
 const RADIUS: f32 = 18.0;
 const SMALL: TextStyle = TextStyle::new(11.5, 450.0);
@@ -541,6 +541,7 @@ pub fn preview_rows() -> Vec<Row> {
         row("claude", "Claude", Access::Subscription, true, "Runs on your Claude subscription through Claude Code.", vec![m("haiku", "Haiku", "fastest"), m("sonnet", "Sonnet", "balanced"), m("opus", "Opus", "smartest")], &["low", "medium", "high"], false),
         row("codex", "Codex", Access::Subscription, true, "Runs on your ChatGPT plan through the Codex CLI.", vec![m("gpt-6-luna", "GPT-6 Luna", "fastest"), m("gpt-5.6-luna", "GPT-5.6 Luna", "smarter")], &["medium", "high", "xhigh", "max"], false),
         row("gemini", "Gemini", Access::Subscription, false, "Gemini CLI isn't installed. Install it with `npm install -g @google/gemini-cli`, run `gemini` once to sign in, then reopen Glide.", vec![], &[], false),
+        row("antigravity", "Antigravity", Access::Subscription, true, "Runs on your Google account through the Antigravity CLI.", vec![m("gemini-helium", "Gemini Helium", "fastest"), m("gemini-4-hydrogen", "Gemini Hydrogen", "fast"), m("gemini-4-carbon", "Gemini Carbon", "balanced"), m("gemini-4-neon", "Gemini Neon", "smartest"), m("claude-sonnet-5-5", "Claude Sonnet 5.5", "Claude"), m("claude-opus-5-5", "Claude Opus 5.5", "Claude, smartest")], &["low", "medium", "high", "xhigh"], false),
         row("openai", "OpenAI", Access::ApiKey { get_key_url: "https://platform.openai.com/api-keys" }, false, "Add your OpenAI API key to use it.", vec![], &[], false),
         row("openrouter", "OpenRouter", Access::ApiKey { get_key_url: "https://openrouter.ai/keys" }, true, "Runs on your OpenRouter API key.", vec![m("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", "fastest"), m("openai/gpt-6-luna", "GPT-6 Luna", "fast"), m("google/gemini-3.8-flash", "Gemini 3.8 Flash", "balanced"), m("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5", "smartest")], &[], true),
         row("ollama", "Ollama", Access::Local, true, "Runs on this Mac: 2 models pulled.", vec![m("nemotron-3.5-bolt:e4b", "nemotron-3.5-bolt:e4b", "7.2 GB"), m("qwen3-vl:8b-instruct", "qwen3-vl:8b-instruct", "6.2 GB")], &[], true),

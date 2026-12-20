@@ -15,7 +15,7 @@ pub fn requested() -> Option<String> {
 pub fn run(which: &str) {
     if which == "settings" {
         rune::run(AppSpec {
-            scenes: &[("claude", scenes::settings_claude), ("codex", scenes::settings_codex), ("openrouter", scenes::settings_openrouter), ("openai", scenes::settings_openai), ("ollama", scenes::settings_ollama), ("gemini", scenes::settings_gemini)],
+            scenes: &[("claude", scenes::settings_claude), ("codex", scenes::settings_codex), ("openrouter", scenes::settings_openrouter), ("openai", scenes::settings_openai), ("ollama", scenes::settings_ollama), ("gemini", scenes::settings_gemini), ("antigravity", scenes::settings_antigravity)],
             ..AppSpec::new("settings", (crate::settings::W + 80.0, crate::settings::H + 80.0), || crate::settings::Sheet::new(None), settings_view)
         });
     } else if which == "stage" {

@@ -9,7 +9,9 @@ use super::mcp::{Mcp, Output};
 use super::web;
 use crate::{AgentEvent, Session, SessionSpec, Started};
 use serde_json::{Map, Value};
-use std::collections::VecDeque;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -17,6 +19,16 @@ use std::time::{Duration, Instant};
 
 /// Model calls in one turn before Glide gives up on it (a model stuck calling tools).
 const MAX_STEPS: usize = 150;
+/// The same call (tool and arguments) with the same result this many times in a turn: the
+/// model is told it isn't working. A scroll, a key in a game or a fresh look at a screen that
+/// changed has another result each time and doesn't count. Measured with qwen3-vl:8b on the
+/// TextEdit sim: it pressed cmd+space, typed and pressed Return ten times over two minutes, and
+/// never said a word.
+const REPEATS_NUDGE: usize = 3;
+/// …and this many: the turn ends, saying so. Well past the nudge, so a model that checks on
+/// something slow (a download, a page that loads) isn't cut off.
+const REPEATS_STOP: usize = 8;
+const REPEATS_HINT: &str = "(Glide: you've made this same call several times and nothing changed. Do something different, or tell the user what's stopping you with tell_user.)";
 /// Tries for a request the server turned away for now (rate limit, overload).
 const RETRIES: u32 = 2;
 /// In an error: the model wrote a tool call the server couldn't parse (small local models).
@@ -176,7 +188,7 @@ pub fn start(ep: Endpoint, spec: SessionSpec) -> Result<Started, String> {
         alive: AtomicBool::new(true),
     });
     let (tx, rx) = channel();
-    let worker = Worker { ep, model: spec.model.clone(), shared: shared.clone(), tx, mcp, tools: web::tools(), history: vec![chat::system(&spec.system_prompt)] };
+    let worker = Worker { ep, model: spec.model.clone(), shared: shared.clone(), tx, mcp, tools: web::tools(), history: vec![chat::system(&spec.system_prompt)], calls: Default::default(), looks: Default::default(), told: false };
     std::thread::Builder::new()
         .name(format!("glide-api-{}", worker.ep.label.to_lowercase()))
         .spawn(move || worker.run())
@@ -192,6 +204,20 @@ struct Worker {
     mcp: Option<Mcp>,
     tools: Vec<Value>,
     history: Vec<Value>,
+    /// Since the user last spoke: how often each call came back with the same result (a hash of
+    /// name, arguments, result and pictures).
+    calls: HashMap<u64, usize>,
+    /// Since the user last spoke: the looks at the screen so far (same hash).
+    looks: HashSet<u64>,
+    /// Since the user last spoke: `tell_user` showed them something.
+    told: bool,
+}
+
+/// What a call did, to tell a step that gets nowhere from one that moves things along.
+fn fingerprint(name: &str, input: &Value, out: &Output) -> u64 {
+    let mut h = DefaultHasher::new();
+    (name, input.to_string(), &out.text, &out.images).hash(&mut h);
+    h.finish()
 }
 
 enum Step {
@@ -270,8 +296,18 @@ impl Worker {
         let end = |w: &Worker, ok: bool, interrupted: bool, text: String| {
             w.emit(AgentEvent::TurnEnd { ok, interrupted, text, duration_ms: started.elapsed().as_millis() as u64 })
         };
+        self.calls.clear();
+        self.looks.clear();
+        self.told = false;
         for _ in 0..MAX_STEPS {
             let (messages, interrupted) = self.shared.take();
+            if !messages.is_empty() {
+                // A new instruction: its own answer, and its own count of repeats.
+                self.calls.clear();
+                self.looks.clear();
+                self.told = false;
+                last_text.clear();
+            }
             self.history.extend(messages);
             if !self.alive() {
                 return false;
@@ -285,7 +321,10 @@ impl Worker {
             }
             match step {
                 Ok(Step::More) => {}
-                Ok(Step::Done) => return end(self, true, false, last_text),
+                Ok(Step::Done) => {
+                    self.say_if_silent();
+                    return end(self, true, false, last_text);
+                }
                 Err(None) => {} // Interrupted: reported at the top of the loop.
                 Err(Some(e)) => {
                     self.emit(AgentEvent::Error(e.clone()));
@@ -349,6 +388,7 @@ impl Worker {
         }
         let mut images = Vec::new();
         let mut stopped = false;
+        let mut repeated = 0;
         for call in &answer.calls {
             if stopped || self.shared.interrupt_pending() || !self.alive() {
                 stopped = true;
@@ -361,6 +401,20 @@ impl Worker {
             if self.shared.should_stop() {
                 stopped = true;
             }
+            if !out.is_error && self.is_tell_user(&call.name) {
+                self.told = true;
+            }
+            let did = fingerprint(&call.name, &input, &out);
+            // The screen looks new: the same key or scroll is getting somewhere, even where only
+            // the picture shows it (a game on a canvas, a PDF).
+            let looked = !out.images.is_empty() || call.name.ends_with("__observe");
+            if looked && !out.is_error && self.looks.insert(did) {
+                self.calls.clear();
+                repeated = 0;
+            }
+            let seen = self.calls.entry(did).or_insert(0);
+            *seen += 1;
+            repeated = repeated.max(*seen);
             let text = if out.is_error { format!("Error: {}", out.text) } else { out.text };
             self.history.push(chat::tool_result(&call.id, &text));
             images.extend(out.images.into_iter().map(|(mime, data)| (call.name.clone(), mime, data)));
@@ -368,7 +422,34 @@ impl Worker {
         if !images.is_empty() {
             self.history.push(chat::tool_images(&images));
         }
+        if repeated >= REPEATS_STOP {
+            return Err(Some(format!("Stopped: {} kept repeating the same step. Try a stronger model, or say it another way.", self.model)));
+        }
+        if repeated == REPEATS_NUDGE {
+            self.history.push(chat::user(REPEATS_HINT, None));
+        }
         Ok(Step::More)
+    }
+
+    fn is_tell_user(&self, tool: &str) -> bool {
+        self.mcp.as_ref().is_some_and(|m| tool == format!("mcp__{}__tell_user", m.name))
+    }
+
+    /// A model that answered in plain words without showing them (small local models often
+    /// do): the user would see nothing at all, so its words go to them as `tell_user`. Only its
+    /// closing words: what it said on the way ("Let me open Safari first") isn't the answer, nor
+    /// is a tool call it wrote out as text.
+    fn say_if_silent(&mut self) {
+        let Some(m) = &self.mcp else { return };
+        // The turn just ended without calls: the last message is the closing answer.
+        let text = self.history.last().and_then(|h| h["content"].as_str()).unwrap_or_default().trim().to_string();
+        if self.told || text.is_empty() || self.shared.should_stop() || chat::written_call(&text, &self.tools) {
+            return;
+        }
+        let input = serde_json::json!({ "text": text });
+        let id = format!("glide-said-{}", self.history.len());
+        self.emit(AgentEvent::ToolUse { id, name: format!("mcp__{}__tell_user", m.name), input: input.clone() });
+        let _ = m.call("tell_user", &input, &|| self.shared.should_stop());
     }
 
     fn run_tool(&self, name: &str, input: &Value) -> Output {

@@ -53,6 +53,7 @@ pub fn restart(inner: &Arc<Inner>) {
 /// Kill the session in use, ending the task it was on.
 fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
+    inner.update(|s| (s.stopping, s.turn_on) = (false, false)); // Its end won't come any more.
     if let Some(old) = old {
         old.session.kill();
         // A task the old session was on ends here: its turn end never comes (the pump drops
@@ -129,6 +130,8 @@ fn start(inner: &Arc<Inner>) -> Result<(), String> {
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     *inner.foreground.lock().unwrap_or_else(|p| p.into_inner()) = Some(Foreground { session: Arc::from(session), generation });
     inner.update(|s| {
+        // Nothing of an earlier session's turns is left to wait for.
+        (s.stopping, s.turn_on) = (false, false);
         if matches!(s.phase, Phase::Starting | Phase::Offline { .. }) {
             s.phase = Phase::Idle;
         }
@@ -176,11 +179,27 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             }
         }
         AgentEvent::TurnEnd { ok, interrupted, text, .. } => {
+            let spoken_since = inner.update(|s| {
+                s.turn_on = false;
+                let old = std::mem::take(&mut s.stopping) && s.phase.is_busy();
+                if old {
+                    s.last_reply = None;
+                    s.last_told = None;
+                }
+                old
+            });
+            if spoken_since {
+                // The turn the user stopped, ending after they said what's next: that's on
+                // already, so the panel stays busy with it.
+                crate::tools::clear_early(inner);
+                return;
+            }
             if keep_going(inner, ok && !interrupted, &text) {
                 return;
             }
             turn_end(inner, ok, interrupted, text);
         }
+        AgentEvent::Notice(n) => inner.update(|s| s.feed.push(FeedKind::Notice, n)),
         AgentEvent::Error(e) => {
             let provider = inner.provider();
             let signed_out = provider.is_sign_in_problem(&e).then(|| (provider.sign_in_hint(), fix_for(&*provider, true)));
@@ -195,6 +214,7 @@ fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
         AgentEvent::Exited(_) => {
             inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
             inner.update(|s| {
+                (s.stopping, s.turn_on) = (false, false);
                 if !matches!(s.phase, Phase::Offline { .. }) {
                     s.phase = Phase::Idle;
                     s.feed.push(FeedKind::Notice, "The agent session ended; it restarts with your next request.");
@@ -210,6 +230,7 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
     let results = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;
+        s.last_told = None;
         // Words the user said mid-task that arrived as the turn ended are what the agent's
         // next turn starts from: whatever it plans then has heard them.
         s.gate.reset();
@@ -252,13 +273,18 @@ fn keep_going(inner: &Arc<Inner>, ok: bool, result: &str) -> bool {
     let Some(session) = inner.session() else { return false };
     let again = inner.update(|s| {
         let last = s.last_reply.clone().unwrap_or_else(|| result.to_string());
-        let over = last.trim_start().starts_with("Finished") || quiet::says_over(&last);
+        // Or said only to the user: Codex puts “Finished:” in `tell_user` and closes with
+        // something else, and was sent back two dozen times to a task it had done. Just that
+        // word there: "I couldn't find it in Safari, trying Chrome" may come mid-turn.
+        let told_over = s.last_told.as_deref().is_some_and(|t| t.trim_start().trim_start_matches('*').starts_with("Finished:"));
+        let over = last.trim_start().starts_with("Finished") || quiet::says_over(&last) || told_over;
         let Some(left) = s.to_the_end.filter(|n| *n > 0) else { return false };
         if !ok || over || s.is_paused() || s.review.is_some() || matches!(s.phase, Phase::Offline { .. }) {
             return false;
         }
         s.to_the_end = Some(left - 1);
         s.last_reply = None;
+        s.last_told = None;
         s.narration.clear();
         s.phase = Phase::Thinking;
         true
@@ -304,6 +330,60 @@ mod tests {
         assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
         assert!(!inner.read(|s| s.stage.driving));
         assert!(inner.read(|s| s.feed.items().iter().any(|i| i.text.contains("model changed"))));
+    }
+
+    #[test]
+    fn finished_said_to_the_user_ends_keep_going() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
+        let tell = |t: &str| crate::tools::talk::tell_user(&inner, &serde_json::json!({ "text": t }));
+        inner.update(|s| s.to_the_end = Some(40));
+        for t in ["Two of five done.", "I couldn't find it in Safari, so I'm trying Chrome.", "Finished the first list, on to the second."] {
+            tell(t);
+            assert!(super::keep_going(&inner, true, "Three of five done."), "not over: back to work after {t:?}");
+        }
+        tell("Finished: the note is written and 12 × 12 is **144**.");
+        assert!(!super::keep_going(&inner, true, "Both are complete."));
+    }
+
+    #[test]
+    fn words_said_right_after_a_stop_keep_the_panel_busy() {
+        // The stopped turn's end comes after the user's next words: it went idle (no Stop
+        // button, "open Chrome" taken as a new request) while the new turn ran.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let end = |ok| glide_provider::AgentEvent::TurnEnd { ok, interrupted: !ok, text: String::new(), duration_ms: 0 };
+        let working = |s: &mut crate::state::State| (s.phase, s.turn_on) = (glide_core::Phase::Acting, true);
+        inner.update(working);
+        crate::engine::pause(&inner, false);
+        inner.update(|s| s.phase = glide_core::Phase::Thinking); // "no, the other one"
+        super::apply(&inner, end(false));
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Thinking, "the new turn is on");
+        super::apply(&inner, end(true));
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle, "its own end ends it");
+        // Nothing said: the pause stays, and the next turn ends as usual.
+        inner.update(working);
+        crate::engine::pause(&inner, false);
+        super::apply(&inner, end(false));
+        assert!(inner.read(|s| s.is_paused()));
+        inner.update(|s| s.phase = glide_core::Phase::Thinking);
+        super::apply(&inner, end(false));
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+    }
+
+    #[test]
+    fn a_stop_while_glide_opens_an_app_doesnt_eat_the_next_turns_end() {
+        // "Open Chrome" is Glide's own doing: the agent has no turn to end, so the next turn's
+        // end is its own. Taken for a stopped one's, it left the panel on "thinking" for good.
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
+        inner.update(|s| s.phase = glide_core::Phase::Acting); // `open_now`
+        crate::engine::pause(&inner, true);
+        inner.update(|s| s.phase = glide_core::Phase::Thinking);
+        crate::route::current_session(&inner, session);
+        super::apply(&inner, glide_provider::AgentEvent::TurnEnd { ok: true, interrupted: false, text: String::new(), duration_ms: 0 });
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
     }
 
     #[test]

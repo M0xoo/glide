@@ -64,11 +64,19 @@ pub struct State {
     pub approved: Option<(u64, glide_core::Risk)>,
     /// The agent's latest message this turn, captioned at the end only if it is worth it.
     pub last_reply: Option<String>,
+    /// What the agent last showed the user this turn (`tell_user`).
+    pub last_told: Option<String>,
     /// The answer on show in the panel.
     pub reply: Option<Reply>,
     /// The user said "keep going" / "finish it": how many more times Glide sends the agent
     /// back to work when it ends a turn before the task is over.
     pub to_the_end: Option<u32>,
+    /// Glide stopped the agent's turn and its end hasn't come yet. Words said meanwhile start
+    /// another turn, which the old one's end must not end.
+    pub stopping: bool,
+    /// The agent has a turn running: a message went out and its end hasn't come. Not the same
+    /// as a busy panel, which Glide opening an app by itself makes too.
+    pub turn_on: bool,
     /// Names on screen, read when the user starts talking, so what they say about the screen
     /// is heard right (glide_core::vocab); when they were read (engine clock); a read is on.
     pub screen_words: Vec<String>,

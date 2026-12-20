@@ -2,7 +2,7 @@
 //! are checked and timed, while nothing happens on this computer's screen, keyboard, mouse, mic
 //! or speakers. `cargo test -p glide-sim --test agent -- --ignored --test-threads=1`
 //! Results: target/sim/report.jsonl (one line per case), traces in target/sim/<case>/.
-//! `GLIDE_SIM_PROVIDER` (claude, codex, gemini, openai, openrouter, ollama) / `GLIDE_SIM_MODEL` /
+//! `GLIDE_SIM_PROVIDER` (claude, codex, gemini, antigravity, openai, openrouter, ollama) / `GLIDE_SIM_MODEL` /
 //! `GLIDE_SIM_EFFORT` pick the provider, model and effort.
 
 use glide_core::{Phase, Point, Verdict};

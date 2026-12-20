@@ -17,13 +17,18 @@ mod web;
 #[cfg(test)]
 mod tests;
 
-use crate::{keys, Access, Health, ModelInfo, Provider, SessionSpec, Started};
+use crate::{keys, Access, Health, McpEndpoint, ModelInfo, Provider, SessionSpec, Started};
 use chat::Wire;
 use curl::Failure;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// The names of the tools Glide's MCP server offers (for a CLI that must name them up front).
+pub(crate) fn mcp_tool_names(ep: &McpEndpoint) -> Result<Vec<String>, String> {
+    mcp::Mcp::new(ep).connect().map(|(_, tools)| tools.into_iter().map(|t| t.name).collect())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {

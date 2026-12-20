@@ -10,18 +10,15 @@
 //! A `session/prompt` sent while another runs aborts the running one in Gemini CLI (0.74), so
 //! messages sent mid-turn wait here and go out together the moment the turn ends.
 
+use crate::acp::{error_message, notification, not_offered, request, response, str_of, Limits, Overdue, Protocol, Step, Watch};
+#[cfg(test)]
+use crate::acp::user_blocks;
 use crate::{AgentEvent, McpEndpoint};
 use serde_json::{json, Value};
 use std::time::Instant;
 
-/// One step's output: lines for the agent's stdin and events for Glide.
-#[derive(Debug, Default, PartialEq)]
-pub struct Step {
-    pub out: Vec<Value>,
-    pub events: Vec<AgentEvent>,
-    /// The session can't go on (`session/new` failed): stop the process.
-    pub fatal: bool,
-}
+const FAILED: &str = "Gemini CLI failed";
+const STOPPED: &str = "Gemini stopped responding. Try again.";
 
 pub struct Machine {
     cwd: String,
@@ -32,6 +29,7 @@ pub struct Machine {
     session_id: Option<String>,
     /// The running `session/prompt`: its request id and when it went out.
     prompt: Option<(u64, Instant)>,
+    watch: Watch,
     /// Content blocks of messages waiting for the session to be ready or the turn to end.
     queue: Vec<Value>,
     /// The assistant text since the last tool call.
@@ -51,43 +49,18 @@ impl Machine {
             new_id: None,
             session_id: None,
             prompt: None,
+            watch: Watch::new(Limits::standard()),
             queue: Vec::new(),
             text: String::new(),
             last_text: String::new(),
         };
-        let init = request(1, "initialize", json!({
-            "protocolVersion": 1,
-            // No file system or terminal offered: the agent has no way to reach either through Glide.
-            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-        }));
-        (m, init)
+        (m, crate::acp::initialize(1))
     }
 
     fn id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         id
-    }
-
-    /// A user message (its content blocks): out now if the agent is free, else queued.
-    pub fn send(&mut self, blocks: Vec<Value>) -> Step {
-        self.queue.extend(blocks);
-        self.flush(Instant::now())
-    }
-
-    /// End the running turn, keeping the conversation. Messages not yet delivered are dropped:
-    /// the user asked to stop.
-    pub fn interrupt(&mut self) -> Step {
-        let dropped = !std::mem::take(&mut self.queue).is_empty();
-        let mut step = Step::default();
-        match (&self.prompt, &self.session_id) {
-            // The prompt's answer (stopReason "cancelled") ends the turn.
-            (Some(_), Some(sid)) => step.out.push(notification("session/cancel", json!({ "sessionId": sid }))),
-            // Nothing ran yet: what was waiting was the turn.
-            _ if dropped => step.events.push(AgentEvent::TurnEnd { ok: false, interrupted: true, text: String::new(), duration_ms: 0 }),
-            _ => {}
-        }
-        step
     }
 
     fn flush(&mut self, now: Instant) -> Step {
@@ -99,14 +72,61 @@ impl Machine {
         let id = self.id();
         let prompt = std::mem::take(&mut self.queue);
         self.prompt = Some((id, now));
+        self.watch.working(now);
         self.text.clear();
         self.last_text.clear();
         step.out.push(request(id, "session/prompt", json!({ "sessionId": sid, "prompt": prompt })));
         step
     }
+}
+
+impl Protocol for Machine {
+    /// A user message (its content blocks): out now if the agent is free, else queued.
+    fn send(&mut self, blocks: Vec<Value>) -> Step {
+        self.queue.extend(blocks);
+        self.flush(Instant::now())
+    }
+
+    /// End the running turn, keeping the conversation. Messages not yet delivered are dropped:
+    /// the user asked to stop.
+    fn interrupt(&mut self) -> Step {
+        let dropped = !std::mem::take(&mut self.queue).is_empty();
+        let mut step = Step::default();
+        match &self.prompt {
+            // The prompt's answer (stopReason "cancelled") ends the turn.
+            Some(_) => return self.cancel(Instant::now(), false),
+            // Nothing ran yet: what was waiting was the turn.
+            _ if dropped => step.events.push(AgentEvent::TurnEnd { ok: false, interrupted: true, text: String::new(), duration_ms: 0 }),
+            _ => {}
+        }
+        step
+    }
+
+    fn tick(&mut self, now: Instant) -> Step {
+        match self.watch.overdue(now) {
+            None => Step::default(),
+            Some(Overdue::Start) => Step::fatal(STOPPED),
+            // Often it's only the answer that stalled: ended this way, the conversation is kept.
+            Some(Overdue::Quiet) => self.cancel(now, true),
+            Some(Overdue::Cancel) => {
+                // Only the user's own stop was pending: no error, the turn ends as they asked.
+                let stopped_by_user = !self.watch.is_stalled() && self.queue.is_empty();
+                let mut events: Vec<AgentEvent> = self.end_text().into_iter().collect();
+                if !stopped_by_user {
+                    events.push(AgentEvent::Error(STOPPED.into()));
+                }
+                let duration_ms = self.prompt.take().map_or(0, |(_, t)| now.saturating_duration_since(t).as_millis() as u64);
+                events.push(AgentEvent::TurnEnd { ok: false, interrupted: stopped_by_user, text: String::new(), duration_ms });
+                self.queue.clear();
+                self.watch.idle();
+                Step { events, fatal: true, ..Step::default() }
+            }
+        }
+    }
 
     /// One line from the agent.
-    pub fn on_message(&mut self, msg: &Value, now: Instant) -> Step {
+    fn on_message(&mut self, msg: &Value, now: Instant) -> Step {
+        self.watch.heard(now);
         let id = msg.get("id").and_then(Value::as_u64);
         match (msg["method"].as_str(), id) {
             (Some("session/update"), None) => Step { events: self.on_update(&msg["params"]["update"]), ..Step::default() },
@@ -115,13 +135,10 @@ impl Machine {
                 Step { out: vec![response(&msg["id"], answer)], ..Step::default() }
             }
             // Anything else the agent asks of the client (files, terminals): Glide offers none.
-            (Some(_), Some(_)) => Step {
-                out: vec![json!({ "jsonrpc": "2.0", "id": msg["id"], "error": { "code": -32601, "message": "Glide doesn't offer this" } })],
-                ..Step::default()
-            },
+            (Some(_), Some(_)) => Step { out: vec![not_offered(&msg["id"])], ..Step::default() },
             (Some(_), None) => Step::default(),
             (None, Some(id)) if id == self.init_id => {
-                if let Some(e) = error_message(msg) {
+                if let Some(e) = error_message(msg, FAILED) {
                     return Step { events: vec![AgentEvent::Error(e)], fatal: true, ..Step::default() };
                 }
                 let new_id = self.id();
@@ -130,12 +147,13 @@ impl Machine {
                 Step { out: vec![request(new_id, "session/new", json!({ "cwd": self.cwd, "mcpServers": servers }))], ..Step::default() }
             }
             (None, Some(id)) if Some(id) == self.new_id => {
-                if let Some(e) = error_message(msg) {
+                if let Some(e) = error_message(msg, FAILED) {
                     return Step { events: vec![AgentEvent::Error(e)], fatal: true, ..Step::default() };
                 }
                 let r = &msg["result"];
                 let session_id = str_of(&r["sessionId"]);
                 self.session_id = Some(session_id.clone());
+                self.watch.idle();
                 let mut step = self.flush(now);
                 step.events.insert(0, AgentEvent::Ready { session_id, model: str_of(&r["models"]["currentModelId"]) });
                 step
@@ -143,7 +161,14 @@ impl Machine {
             (None, Some(id)) if self.prompt.is_some_and(|(p, _)| p == id) => {
                 let started = self.prompt.take().map_or(now, |(_, t)| t);
                 let mut events = self.end_text().into_iter().collect::<Vec<_>>();
-                events.extend(turn_end(msg, std::mem::take(&mut self.last_text), now.duration_since(started).as_millis() as u64));
+                let duration_ms = now.duration_since(started).as_millis() as u64;
+                if self.watch.is_stalled() && msg["result"]["stopReason"] != "end_turn" {
+                    events.push(AgentEvent::Error(STOPPED.into()));
+                    events.push(AgentEvent::TurnEnd { ok: false, interrupted: false, text: String::new(), duration_ms });
+                } else {
+                    events.extend(turn_end(msg, std::mem::take(&mut self.last_text), duration_ms));
+                }
+                self.watch.idle();
                 let mut step = self.flush(now);
                 events.append(&mut step.events);
                 step.events = events;
@@ -151,6 +176,13 @@ impl Machine {
             }
             _ => Step::default(),
         }
+    }
+}
+
+impl Machine {
+    fn cancel(&mut self, now: Instant, stalled: bool) -> Step {
+        self.watch.cancelling(now, stalled);
+        Step { out: vec![notification("session/cancel", json!({ "sessionId": self.session_id }))], ..Step::default() }
     }
 
     fn on_update(&mut self, u: &Value) -> Vec<AgentEvent> {
@@ -168,7 +200,12 @@ impl Machine {
                 self.text.push_str(&t);
                 vec![AgentEvent::TextDelta(t)]
             }
+            "tool_call_update" => {
+                self.watch.tool(u);
+                Vec::new()
+            }
             "tool_call" => {
+                self.watch.tool(u);
                 let id = str_of(&u["toolCallId"]);
                 let mut events: Vec<AgentEvent> = self.end_text().into_iter().collect();
                 let name = glide_tool_name(&tool_name(&id), self.mcp.as_ref().map(|m| m.name.as_str()));
@@ -190,28 +227,6 @@ impl Machine {
     }
 }
 
-fn str_of(v: &Value) -> String {
-    v.as_str().unwrap_or_default().to_string()
-}
-
-fn request(id: u64, method: &str, params: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
-}
-
-fn notification(method: &str, params: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "method": method, "params": params })
-}
-
-fn response(id: &Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-fn error_message(msg: &Value) -> Option<String> {
-    let e = msg.get("error")?;
-    let m = e["message"].as_str().unwrap_or("Gemini CLI failed").trim().to_string();
-    Some(m)
-}
-
 fn mcp_server(m: &McpEndpoint) -> Value {
     json!({
         "type": "http",
@@ -221,20 +236,8 @@ fn mcp_server(m: &McpEndpoint) -> Value {
     })
 }
 
-/// A text message as content blocks, with an optional JPEG after the words.
-pub fn user_blocks(text: &str, jpeg_base64: Option<&str>) -> Vec<Value> {
-    // Gemini CLI runs a message starting with "/" or "$" as one of its commands (some write
-    // files); a zero-width space keeps it a message.
-    let text = if text.trim_start().starts_with(['/', '$']) { format!("\u{200B}{text}") } else { text.to_string() };
-    let mut blocks = vec![json!({ "type": "text", "text": text })];
-    if let Some(data) = jpeg_base64 {
-        blocks.push(json!({ "type": "image", "mimeType": "image/jpeg", "data": data }));
-    }
-    blocks
-}
-
 fn turn_end(msg: &Value, text: String, duration_ms: u64) -> Vec<AgentEvent> {
-    if let Some(e) = error_message(msg) {
+    if let Some(e) = error_message(msg, FAILED) {
         return vec![AgentEvent::Error(e), AgentEvent::TurnEnd { ok: false, interrupted: false, text: String::new(), duration_ms }];
     }
     let reason = msg["result"]["stopReason"].as_str().unwrap_or_default();
@@ -478,5 +481,36 @@ mod tests {
         assert_eq!(glide_tool_name("mcp_glide_tell_user", Some("glide")), "mcp__glide__tell_user");
         assert_eq!(glide_tool_name("google_web_search", Some("glide")), "google_web_search");
         assert_eq!(glide_tool_name("mcp_glide_act", None), "mcp_glide_act");
+    }
+
+    #[test]
+    fn a_turn_gone_silent_is_cancelled_and_ends_with_an_error() {
+        let mut m = ready();
+        let p = m.send(user_blocks("hi", None)).out.remove(0);
+        let at = |s: u64| Instant::now() + std::time::Duration::from_secs(s);
+        assert_eq!(m.tick(at(120)), Step::default());
+        // A tool may take as long as it takes.
+        m.on_message(&update(json!({"sessionUpdate":"tool_call","toolCallId":"mcp_glide_act__1","status":"pending"})), Instant::now());
+        assert_eq!(m.tick(at(9999)), Step::default());
+        m.on_message(&update(json!({"sessionUpdate":"tool_call_update","toolCallId":"mcp_glide_act__1","status":"completed"})), Instant::now());
+        assert_eq!(m.tick(at(400)).out[0]["method"], "session/cancel");
+        let s = m.on_message(&json!({"jsonrpc":"2.0","id":p["id"],"result":{"stopReason":"cancelled"}}), at(401));
+        assert_eq!(s.events[0], AgentEvent::Error(STOPPED.into()));
+        assert!(matches!(&s.events[1], AgentEvent::TurnEnd { ok: false, interrupted: false, .. }));
+        assert_eq!(m.send(user_blocks("again", None)).out[0]["method"], "session/prompt", "the conversation is kept");
+    }
+
+    #[test]
+    fn a_stop_or_a_start_nobody_answers_ends_the_session() {
+        let at = |s: u64| Instant::now() + std::time::Duration::from_secs(s);
+        let mut m = ready();
+        m.send(user_blocks("hi", None));
+        m.interrupt();
+        let s = m.tick(at(8));
+        assert!(s.fatal);
+        assert!(matches!(&s.events[..], [AgentEvent::TurnEnd { interrupted: true, .. }]), "{:?}", s.events);
+        let (mut m, _) = Machine::new("/tmp/w", None);
+        assert_eq!(m.tick(at(5)), Step::default());
+        assert_eq!(m.tick(at(60)), Step::fatal(STOPPED));
     }
 }

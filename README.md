@@ -16,8 +16,8 @@ see every move. You can cut in at any time ("no, the other one"), take the mouse
 keep going while you do something else.
 
 It runs on a **subscription you already have**: Claude through the `claude` CLI (the default),
-ChatGPT through the `codex` CLI, or Google through the `gemini` CLI. No API key and no extra
-account. You can also bring an OpenAI or OpenRouter key, or run a model on your Mac with
+ChatGPT through the `codex` CLI, or Google through the `gemini` or `agy` (Antigravity) CLI. No
+API key and no extra account. You can also bring an OpenAI or OpenRouter key, or run a model on your Mac with
 [Ollama](https://ollama.com). Pick one in the menu bar under **Model…**. It's a native app
 written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anomalyco/rune).
 
@@ -81,6 +81,8 @@ written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anoma
   - **[Codex CLI](https://github.com/openai/codex)** signed in to your ChatGPT plan: `codex login`.
   - **[Gemini CLI](https://github.com/google-gemini/gemini-cli)**: `npm install -g @google/gemini-cli`,
     then run `gemini` once to sign in.
+  - **[Antigravity CLI](https://antigravity.google)** (`agy`) signed in to your Google account:
+    run `agy` once and sign in. Gemini and Claude models, each at low to extra-high effort.
   - **An OpenAI or OpenRouter API key**, pasted into the Model sheet. It's kept in your
     Keychain, never in Glide's settings file.
   - **[Ollama](https://ollama.com)** on this Mac: `brew install ollama`, `ollama serve`, and
@@ -88,7 +90,8 @@ written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anoma
     models are slower and much less reliable at driving apps than the hosted ones.
 
   Glide looks for each CLI in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, then on
-  your `PATH`. `GLIDE_CLAUDE_BIN`, `GLIDE_CODEX_BIN` and `GLIDE_GEMINI_BIN` point it elsewhere.
+  your `PATH`. `GLIDE_CLAUDE_BIN`, `GLIDE_CODEX_BIN`, `GLIDE_GEMINI_BIN` and `GLIDE_AGY_BIN` point it
+  elsewhere.
   Whichever you pick, the agent only gets Glide's own tools and web lookups: never a shell or
   your files.
 - To build from source: a recent stable **[Rust](https://rustup.rs)** toolchain.

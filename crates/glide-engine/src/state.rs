@@ -201,6 +201,7 @@ impl State {
     pub fn show_reply(&mut self, text: &str) {
         let id = self.next_id();
         self.reply = Some(Reply { id, text: text.trim().to_string() });
+        self.ahead.shown = self.head.is_some().then_some(id);
     }
 
     /// An arrow key went out a moment ago (a game, a list): a lone "right" is then a move.
@@ -250,6 +251,7 @@ impl State {
     pub fn take_notices(&mut self) -> Option<String> {
         let mut lines = Vec::from_iter(self.rest.take().map(|r| r.message));
         if let Some(words) = self.gate.take() {
+            self.ahead.unheard = false;
             lines.push(format!("⚠ The user said while you worked: “{words}”. Apply it before going on (see “When the user speaks while you work”)."));
         }
         lines.append(&mut self.inbox);

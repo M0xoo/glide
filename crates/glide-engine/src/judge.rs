@@ -30,6 +30,17 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 pub struct Start {
     pub said: String,
     pub go: bool,
+    /// For a thing to do: the verb of the next action, whose start says this one is over.
+    pub next: Option<String>,
+}
+
+impl Start {
+    /// A move, or a thing to do with the next one begun after it in `asked`, as it says: asked to
+    /// name it, the model no longer takes "…called Trips in" for the start of something else.
+    fn follows(&self, asked: &str) -> bool {
+        let Some(rest) = crate::headstart::after(asked, &self.said).filter(|_| !self.go) else { return self.go };
+        self.next.as_deref().is_some_and(|next| !next.trim().is_empty() && crate::headstart::after(&rest, next).is_some())
+    }
 }
 
 /// The question: what was said so far (`text`), and whether the user has gone `quiet` after it;
@@ -188,7 +199,7 @@ fn run(inner: &Weak<Inner>) {
                 if let Some(t) = &inner.trace {
                     t.voice("judge", Some(&format!("{} → {}", ask.text, text.trim())), Some(ms));
                 }
-                crate::headstart::decided(&inner, &ask, parse(&text), ms)
+                crate::headstart::decided(&inner, &ask, parse(&text).filter(|a| a.follows(&ask.text)), ms)
             }
             // A failed answer ends the session: its late events would read as the next answer.
             Err(e) => {
@@ -248,7 +259,8 @@ pub fn parse(text: &str) -> Option<Start> {
     let (from, to) = (text.find('{')?, text.rfind('}')?);
     let v: serde_json::Value = serde_json::from_str(text.get(from..=to)?).ok()?;
     let said = v.get("start")?.as_str()?.trim().to_string();
-    (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go") })
+    let next = v.get("next").and_then(|n| n.as_str()).map(str::to_string);
+    (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go"), next })
 }
 
 #[cfg(test)]
@@ -262,10 +274,20 @@ mod tests {
 
     #[test]
     fn reads_its_answers() {
-        assert_eq!(parse(r#"{"start": "Go to Gmail", "as": "go"}"#), Some(Start { said: "Go to Gmail".into(), go: true }));
-        assert_eq!(parse("```json\n{\"start\": \"Search for flights\", \"as\": \"do\"}\n```"), Some(Start { said: "Search for flights".into(), go: false }));
+        assert_eq!(parse(r#"{"start": "Go to Gmail", "as": "go"}"#), Some(Start { said: "Go to Gmail".into(), go: true, next: None }));
+        assert_eq!(parse("```json\n{\"start\": \"Search for flights\", \"as\": \"do\"}\n```"), Some(Start { said: "Search for flights".into(), go: false, next: None }));
         assert_eq!(parse(r#"{"start": null}"#), None);
         assert_eq!(parse(r#"{"start": ""}"#), None);
         assert_eq!(parse("I think so"), None);
+    }
+
+    #[test]
+    fn a_thing_to_do_needs_the_next_ones_verb_in_what_was_said() {
+        let start = |a: &str| parse(a).unwrap();
+        let folder = r#"{"start": "Make a folder called Trips", "as": "do", "next": "open"}"#;
+        assert!(start(folder).follows("Make a folder called Trips and then open"));
+        assert!(!start(folder).follows("Make a folder called Trips in"));
+        assert!(!start(r#"{"start": "Make a folder called Trips", "as": "do"}"#).follows("Make a folder called Trips in"));
+        assert!(start(r#"{"start": "Open Notes", "as": "go"}"#).follows("Open Notes"));
     }
 }

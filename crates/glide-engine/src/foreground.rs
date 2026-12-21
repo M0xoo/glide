@@ -54,7 +54,7 @@ pub fn restart(inner: &Arc<Inner>) {
 pub(crate) fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
     // Its end won't come any more, and the next session never saw what this one was given.
-    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None));
+    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head, s.ahead.unheard) = (false, false, None, None, false));
     if let Some(old) = old {
         old.session.kill();
         crate::background::drop_experts(inner);
@@ -251,6 +251,7 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         // Words the user said mid-task that arrived as the turn ended are what the agent's
         // next turn starts from: whatever it plans then has heard them.
         s.gate.reset();
+        s.ahead.unheard = false;
         // Waiting for an expert isn't the end: "finish it" still holds for the turn its answer starts.
         if !ok || s.experts.is_empty() {
             s.to_the_end = None;

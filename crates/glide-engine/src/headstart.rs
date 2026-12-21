@@ -72,8 +72,15 @@ pub struct Ahead {
     pub dropped: u64,
     /// When an action planned for less than they said was last refused.
     pub refused: Option<Instant>,
+    /// They went on, and the agent hasn't heard so yet: what it does next was planned before.
+    pub unheard: bool,
     /// An answer it wrote, shown once they're done.
     pub reply: Option<String>,
+    /// The answer on show, when it came while they were still talking: the rest of what they say
+    /// doesn't put it away.
+    pub shown: Option<u64>,
+    /// The notes that go with a head start's message, until it leaves: the next one's if it never does.
+    pub notes: Option<(u64, Vec<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -245,7 +252,7 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
         let (said, after) = still_said(&now, &ask.text, &start.said, past)?;
         // Everything up to here has been started once this is.
         let upto = if ask.base == 0 { said.clone() } else { before(&full, &after) };
-        (!takes_back(&after)).then_some((crate::judge::Start { said, go: start.go }, upto))
+        (!takes_back(&after)).then_some((crate::judge::Start { said, go: start.go, next: start.next }, upto))
     });
     // A wait, or a start that holds, is the newest answer; a start refused here outranks nothing
     // (an older answer, told the user went quiet, may still come in and hold).
@@ -268,11 +275,21 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
             h.held = false;
             s.ahead.let_go = h.id;
         }
-        Some((h.id, clear))
+        // They went on inside that part, and now it's whole: the agent gets it as it is.
+        let grown = !clear && h.what == Started::Sent && voice::word_count(&upto) > voice::word_count(&h.said);
+        let (id, had) = (h.id, h.said.clone());
+        if clear {
+            if let Some(answer) = s.ahead.reply.take() {
+                s.show_reply(&answer);
+            }
+        }
+        Some((id, clear, grown.then_some(had)))
     });
-    if let Some((id, clear)) = thinking {
+    if let Some((id, clear, grown)) = thinking {
         if clear {
             on_from(inner, id);
+        } else if let Some(had) = grown {
+            instead(inner, id, start.said, upto, &had);
         }
         return;
     }
@@ -312,7 +329,7 @@ fn before(full: &str, rest: &str) -> String {
 }
 
 /// What was said after `part`, if `text` still says it (word for word, punctuation aside).
-fn after(text: &str, part: &str) -> Option<String> {
+pub(crate) fn after(text: &str, part: &str) -> Option<String> {
     let bare = |w: &str| w.chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect::<String>().to_lowercase();
     let words: Vec<&str> = text.split_whitespace().collect();
     let want: Vec<String> = part.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
@@ -484,6 +501,35 @@ fn send(inner: &Arc<Inner>, said: String, upto: String, after: u64, ms: u64) {
     });
 }
 
+/// The agent is thinking on `had` (head start `held`), and it turns out to be `part`: that goes
+/// in its place, to be done now.
+fn instead(inner: &Arc<Inner>, held: u64, part: String, upto: String, had: &str) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 48);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let taken = inner.update(|s| {
+        let busy = s.phase.is_busy();
+        let Some(h) = s.head.as_mut().filter(|h| h.id == held && h.held && h.what == Started::Sent) else { return false };
+        (h.id, h.said, h.part, h.what, h.held) = (id, upto, part.clone(), Started::Sending, false);
+        h.parts += 1;
+        s.ahead.reply = None;
+        s.ahead.unheard = busy;
+        true
+    });
+    if !taken {
+        return;
+    }
+    if let Some(t) = &inner.trace {
+        t.voice("head", Some(&part), None);
+    }
+    let message = prompts::part_instead(&part, had);
+    let inner = inner.clone();
+    std::thread::spawn(move || {
+        let sent = route::head_to_agent(&inner, &part, &message, id);
+        settle(&inner, id, if sent { Started::Sent } else { Started::Failed });
+        on_from(&inner, id);
+    });
+}
+
 /// The user has paused after words that sound finished: the agent gets them now and thinks while
 /// Glide makes sure they're done. Nothing it wants to do runs before that ([`hold`]). They were
 /// done: it's a pause ahead, and has all of it. They go on: it gets the whole, as always, and what
@@ -573,11 +619,21 @@ pub fn held(s: &State) -> bool {
 /// on only if that request was let go. `Err` (for the agent) for anything else: they went on, and
 /// what it planned was for less than they asked; or stopped it, or the turn or session is gone.
 pub fn hold(inner: &Inner) -> Result<(), String> {
-    const WENT_ON: &str = "Not done: the user went on. Go by their whole request.";
     let Some(id) = inner.read(|s| s.head.as_ref().filter(|_| held(s)).map(|h| h.id)) else {
-        // Planned along with one just refused.
-        let late = inner.read(|s| s.ahead.refused.is_some_and(|t| t.elapsed() < REFUSED_WITH));
-        return if late { Err(WENT_ON.into()) } else { Ok(()) };
+        return inner.update(|s| {
+            // Its turn was dropped or stopped, and this was on its way.
+            if s.stopping && !s.is_paused() {
+                return Err("Not done: this was called off.".into());
+            }
+            // Planned before it heard they went on, or along with one just refused.
+            if s.ahead.unheard {
+                return Err(refuse(s));
+            }
+            if s.ahead.refused.is_some_and(|t| t.elapsed() < REFUSED_WITH) {
+                return Err(WENT_ON.into());
+            }
+            Ok(())
+        });
     };
     let started = Instant::now();
     while inner.read(|s| held(s) && s.head.as_ref().is_some_and(|h| h.id == id) && !s.is_paused()) {
@@ -599,15 +655,28 @@ pub fn hold(inner: &Inner) -> Result<(), String> {
         if s.ahead.let_go == id {
             return Ok(());
         }
-        s.ahead.refused = Some(Instant::now());
-        // The words are in this answer: the action it plans next has heard them.
-        Err(s.gate.take().map_or_else(|| WENT_ON.into(), |words| format!("Not done: the user went on: “{words}”. Go by their whole request.")))
+        Err(refuse(s))
     })
 }
 
-/// Whether head start `id` was thinking on a turn that was dropped.
-pub(crate) fn dropped(s: &State, id: u64) -> bool {
-    s.ahead.dropped == id
+const WENT_ON: &str = "Not done: the user went on. Go by their whole request.";
+
+/// The words are in this answer: the action the agent plans next has heard them.
+fn refuse(s: &mut State) -> String {
+    s.ahead.refused = Some(Instant::now());
+    s.ahead.unheard = false;
+    s.gate.take().map_or_else(|| WENT_ON.into(), |words| format!("Not done: the user went on: “{words}”. Go by their whole request."))
+}
+
+/// Head start `id`'s message is about to leave: not if it was thinking on a turn that was dropped.
+pub(crate) fn leaves(s: &mut State, id: u64) -> bool {
+    if s.ahead.dropped == id {
+        return false;
+    }
+    if s.ahead.notes.as_ref().is_some_and(|(of, _)| *of == id) {
+        s.ahead.notes = None;
+    }
+    true
 }
 
 /// The same words, whatever the punctuation, case and hesitations.
@@ -651,6 +720,12 @@ pub fn over(inner: &Inner) {
         if held(s) {
             s.ahead.dropped = s.head.as_ref().map_or(0, |h| h.id);
             s.ahead.reply = None;
+            // Still waiting to leave, it won't: what went with it goes with what's said next.
+            if let Some((_, notes)) = s.ahead.notes.take() {
+                s.inbox.splice(0..0, notes);
+            }
+            // Nothing it still says or leaves undone is for anyone.
+            (s.to_the_end, s.quiet_turn) = (None, false);
             if s.phase.is_busy() {
                 s.phase = Phase::Idle;
                 // On already: its end is its own, not that of whatever is asked next.
@@ -659,6 +734,7 @@ pub fn over(inner: &Inner) {
             }
         }
         s.head = None;
+        s.ahead.shown = None;
         s.ahead_tried.clear();
         s.head_tried.clear();
         s.head_asked.clear();
@@ -722,10 +798,10 @@ mod tests {
             for i in 1..w.len() {
                 if matches!(low(w[i]).as_str(), "and" | "then") && w.get(i + 1).is_some_and(|n| NEXT.contains(&low(n).as_str())) {
                     let said = w[..i].join(" ").trim_end_matches(',').to_string();
-                    return Some(crate::judge::Start { go: go(&said), said });
+                    return Some(crate::judge::Start { go: go(&said), said, next: None });
                 }
             }
-            (a.quiet && w.len() <= 3 && go(&a.text)).then(|| crate::judge::Start { said: a.text.clone(), go: true })
+            (a.quiet && w.len() <= 3 && go(&a.text)).then(|| crate::judge::Start { said: a.text.clone(), go: true, next: None })
         }));
     }
 
@@ -1007,10 +1083,10 @@ mod tests {
     fn the_judges_words_must_still_be_heard_and_not_taken_back() {
         let (inner, session) = listening();
         inner.update(|s| s.transcript.guess("Go to Gmail, no, Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 500);
         inner.update(|s| s.transcript = Default::default());
         inner.update(|s| s.transcript.guess("Go to Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 500);
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
     }
 
@@ -1207,7 +1283,7 @@ mod tests {
         over(&inner);
         inner.update(|s| s.transcript.guess("Delete the old files only in Downloads"));
         // The judge's answer about turn N lands now (slow answer, or asked after a rotation).
-        decided(&inner, &crate::judge::Ask { text: "Delete the old files and then empty".into(), quiet: false, turn: turn_n, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Delete the old files".into(), go: false }), 2500);
+        decided(&inner, &crate::judge::Ask { text: "Delete the old files and then empty".into(), quiet: false, turn: turn_n, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Delete the old files".into(), go: false, next: None }), 2500);
         ready(&inner);
         let got = sent(&inner, &session);
         assert!(got.is_empty() && inner.read(|s| s.head.is_none()), "turn N's answer started turn N+1: {got:?}");
@@ -1220,7 +1296,7 @@ mod tests {
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq, base: 0 };
         decided(&inner, &ask("launch Mail and Messages", 9), None, 500);
-        decided(&inner, &ask("launch Mail and", 8), Some(crate::judge::Start { said: "launch Mail".into(), go: true }), 900);
+        decided(&inner, &ask("launch Mail and", 8), Some(crate::judge::Start { said: "launch Mail".into(), go: true, next: None }), 900);
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
     }
 
@@ -1245,9 +1321,9 @@ mod tests {
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq, base: 0 };
         // The Final's question (newer, not quiet) is answered first: the judge goes by the full stop.
-        decided(&inner, &ask("Go to Gmail.", false, 21), Some(crate::judge::Start { said: "Go to Gmail.".into(), go: true }), 500);
+        decided(&inner, &ask("Go to Gmail.", false, 21), Some(crate::judge::Start { said: "Go to Gmail.".into(), go: true, next: None }), 500);
         // The quiet question (older) comes in after it.
-        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 600);
+        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 600);
         // (Alone, or in the other order, the quiet answer starts it.)
         assert!(inner.read(|s| s.head.is_some()), "the quiet answer was passed over for a refused newer one");
     }
@@ -1277,9 +1353,9 @@ mod tests {
         inner.update(|s| s.transcript.guess("Go to Gmail"));
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq, base: 0 };
-        decided(&inner, &ask("Go to Figma", false, 21), Some(crate::judge::Start { said: "Go to Figma".into(), go: true }), 500);
+        decided(&inner, &ask("Go to Figma", false, 21), Some(crate::judge::Start { said: "Go to Figma".into(), go: true, next: None }), 500);
         assert!(inner.read(|s| s.head.is_none()), "refused: not what is said");
-        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 600);
+        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 600);
         assert!(inner.read(|s| s.head.is_some()), "the older quiet answer was passed over");
     }
 
@@ -1387,7 +1463,7 @@ mod tests {
         assert!(inner.read(held));
         let turn = inner.read(|s| s.head_turn);
         let ask = crate::judge::Ask { text: "Go to my Gmail".into(), quiet: true, turn, seq: 99, base: 0 };
-        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to my Gmail".into(), go: true }), 500);
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to my Gmail".into(), go: true, next: None }), 500);
         assert!(inner.read(under_way));
         assert_eq!(hold(&inner), Ok(()));
         turn_over(&inner);
@@ -1417,7 +1493,7 @@ mod tests {
         inner.update(|s| s.transcript.guess("Make a folder called Invoices 2026"));
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq, base: 0 };
-        let start = |said: &str| Some(crate::judge::Start { said: said.into(), go: false });
+        let start = |said: &str| Some(crate::judge::Start { said: said.into(), go: false, next: None });
         decided(&inner, &ask("Make a folder called Invoices", 21), start("Make a folder called Invoices"), 500);
         assert!(inner.read(|s| s.head.is_none()));
         inner.update(|s| s.transcript.guess("Make a folder called Invoices 2026 and open"));
@@ -1487,7 +1563,7 @@ mod tests {
         let turn = inner.read(|s| s.head_turn);
         inner.update(|s| s.transcript.guess("Go to Gmail and go to Gmail and open"));
         let ask = crate::judge::Ask { text: "Go to Gmail and open".into(), quiet: false, turn, seq: u64::MAX, base: 0 };
-        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 500);
         ready(&inner);
         assert!(sent(&inner, &session).len() == 1 && inner.read(|s| s.rest.is_none()));
     }
@@ -1660,5 +1736,86 @@ mod tests {
         pause_after(&inner, NOTE);
         assert!(held_until(&inner, || route::submit(&inner, "stop")).is_err());
         assert!(inner.read(State::is_paused));
+    }
+
+    #[test]
+    fn an_answer_kept_back_shows_once_its_part_is_cleared() {
+        let (inner, session) = listening();
+        pause_after(&inner, "Work out five plus ninety");
+        sent(&inner, &session);
+        plain_answer(&inner, "**95**");
+        hear(&inner, "Work out five plus ninety then open TextEdit");
+        assert!(inner.read(|s| s.head.as_ref().is_some_and(|h| !h.held)), "cleared by the judge");
+        inner.update(|s| s.transcript.guess("Work out five plus ninety then open TextEdit please"));
+        turn_over(&inner);
+        let last = sent(&inner, &session).pop().unwrap();
+        assert!(inner.read(|s| s.reply.is_some()) || !last.contains("don't do that again"), "never shown, and told not to do it again: {last}");
+    }
+
+    #[test]
+    fn a_call_that_comes_after_they_went_on_is_refused_too() {
+        use glide_mcp::ToolHandler;
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        inner.update(|s| s.transcript.guess("Make a note about the offsite in Lisbon"));
+        turn_over(&inner);
+        // Still writing the call as they finished: it arrives now, planned for the half.
+        let out = crate::tools::Tools::new(inner.clone()).call("tell_user", &serde_json::json!({ "text": "Noted the offsite." }));
+        assert!(out.is_error && inner.read(|s| s.reply.is_none()), "spoke for the half: {}", out.first_text());
+    }
+
+    #[test]
+    fn a_call_that_comes_after_the_turn_was_dropped_is_refused() {
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        over(&inner);
+        assert!(inner.read(|s| s.stopping), "interrupted, its end not in yet");
+        assert!(hold(&inner).is_err(), "a call already on its way acts for a dropped turn");
+    }
+
+    #[test]
+    fn a_dropped_turns_answer_is_not_shown() {
+        let (inner, session) = listening();
+        pause_after(&inner, "How much is five plus ninety");
+        sent(&inner, &session);
+        over(&inner);
+        // It was done just before the interrupt got there.
+        plain_answer(&inner, "**95**");
+        assert!(inner.read(|s| s.reply.is_none()));
+    }
+
+    #[test]
+    fn a_dropped_turn_is_not_kept_going() {
+        let (inner, session) = listening();
+        pause_after(&inner, "Reply to every email until it's done");
+        sent(&inner, &session);
+        over(&inner);
+        assert_eq!((sent(&inner, &session).len(), inner.read(|s| s.to_the_end.is_some())), (1, false));
+        plain_answer(&inner, "Three of five done.");
+        let got = sent(&inner, &session);
+        assert!(!got.iter().any(|m| m == prompts::KEEP_GOING), "{got:?}");
+    }
+
+    #[test]
+    fn notes_that_went_with_an_unsent_message_are_kept() {
+        let (inner, session) = listening();
+        inner.update(|s| s.inbox.push(prompts::opened_for_user("open Notes", "Notes")));
+        inner.queue_send(|| std::thread::sleep(Duration::from_millis(200)));
+        pause_after(&inner, NOTE);
+        over(&inner);
+        route::submit(&inner, "What's the weather in Paris");
+        let got = sent(&inner, &session);
+        assert!(got.len() == 1 && got[0].contains("Glide opened Notes"), "{got:?}");
+    }
+
+    #[test]
+    fn after_a_pause_inside_a_part_it_still_starts_once_the_next_begins() {
+        let (inner, session) = listening();
+        pause_after(&inner, "Make a folder called Trips");
+        assert_eq!(sent(&inner, &session).len(), 1);
+        hear(&inner, "Make a folder called Trips in my Documents then open");
+        assert!(inner.read(under_way), "nothing starts for the rest of the turn");
     }
 }

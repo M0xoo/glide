@@ -68,8 +68,10 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     // and the text goes to the agent as new instructions.
     let answered = inner.update(|s| {
         s.feed.push(FeedKind::User, text);
-        // The user has moved on: the last answer makes way.
-        s.reply = None;
+        // The user has moved on: the last answer makes way, unless it's about this request.
+        if s.ahead.shown.take().is_none_or(|id| s.reply.as_ref().is_some_and(|r| r.id != id)) {
+            s.reply = None;
+        }
         match s.review.as_ref().map(|r| &r.review.kind) {
             Some(ReviewKind::Ask { .. }) => {
                 s.close_review(Verdict::Answer(with_also(text.into(), &also)));
@@ -142,6 +144,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             return;
         }
         if h.held {
+            inner.update(|s| s.ahead.unheard = s.phase.is_busy());
             to_agent_as(inner, text, &prompts::went_on(text, &h.said, h.done.as_deref()), was, also);
             inner.update(|s| s.head = None);
             return;
@@ -351,6 +354,9 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
             s.gate.reset();
             s.phase = Phase::Thinking;
             let mut notes = std::mem::take(&mut s.inbox);
+            if let Some(id) = head {
+                s.ahead.notes = Some((id, notes.clone()));
+            }
             notes.extend(front.as_ref().map(|(app, window)| prompts::in_front(app, window.as_deref())));
             Outgoing::Request(with_also(with_notes(notes, text), &also))
         }
@@ -481,7 +487,7 @@ fn send_with_screen(
         let text = message(screen_within(&reader, SCREEN_BUDGET, pick.map(|(p, _)| p)));
         let picture = picture.and_then(|rx| rx.recv().ok().flatten());
         // Thought ahead on a turn that was dropped while this waited here.
-        if head.is_some_and(|id| reader.read(|s| crate::headstart::dropped(s, id))) {
+        if head.is_some_and(|id| !reader.update(|s| crate::headstart::leaves(s, id))) {
             return;
         }
         send_picked(&session_for_user(&reader, session), text, pick, picture);

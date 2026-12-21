@@ -64,7 +64,7 @@ Before (0.11.0: one start a turn, moves once gone past) against after. Times fro
 |---|---|---|
 | "Open Calculator and work out…" (4.5 s said): Calculator open | 2.75 s | 2.2–2.5 s |
 | …the request with the agent | 5.84 s | 5.05 s (thinking; it acts once they're done) |
-| "Make a new folder called Trips… and then open…" (6.4 s said): first part with the agent | 5.20 s | 4.24 s |
+| "Make a new folder called Trips… and then open…" (6.4 s said): first part with the agent | 5.20 s | 4.7 s |
 
 **Simulated Mac** (real agent; median of 3 runs each; first action visible / done):
 

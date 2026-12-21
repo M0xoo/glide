@@ -577,6 +577,28 @@ fn spoken_go_to_a_site_then_read() {
     });
 }
 
+/// Nothing in it can start before its end: the agent thinks in the pause that ends the turn.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_one_thing_to_do() {
+    let made = |r: &Run| r.desk.files().is_folder("~/Documents/Invoices 2026");
+    spoken_until("say-do-only", SimDesktop::default(), None, "Make a new folder called Invoices 2026 in my Documents folder", Some(&made), |r| {
+        let made = r.desk.files().is_folder("~/Documents/Invoices 2026");
+        (made, json!({ "made": made }))
+    });
+}
+
+/// A pause after words that sound finished, and then more: nothing is done on the first half.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_a_pause_that_was_not_the_end() {
+    spoken("say-went-on", SimDesktop::default(), "Make a new folder called Trips … in my Documents folder please", None, |r| {
+        let files = r.desk.files();
+        let (right, wrong) = (files.is_folder("~/Documents/Trips"), files.is_folder("~/Desktop/Trips"));
+        (right && !wrong, json!({ "right": right, "wrong": wrong }))
+    });
+}
+
 #[test]
 #[ignore = "uses the real agent (your Claude subscription)"]
 fn spoken_do_then_more() {

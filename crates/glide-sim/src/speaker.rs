@@ -13,6 +13,9 @@ const PACE: f64 = 2.6;
 const PARTIAL: Duration = Duration::from_millis(900);
 /// A word shows up this long after it's said, at the soonest.
 const LAG: Duration = Duration::from_millis(300);
+/// The quicker recognizer: how often it reports, and how long after a word is said it has it.
+const EARLY: Duration = Duration::from_millis(240);
+const EARLY_LAG: Duration = Duration::from_millis(400);
 /// From the cut to the settled text.
 const FINAL: Duration = Duration::from_millis(120);
 
@@ -53,6 +56,7 @@ impl Speaker {
             }
         }
         let (mut reported, mut last) = (0, Duration::ZERO);
+        let (mut early, mut early_at) = (0, Duration::ZERO);
         loop {
             let now = start.elapsed();
             // Loud while a word is being said, quiet in a pause.
@@ -62,6 +66,12 @@ impl Speaker {
             if out > reported && (now - last >= PARTIAL || out == said.len()) {
                 (reported, last) = (out, now);
                 self.hear(&said[..out]);
+            }
+            let out = said.iter().filter(|(end, _)| *end + EARLY_LAG <= now).count();
+            if out > early && now - early_at >= EARLY {
+                (early, early_at) = (out, now);
+                let u = self.turn.lock().unwrap().u;
+                self.send(VoiceEvent::Early { u, text: said[..out].iter().map(|s| s.1).collect::<Vec<_>>().join(" ") });
             }
             if now >= at {
                 break;

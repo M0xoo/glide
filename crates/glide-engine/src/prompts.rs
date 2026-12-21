@@ -184,6 +184,12 @@ pub fn whole_request(whole: &str, part: &str) -> String {
     format!("{whole}\n\n(Their whole request. You already have its first part, “{part}”: don't do that again, go on with the rest. If these words say it differently, go by these.)")
 }
 
+/// The whole of a request the agent got at a pause, before the user went on: none of what it
+/// planned has run.
+pub fn went_on(whole: &str, had: &str) -> String {
+    format!("{whole}\n\n(Their whole request, in place of “{had}”, which you got while they were still talking. None of the actions you planned for that have run. Go by these words.)")
+}
+
 /// An app Glide opened, on the first words of what the user then went on to say (`heard`), while the user was still saying the request that comes with this.
 pub fn opened_as_they_spoke(app: &str, heard: &str) -> String {
     format!("[Meanwhile] Glide opened {app} as soon as it heard “{heard}”, while they were still saying this. Go by their whole request: {app} may be all that part needed, or not what they meant.")

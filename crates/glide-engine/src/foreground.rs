@@ -223,7 +223,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
                 // The first part went to the session that's gone: the next gets the whole.
-                if crate::headstart::under_way(s) {
+                if crate::headstart::given(s) {
                     s.head = None;
                 }
                 // Stopped, and now idle: there's no "continue" to wait for, and the user's stop

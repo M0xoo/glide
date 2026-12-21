@@ -32,6 +32,9 @@ pub enum VoiceEvent {
     Level(f32),
     /// Who heard the final words that follow, when it isn't simply Apple (for the log).
     Source(String),
+    /// All said so far in utterance `u`, as the quicker, rougher recognizer hears it: up to 0.8 s
+    /// before the same words come as `Partial`. Only for what may start early.
+    Early { u: u64, text: String },
     /// Volatile words of utterance `u`: replace the previous guess.
     Partial { u: u64, text: String, loudness: Option<Loudness> },
     /// Settled words of utterance `u`: append them. `loudness` is `None` when the recognizer
@@ -93,6 +96,7 @@ pub fn parse(line: &str) -> Option<VoiceEvent> {
         "listening" => VoiceEvent::Listening { u },
         "level" => VoiceEvent::Level(v["rms"].as_f64()? as f32),
         "partial" => VoiceEvent::Partial { u, text: text("text"), loudness: loudness() },
+        "early" => VoiceEvent::Early { u, text: text("text") },
         "final" => VoiceEvent::Final {
             u,
             text: text("text"),

@@ -58,6 +58,9 @@ pub struct State {
     /// the mic already takes the next.
     pub closing: Transcript,
     pub talk: Talk,
+    /// All said so far in an utterance, as the quicker recognizer hears it: only the head start
+    /// goes by it ([`glide_voice::VoiceEvent::Early`]).
+    pub early: (u64, String),
     /// What Glide started on of the turn being said ([`crate::headstart`]).
     pub head: Option<crate::headstart::Head>,
     /// The whole of a request the agent is still on the first part of: it goes with its next tool
@@ -65,6 +68,8 @@ pub struct State {
     pub rest: Option<Rest>,
     /// The words last looked at for a head start in a pause.
     pub head_tried: String,
+    /// …and those last given to the agent to think on in one.
+    pub ahead_tried: String,
     /// For the voice log: what the head start did this turn (or why it didn't), and when (engine ms).
     pub head_log: Option<(String, u64)>,
     /// The words the judge was last asked about, and how many times it was asked this turn.

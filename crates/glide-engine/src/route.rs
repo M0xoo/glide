@@ -25,7 +25,7 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     // "No, I said Figma": learned before anything else, so the next utterance has it.
     let learned = crate::learning::learn_from(inner, text);
     // With an expert at work there's something to stop, though the agent itself is idle.
-    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() || !s.experts.is_empty() });
+    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() && !crate::headstart::held(s) || !s.experts.is_empty() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
         Command::Resume => {
@@ -97,7 +97,10 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         if !s.phase.is_busy() {
             s.rest = None;
         }
-        let head = s.head.take();
+        // Thinking on this with its actions held: they're let go only once it has these words, or
+        // has them already.
+        let went_on = crate::headstart::held(s) && s.head.as_ref().is_some_and(|h| !crate::headstart::same_words(&h.said, text));
+        let head = if went_on { s.head.clone() } else { s.head.take() };
         // An app still opening for this request is Glide's own doing, not a task the words
         // interrupt; its worker leaves the phase alone from here.
         if matches!(head, Some(crate::headstart::Head { what: Started::Opening(_), .. })) && s.phase == Phase::Acting {
@@ -109,6 +112,25 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         return;
     }
     let was = inner.read(|s| s.phase.clone());
+    if let Some(h) = head.as_ref().filter(|h| h.what == Started::Sent) {
+        // It has every word of this: nothing to add but the recognizer's other readings.
+        if crate::headstart::same_words(&h.said, text) {
+            inner.update(|s| {
+                s.requests.push(text.to_string());
+                let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
+                s.requests.drain(..old);
+                if s.phase.is_busy() {
+                    s.inbox.extend(also.filter(|a| !a.is_empty()));
+                }
+            });
+            return;
+        }
+        if h.held {
+            to_agent_as(inner, text, &prompts::went_on(text, &h.said), was, also);
+            inner.update(|s| s.head = None);
+            return;
+        }
+    }
     match head.as_ref().map(|h| (&h.what, &h.said)) {
         // The agent has the start of this: now the whole of it.
         // Still on its way (typed before it went): it won't go now, and this goes as it is.

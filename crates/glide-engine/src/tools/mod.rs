@@ -25,6 +25,9 @@ use std::sync::Arc;
 /// Tools that only look or take notes: a turn of these alone has shown the user nothing.
 const QUIET: [&str; 4] = ["observe", "screenshot", "plan", "remember"];
 
+/// Tools that change nothing and tell the user nothing.
+const LOOKS: &[&str] = &["observe", "screenshot", "watch_frames"];
+
 pub struct Tools {
     inner: Arc<Inner>,
 }
@@ -46,6 +49,12 @@ impl ToolHandler for Tools {
 
     fn call(&self, name: &str, args: &Value) -> ToolOutput {
         let inner = &self.inner;
+        // Thinking ahead of the end of what the user says: only looking goes on before it.
+        if !LOOKS.contains(&name) {
+            if let Err(why) = crate::headstart::hold(inner) {
+                return ToolOutput::error(why);
+            }
+        }
         let started = std::time::Instant::now();
         let out = match name {
             "observe" => desk::observe(inner, args),

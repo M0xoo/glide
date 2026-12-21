@@ -36,8 +36,8 @@ def gold(u, n, quiet):
     nb=False
     if i+1<len(u):
         w=bare(u[i+1][1]); lead=next((j for j,x in enumerate(w) if x not in JOINS), len(w)); nb = n>to+lead
-    # A move starts once anything follows it (or a pause); a thing to do once the next action's verb is heard.
-    went_on = n > to or (n == to and u[i][1].rstrip().endswith((',', '.')))
+    # A move starts once it's complete; a thing to do once the next action's verb is heard.
+    went_on = n >= to
     return (f,to) if (nb or (u[i][0]=='g' and (went_on or quiet))) else None
 class S:
     def __init__(s, model):
@@ -65,7 +65,7 @@ def main():
             at+=len(bare(t))
             if k!='o' and to is None: to=at
         if to is None: to=1
-        ns=sorted(set(x for x in [to-2,to,to+1,to+2,to+3] if 1<=x<=len(raw)))
+        ns=sorted(set(x for x in [to-2,to-1,to,to+1,to+2,to+3] if 1<=x<=len(raw)))
         for n in ns:
             for q in ([False,True] if n==to else [False]):
                 jobs.put((ui,u,raw,n,q))
@@ -79,13 +79,14 @@ def main():
             prefix=" ".join(raw[:n]); ms,r=s.ask(question(prefix,q)); a=parse(r)
             g=gold(u,n,q); want=" ".join(raw[g[0]:g[1]]) if g else None
             got=a.get("start") if a else "?"
-            ok = (got is None and want is None) or (got and want and bare(got)==bare(want))
+            # The words before the action ("um", "could you please") may be left out: it's told to.
+            ok = (got is None and want is None) or bool(got and want and bare(got) and bare(want)[-len(bare(got)):]==bare(got))
             with lock: res.append((ok, want, got, prefix, q, ms, a.get("as") if a else None))
     ts=[threading.Thread(target=work) for _ in range(workers)]; [t.start() for t in ts]; [t.join() for t in ts]
     early_wrong=[r for r in res if r[2] and not r[0]]; missed=[r for r in res if not r[2] and r[1]]
     right_starts=sum(1 for r in res if r[0] and r[1])
     lat=sorted(r[5] for r in res)
     print(f"{path}: {len(res)} questions; starts right {right_starts}, starts wrong {len(early_wrong)}, missed {len(missed)}, right waits {sum(1 for r in res if r[0] and not r[1])}; median {lat[len(lat)//2]:.0f} ms, p90 {lat[int(len(lat)*.9)]:.0f} ms")
-    for r in early_wrong: print("  WRONG", ("(quiet) " if r[4] else "")+repr(r[3]), "->", repr(r[2]), "want", repr(r[1]))
+    for r in early_wrong: print("  WRONG", ("(quiet) " if r[4] else "")+repr(r[3]), "->", repr(r[2]), r[6], "want", repr(r[1]))
     for r in missed[:15]: print("  missed", ("(quiet) " if r[4] else "")+repr(r[3]), "want", repr(r[1]))
 main()

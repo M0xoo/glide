@@ -146,7 +146,7 @@ impl GlideApp {
         ];
         all.extend(env.iter().map(|(k, v)| (k.to_string(), v.clone())));
         // Cases run one at a time; what one case set mustn't leak into the next.
-        for k in ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR", "GLIDE_VOICE_INJECT_SOLO", "GLIDE_VOICE_AEC", "GLIDE_VOICE", "GLIDE_NAMES_AFTER_MS"] {
+        for k in ["GLIDE_VOICE_INJECT", "GLIDE_VOICE_INJECT_DIR", "GLIDE_VOICE_INJECT_SOLO", "GLIDE_VOICE_AEC", "GLIDE_VOICE", "GLIDE_NAMES_AFTER_MS", "GLIDE_HEAD_START"] {
             std::env::remove_var(k);
         }
         for (k, v) in &all {

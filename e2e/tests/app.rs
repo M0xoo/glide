@@ -91,7 +91,8 @@ fn a_softly_said_ending_reaches_the_agent() {
     // People's voices drop at the end of a sentence. Those words are the user's, not a voice
     // from across the room: all of them go to the agent, in one request.
     let (clip, said_end) = glide_e2e::fixtures::soft_ending_request();
-    let g = GlideApp::launch("soft-ending", &[("GLIDE_VOICE_INJECT", format!("{}@1.0", clip.display())), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
+    // What is heard, whole: the stand-in agent never ends a turn, so a head start would keep the rest.
+    let g = GlideApp::launch("soft-ending", &[("GLIDE_HEAD_START", "0".into()), ("GLIDE_VOICE_INJECT", format!("{}@1.0", clip.display())), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
     let done = wait_for(Duration::from_secs(40), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
     assert!(done.is_some(), "the recording never finished playing");
     wait_for(Duration::from_secs(10), || (!g.requests().is_empty()).then_some(()));
@@ -274,7 +275,8 @@ fn a_correction_teaches_glide_the_word() {
     let inbox = std::env::temp_dir().join(format!("glide-learn-say-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&inbox);
     std::fs::create_dir_all(&inbox).unwrap();
-    let g = GlideApp::launch("learn", &[("GLIDE_VOICE_INJECT_DIR", inbox.display().to_string()), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
+    // What is heard, whole: the stand-in agent never ends a turn, so a head start would keep the rest.
+    let g = GlideApp::launch("learn", &[("GLIDE_HEAD_START", "0".into()), ("GLIDE_VOICE_INJECT_DIR", inbox.display().to_string()), ("GLIDE_VOICE_INJECT_SOLO", "1".into())]);
     for (i, clip) in clips.iter().enumerate() {
         std::fs::copy(clip, inbox.join(format!("{i}.aiff"))).unwrap();
         let got = wait_for(Duration::from_secs(20), || (g.requests().len() > i).then_some(()));

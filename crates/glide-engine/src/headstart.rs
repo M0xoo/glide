@@ -6,7 +6,11 @@
 //!
 //! - **opens an installed app** itself, when that's all the move is and Glide is free;
 //! - otherwise gives the agent that part: as a new request, or mid-task as words said while it
-//!   works.
+//!   works;
+//! - and asks about the words after it, so each part starts as it's said.
+//!
+//! What's left at the end has nothing after it: in the pause that may end the turn, the agent gets
+//! it to think on, its actions held until the turn is over ([`think_ahead`]).
 //!
 //! One rule stands over the model: nothing starts once what follows takes it back ("open Safari,
 //! no, Chrome").

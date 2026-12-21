@@ -65,5 +65,6 @@ to the agent).
 
 ## Open
 
-- Partial results arrive about once a second, so the first live word shows ~0.9 s after speech starts.
+- SpeechTranscriber's partial results arrive every 960 ms. What may start early goes by a second,
+  quicker recognizer (docs/chunking.md); the words shown in the panel still come from the first.
 - One real recording may have lost its first word ("Open"): watch for clipped starts.

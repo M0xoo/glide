@@ -6,19 +6,34 @@ first action.
 
 ## How
 
-On every new partial transcript, Glide asks a small LLM, the agent provider's fastest model
-(Haiku with Claude), one question: can the first action in what's been said so far start now?
-It answers with the action's exact words and whether it only goes somewhere ("go") or does
-something ("do"), or says to wait (`crates/glide-engine/src/judge.rs`, its instructions in
-`judge.txt`).
+**Hearing it sooner.** Apple's SpeechTranscriber, which has the last word on what was said, reports
+new words only once every 960 ms. So Glide's helper runs Apple's dictation recognizer beside it, on
+the same audio (`EarlyEar` in `crates/glide-voice/helper/main.swift`): new words about every 240 ms,
+0.5–0.8 s sooner. They're rougher, so they only decide what may start. It's used only if its model
+is already on the Mac (never a download); `GLIDE_VOICE_EARLY=0` turns it off.
 
-- **A move** ("open Calculator", "go to my Gmail") starts once it's complete and the user has
-  gone past it: "and", "then", a comma, a full stop, or a pause. It's harmless, and the whole
-  request still follows.
+**Deciding.** Each time words come in, Glide asks a small LLM, the agent provider's fastest model
+(Haiku with Claude), one question: can the first action in them start now? It answers with the
+action's exact words and whether it only goes somewhere ("go") or does something ("do"), or says to
+wait (`crates/glide-engine/src/judge.rs`, its instructions in `judge.txt`).
+
+- **A move** ("open Calculator", "go to my Gmail") starts as soon as it's complete. It's harmless,
+  and the whole request still follows. A name that may go on ("go to chess", chess.com?) waits.
 - **A thing to do** ("make a folder called Trips", "search for flights to Lisbon") starts only
-  once the user has begun the next action, its verb heard.
+  once the user has begun the next action. Glide checks there were words after it in what the model
+  saw: now and then it takes "a folder called Invoices" as over just before "2026".
 - **Anything that may still go on waits**: a name ("the folder named Draft and Send"), words to
   write or say ("reply saying…"), chatter, or something unclear.
+
+**One part after another.** Once a part has started, the model is asked about the words after it,
+so each part starts as it's said, not only the first (up to 6 a turn). An agent still on the part
+before gets the next with its next tool result.
+
+**Thinking in the pause.** The last thing said has nothing after it, and a turn ends only after a
+pause (1–1.7 s, learned from the user). 350 ms into a pause after words that sound finished, the
+agent gets the whole request and starts thinking, but whatever it wants to do, except look, waits
+until the turn has ended (`headstart::hold`). They were done: it's most of a step ahead. They go
+on: what it planned is refused and it gets the whole.
 
 Glide then opens an installed app itself, when that's all the move is and Glide is free.
 Otherwise the agent gets that part: as a new request, or, while it works on something, as words
@@ -30,14 +45,48 @@ Safari, no, Chrome", "wait", "actually", "I mean"). The whole request always goe
 nothing is lost and nothing is sent half-said.
 
 The model's words must still be what's being said when its answer comes back (the recognizer
-fixes words as it goes: "calculatorcul" becomes "calculator"). Two sessions are kept warm, each
+fixes words as it goes: "calculatorcul" becomes "calculator"). Three sessions are kept warm, each
 primed with a throwaway question, so a new partial never waits behind the answer to an older one.
 A warm answer takes about half a second.
 
 `GLIDE_HEAD_START=0` turns it off. The voice log (`voice-log.jsonl`) records, for each request,
 what started early, how long the model took to decide, and how many times it was asked.
 
-## Measured (2026-12-21)
+## Measured: live (2026-12-21)
+
+Before (0.11.0: one start a turn, moves once gone past) against after. Times from the first word.
+
+**Apple's recognizer on recorded speech** (`scripts/e2e.sh quiet`, side by side, median of 3 or more):
+
+| case | before | after |
+|---|---|---|
+| "Open Calculator and work out…" (4.5 s said): Calculator open | 2.75 s | 2.24 s |
+| …the request with the agent | 5.84 s | 5.05 s (thinking; it acts once they're done) |
+| "Make a new folder called Trips… and then open…" (6.4 s said): first part with the agent | 5.20 s | 4.24 s |
+
+**Simulated Mac** (real agent; 2 runs before, 1 after on the final version; first action visible / done):
+
+| case | before | after |
+|---|---|---|
+| "Open Calculator and then make a new folder… and then open TextEdit and write… and then tell me…" (12.3 s said): folder and TextEdit both up | 18.9 s / 26.0 s | 9.8 s / 15.9 s |
+| "Make a new folder called Invoices 2026 in my Documents folder" (nothing after it) | 8.0 s / 9.3 s | 6.9 s / 8.2 s |
+| "Open TextEdit and write…" | 2.4 s / 9.1 s | 1.7 s / 7.9 s |
+| "Go to my Gmail and open the email from Sarah…" | 4.2 s / 13.0 s | 3.5 s / 11.0 s |
+| "Open Calculator, no, sorry, open TextEdit…" | 5.1 s / 9.4 s | 4.1 s / 8.8 s |
+| "Open Calculator." | 1.7 s / 2.4 s | 1.7 s / 2.4 s |
+
+**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 634
+starts right, 40 missed, 17 wrong, none of them a thing to do: moves begun a word early ("go to
+the Gmail drafts", then "folder"), corrections it read right that the labels don't have, and one
+answer that wasn't JSON.
+
+**Cost.** The second recognizer takes about 0.05 of a core while listening to speech. The third
+judge session is one more `claude` process (~150 MB). More questions are asked a turn.
+
+A move can start before a change of mind is heard: "Open Calculator, no…" may show Calculator
+first. The agent still gets the whole request.
+
+## Measured: rules against the model (2026-12-21)
 
 The rules version (a trained linear chunker plus hand-written conditions, idle only, moves only)
 against the model version, on the same cases.

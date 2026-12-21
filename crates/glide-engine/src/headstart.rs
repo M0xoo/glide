@@ -36,6 +36,8 @@ pub struct Head {
     /// It's all they've said, given to the agent in a pause that may not be the end: it thinks,
     /// and what it wants to do waits for the turn's end ([`think_ahead`], [`hold`]).
     pub held: bool,
+    /// Held: the first part of it the agent had, and has done.
+    pub done: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +167,12 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
     let now = so_far(inner);
     let wait = answer.is_none();
     let start = answer.and_then(|start| {
-        // A move is harmless: it starts as soon as the judge finds it complete.
+        // A move is harmless: it starts as soon as the judge finds it complete. Anything else only
+        // with the next action begun, in the words the judge saw: it now and then takes one as over
+        // at its last word ("a folder called Invoices", and then "2026").
+        if !start.go && after(&ask.text, &start.said).is_none_or(|rest| !rest.contains(char::is_alphanumeric)) {
+            return None;
+        }
         let past = ask.quiet || start.go;
         let (said, after) = still_said(&now, &ask.text, &start.said, past)?;
         (!takes_back(&after)).then_some(crate::judge::Start { said, go: start.go })
@@ -274,7 +281,7 @@ fn take(inner: &Arc<Inner>, said: &str, what: Started, note: String, ms: u64) ->
             _ => format!("sent “{said}” to the agent ({ms} ms to decide)"),
         };
         s.head_log = Some((did, inner.now_ms()));
-        s.head = Some(Head { id, said: said.into(), what, held: false });
+        s.head = Some(Head { id, said: said.into(), what, held: false, done: None });
         s.feed.push(FeedKind::Route, note);
         true
     });
@@ -354,7 +361,8 @@ pub fn think_ahead(inner: &Arc<Inner>, now_ms: u64) {
     let paused = |s: &State| {
         s.talk == Talk::HandsFree
             && s.phase == Phase::Idle
-            && matches!(&s.head, None | Some(Head { what: Started::Opened(_), .. }))
+            // Nothing started, or that is over: an app opened, or the agent did its part.
+            && matches!(&s.head, None | Some(Head { what: Started::Opened(_) | Started::Sent, held: false, .. }))
             && s.rest.is_none()
             && s.review.is_none()
             && s.training.is_none()
@@ -394,10 +402,21 @@ pub fn think_ahead(inner: &Arc<Inner>, now_ms: u64) {
         if !paused(s) {
             return false;
         }
-        let before = s.head.replace(Head { id, said: text.clone(), what: Started::Sending, held: true });
-        if let Some(Head { what: Started::Opened(app), said, .. }) = before {
-            s.inbox.push(prompts::opened_as_they_spoke(&app, &said));
-        }
+        let before = s.head.take();
+        let done = match before {
+            // It has it all already, and did it.
+            Some(h) if h.what == Started::Sent && same_words(&h.said, &text) => {
+                s.head = Some(h);
+                return false;
+            }
+            Some(Head { what: Started::Opened(app), said, .. }) => {
+                s.inbox.push(prompts::opened_as_they_spoke(&app, &said));
+                None
+            }
+            Some(Head { what: Started::Sent, said, .. }) => Some(said),
+            _ => None,
+        };
+        s.head = Some(Head { id, said: text.clone(), what: Started::Sending, held: true, done });
         if s.head_log.is_none() {
             s.head_log = Some(("the agent thought ahead in the pause".into(), inner.now_ms()));
         }
@@ -411,7 +430,9 @@ pub fn think_ahead(inner: &Arc<Inner>, now_ms: u64) {
     }
     let inner = inner.clone();
     std::thread::spawn(move || {
-        let sent = crate::foreground::ensure(&inner) && route::head_to_agent(&inner, &text, &text, id);
+        let done = inner.read(|s| s.head.as_ref().and_then(|h| h.done.clone()));
+        let message = done.map_or_else(|| text.clone(), |part| prompts::whole_request(&text, &part));
+        let sent = crate::foreground::ensure(&inner) && route::head_to_agent(&inner, &text, &message, id);
         settle(&inner, id, if sent { Started::Sent } else { Started::Failed });
     });
 }
@@ -720,7 +741,7 @@ mod tests {
     #[test]
     fn typed_while_the_first_part_is_on_its_way_goes_as_typed() {
         let (inner, session) = listening();
-        inner.update(|s| s.head = Some(Head { id: 3, said: "Go to Gmail".into(), what: Started::Sending, held: false }));
+        inner.update(|s| s.head = Some(Head { id: 3, said: "Go to Gmail".into(), what: Started::Sending, held: false, done: None }));
         route::submit(&inner, WHOLE);
         let got = sent(&inner, &session);
         assert_eq!(got.len(), 1);
@@ -732,7 +753,7 @@ mod tests {
     fn a_request_made_while_its_app_opens_is_a_request() {
         let (inner, session) = listening();
         inner.update(|s| {
-            s.head = Some(Head { id: 4, said: "Open Xcode".into(), what: Started::Opening("Xcode".into()), held: false });
+            s.head = Some(Head { id: 4, said: "Open Xcode".into(), what: Started::Opening("Xcode".into()), held: false, done: None });
             s.phase = Phase::Acting;
         });
         route::submit(&inner, "Open Xcode and build the app");
@@ -746,7 +767,7 @@ mod tests {
     #[test]
     fn a_late_worker_leaves_the_next_head_start_alone() {
         let (inner, _) = listening();
-        inner.update(|s| s.head = Some(Head { id: 7, said: "Open Notes".into(), what: Started::Opening("Notes".into()), held: false }));
+        inner.update(|s| s.head = Some(Head { id: 7, said: "Open Notes".into(), what: Started::Opening("Notes".into()), held: false, done: None }));
         settle(&inner, 6, Started::Failed);
         assert_eq!(inner.read(|s| s.head.clone().unwrap().what), Started::Opening("Notes".into()));
     }
@@ -770,7 +791,7 @@ mod tests {
     fn an_app_opened_meanwhile_is_told_with_the_request() {
         let (inner, session) = listening();
         inner.update(|s| {
-            s.head = Some(Head { id: 0, said: "Open Notes".into(), what: Started::Opened("Notes".into()), held: false });
+            s.head = Some(Head { id: 0, said: "Open Notes".into(), what: Started::Opened("Notes".into()), held: false, done: None });
             s.transcript.guess("Open Notes and write buy milk");
         });
         turn_over(&inner);
@@ -1084,17 +1105,17 @@ mod tests {
         assert!(!afresh.contains("I'm late Open my calendar"), "run together: {afresh}");
     }
 
-    // The newer answer (nothing said after it yet) is refused; the older one, told the user went
+    // The newer answer (words the recognizer has changed since) is refused; the older one, told the user went
     // quiet, must still hold.
     #[test]
     fn a_refused_newer_start_leaves_the_older_quiet_answer() {
         let (inner, _session) = listening();
-        inner.update(|s| s.transcript.guess("Email Sarah"));
+        inner.update(|s| s.transcript.guess("Go to Gmail"));
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq };
-        decided(&inner, &ask("email Sarah", false, 21), Some(crate::judge::Start { said: "email Sarah".into(), go: false }), 500);
-        assert!(inner.read(|s| s.head.is_none()), "refused: nothing said after it, not quiet");
-        decided(&inner, &ask("Email Sarah", true, 20), Some(crate::judge::Start { said: "Email Sarah".into(), go: false }), 600);
+        decided(&inner, &ask("Go to Figma", false, 21), Some(crate::judge::Start { said: "Go to Figma".into(), go: true }), 500);
+        assert!(inner.read(|s| s.head.is_none()), "refused: not what is said");
+        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 600);
         assert!(inner.read(|s| s.head.is_some()), "the older quiet answer was passed over");
     }
 
@@ -1220,5 +1241,40 @@ mod tests {
         // Another utterance's early words are nothing to this one.
         inner.update(|s| s.early.0 = 7);
         assert_eq!(so_far(&inner), "Go to");
+    }
+
+    // From the simulator: "called Invoices" was taken as complete, "2026" came in meanwhile, and a
+    // folder with the wrong name was made.
+    #[test]
+    fn a_thing_to_do_waits_for_more_in_the_words_the_judge_saw() {
+        let (inner, _session) = listening();
+        inner.update(|s| s.transcript.guess("Make a folder called Invoices 2026"));
+        let turn = inner.read(|s| s.head_turn);
+        let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq };
+        let start = |said: &str| Some(crate::judge::Start { said: said.into(), go: false });
+        decided(&inner, &ask("Make a folder called Invoices", 21), start("Make a folder called Invoices"), 500);
+        assert!(inner.read(|s| s.head.is_none()));
+        inner.update(|s| s.transcript.guess("Make a folder called Invoices 2026 and open"));
+        decided(&inner, &ask("Make a folder called Invoices 2026 and open", 22), start("Make a folder called Invoices 2026"), 500);
+        assert!(inner.read(|s| s.head.is_some()));
+    }
+
+    #[test]
+    fn with_its_part_done_the_agent_thinks_ahead_on_the_rest() {
+        let (inner, session) = listening();
+        hear(&inner, WHOLE);
+        assert_eq!(sent(&inner, &session).len(), 1);
+        pause_after(&inner, WHOLE);
+        assert_eq!(sent(&inner, &session).len(), 1, "still on its part");
+        agent_turn_ends(&inner);
+        inner.update(|s| s.ahead_tried.clear());
+        pause_after(&inner, WHOLE);
+        let all = sent(&inner, &session);
+        assert!(all.len() == 2 && all[1].contains("You already have its first part, “Go to Gmail”"), "{all:?}");
+        inner.update(|s| s.transcript.guess("Go to Gmail and reply to Sarah saying I'm late tonight"));
+        let got = held_until(&inner, || turn_over(&inner)).unwrap_err();
+        assert!(got.contains("tonight"), "{got}");
+        let all = sent(&inner, &session);
+        assert!(all.len() == 3 && all[2].contains("“Go to Gmail” is done"), "{all:?}");
     }
 }

@@ -186,8 +186,9 @@ pub fn whole_request(whole: &str, part: &str) -> String {
 
 /// The whole of a request the agent got at a pause, before the user went on: none of what it
 /// planned has run.
-pub fn went_on(whole: &str, had: &str) -> String {
-    format!("{whole}\n\n(Their whole request, in place of “{had}”, which you got while they were still talking. None of the actions you planned for that have run. Go by these words.)")
+pub fn went_on(whole: &str, had: &str, done: Option<&str>) -> String {
+    let done = done.map(|d| format!(" “{d}” is done, from before that.")).unwrap_or_default();
+    format!("{whole}\n\n(Their whole request, in place of “{had}”, which you got while they were still talking. None of the actions you planned for that have run.{done} Go by these words.)")
 }
 
 /// An app Glide opened, on the first words of what the user then went on to say (`heard`), while the user was still saying the request that comes with this.

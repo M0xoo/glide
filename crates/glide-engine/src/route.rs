@@ -126,7 +126,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             return;
         }
         if h.held {
-            to_agent_as(inner, text, &prompts::went_on(text, &h.said), was, also);
+            to_agent_as(inner, text, &prompts::went_on(text, &h.said, h.done.as_deref()), was, also);
             inner.update(|s| s.head = None);
             return;
         }

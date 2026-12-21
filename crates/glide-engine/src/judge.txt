@@ -22,4 +22,4 @@ Otherwise {"start": null}. In particular, these WAIT:
 - Anything after it takes it back or changes it ("no", "wait", "actually", "I mean", "sorry").
   What comes after the change is the request, and it's judged like any other: "Launch Word, wait, actually go to Spotify and" → "go to Spotify".
 - Only chatter, a question, or unclear.
-Skip chatter before the first action ("Okay so, open Notes and write" → "open Notes"). Copy its words exactly, without the "and"/"then" that joins it to the next.
+Skip chatter before the first action ("Okay so, open Notes and write" → "open Notes"). Words that make no sense were misheard: skip them too, and a clear MOVE after them starts ("Of in the not and go to Airbnb" → "go to Airbnb"). Copy its words exactly, without the "and"/"then" that joins it to the next.

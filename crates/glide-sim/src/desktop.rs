@@ -449,6 +449,15 @@ impl Desktop for SimDesktop {
                         w.apps.push(Box::new(crate::apps::webmail::Webmail::load()));
                         w.front = Some(w.apps.len() - 1);
                     });
+                } else if !url.contains("localhost") {
+                    self.with(|w| {
+                        let been: Vec<String> = w.apps.iter().filter(|a| a.name() == "Google Chrome" && a.title().contains('.')).map(|a| a.state()).collect();
+                        let mut page = crate::apps::page::Page::at(url);
+                        page.been.splice(0..0, been);
+                        w.apps.retain(|a| a.name() != "Google Chrome");
+                        w.apps.push(Box::new(page));
+                        w.front = Some(w.apps.len() - 1);
+                    });
                 }
                 Ok(format!("opened {url}"))
             }

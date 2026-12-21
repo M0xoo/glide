@@ -87,6 +87,33 @@ impl Speaker {
         }
     }
 
+    /// What the real recognizers made of something said in a room (`heard`: a JSON object a line,
+    /// `t` in ms), played back as it came in. Loud but for `quiet` (from, to).
+    pub fn replay(&self, heard: &str, quiet: &[(u64, u64)]) {
+        let rows: Vec<serde_json::Value> = heard.lines().map(|l| serde_json::from_str(l).expect("a JSON object a line")).collect();
+        let end = rows.last().and_then(|r| r["t"].as_u64()).unwrap_or(0);
+        let (start, mut next) = (Instant::now(), 0);
+        while next < rows.len() {
+            let now = start.elapsed().as_millis() as u64;
+            let still = quiet.iter().any(|(from, to)| (*from..*to).contains(&now));
+            self.send(VoiceEvent::Level(if still || now > end { 0.0004 } else { 0.04 }));
+            while let Some(r) = rows.get(next).filter(|r| r["t"].as_u64().unwrap_or(0) <= now) {
+                let (u, text) = (self.turn.lock().unwrap().u, r["text"].as_str().unwrap_or_default().to_string());
+                self.send(match r["type"].as_str() {
+                    Some("early") => VoiceEvent::Early { u, text },
+                    Some("final") => VoiceEvent::Final { u, text, loudness: None, alts: vec![], words: vec![] },
+                    _ => VoiceEvent::Partial { u, text, loudness: None },
+                });
+                next += 1;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for _ in 0..80 {
+            self.send(VoiceEvent::Level(0.0004));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn hear(&self, said: &[(Duration, &str)]) {
         let text = said.iter().map(|s| s.1).collect::<Vec<_>>().join(" ");
         let u = {

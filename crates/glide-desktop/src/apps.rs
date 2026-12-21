@@ -27,7 +27,12 @@ pub fn app_names() -> Vec<String> {
     match &*cache {
         Some((at, names)) if at.elapsed() < NAMES_FRESH => names.clone(),
         _ => {
-            let names = app_names_in(&app_dirs());
+            let mut names = app_names_in(&app_dirs());
+            // Not in any of those folders (its own is full of system helpers), and asked for as
+            // often as any: unknown, "Finder" was taken for the nearest name, FindMy.
+            if !names.iter().any(|n| n == "Finder") {
+                names.insert(0, "Finder".into());
+            }
             *cache = Some((std::time::Instant::now(), names.clone()));
             names
         }
@@ -54,6 +59,11 @@ pub fn app_names_in(dirs: &[PathBuf]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finder_is_an_app() {
+        assert!(app_names().iter().any(|n| n == "Finder"));
+    }
 
     #[test]
     fn lists_app_bundles_once() {

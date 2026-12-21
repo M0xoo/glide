@@ -504,7 +504,10 @@ fn spoken_until(case: &str, desk: SimDesktop, busy: Option<&str>, words: &str, f
     let up = std::sync::Mutex::new(None);
     let (mut phase, mut done) = (Phase::Idle, 0);
     std::thread::scope(|sc| {
-        let talk = sc.spawn(|| speaker.say(words));
+        let talk = sc.spawn(|| match words.strip_prefix("heard/") {
+            Some(_) => speaker.replay(include_str!("heard/room.jsonl"), &[(2_300, 3_500), (5_800, 6_500), (8_900, 60_000)]),
+            None => speaker.say(words),
+        });
         if let Some(first) = first {
             while started.elapsed() < TASK_MAX {
                 if first(&run) {
@@ -587,6 +590,21 @@ fn spoken_one_thing_after_another() {
         let t = r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase();
         let ok = r.desk.files().is_folder("~/Documents/Trips") && t.matches("packing list for lisbon").count() == 1;
         (ok, json!({ "text": t }))
+    });
+}
+
+/// The same, as the real recognizers heard it in a room: words that change after they were acted
+/// on, two recognizers that disagree ("go to" came out "Delta" in the quicker one), pauses, an "uh".
+/// "Open Chrome and go to chess.com. Then make a new folder called Trips, uh, and then open
+/// TextEdit and write hello."
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_in_a_room() {
+    let made = |r: &Run| r.desk.files().has_folder("Trips");
+    spoken_until("say-room", SimDesktop::default(), None, "heard/room", Some(&made), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase();
+        let ok = made(r) && t.matches("hello").count() == 1 && r.desk.state_of("Google Chrome").as_deref() == Some("chess.com");
+        (ok, json!({ "text": t, "chrome": r.desk.state_of("Google Chrome") }))
     });
 }
 

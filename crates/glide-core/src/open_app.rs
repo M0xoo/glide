@@ -16,6 +16,29 @@ pub fn go_request(text: &str) -> Option<String> {
     request(text, GO)
 }
 
+/// The address in a message that only asks to go to it: "go to chess.com", "open gmail dot com".
+/// Not a file ("open notes.md"): only the endings people say for sites. Nor "go back to chess.com",
+/// "switch to gmail.com": that's a page they have open.
+pub fn site(text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase().replace(" dot ", ".");
+    let mut words: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect();
+    while words.last().is_some_and(|w| TAIL.contains(w)) {
+        words.pop();
+    }
+    let address = words.pop().filter(|w| is_site(w))?;
+    let from = words.iter().position(|w| !LEAD.contains(w))?;
+    let verb = words[from..].join(" ");
+    ["open", "open up", "go to", "go over to", "visit", "bring up", "show me"].contains(&verb.as_str()).then(|| address.to_string())
+}
+
+/// "chess.com", "docs.google.com".
+pub fn is_site(name: &str) -> bool {
+    // None that another begins with ("chess.co", "web.de"): the recognizer spells "chess.com" out.
+    const ENDINGS: &[&str] = &["com", "org", "net", "io", "dev", "ai", "tv", "edu", "gov", "uk", "eu", "fr", "es", "it", "ma"];
+    let parts: Vec<&str> = name.split('.').collect();
+    parts.len() > 1 && parts.last().is_some_and(|e| ENDINGS.contains(e)) && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
 fn request(text: &str, verbs: &[&str]) -> Option<String> {
     let lower = text.trim().to_lowercase();
     let words: Vec<&str> =
@@ -127,6 +150,24 @@ mod tests {
 
     fn open(text: &str) -> Option<String> {
         resolve(&open_request(text)?, &apps(), &[("the box".into(), "cmux".into(), true)])
+    }
+
+    #[test]
+    fn a_web_address_said_as_one_is_a_site() {
+        for (said, to) in [("Go to chess.com.", "chess.com"), ("okay, go to gmail dot com", "gmail.com"), ("open docs.google.com please", "docs.google.com"), ("visit chess.com", "chess.com")] {
+            assert_eq!(site(said).as_deref(), Some(to), "{said}");
+        }
+        for not in ["open notes.md", "open Chrome and go to chess.com", "go to chess", "chess.com", "go to my email on gmail.com", "open a tab with chess.com", "open main.rs", "close chess.com"] {
+            assert_eq!(site(not), None, "{not}");
+        }
+    }
+
+    /// It's open already: a new tab isn't going back to it (a game under way, a draft).
+    #[test]
+    fn going_back_to_a_site_is_not_opening_it_again() {
+        for text in ["go back to chess.com", "switch back to gmail.com", "switch to gmail.com"] {
+            assert_eq!(site(text), None, "{text}");
+        }
     }
 
     #[test]

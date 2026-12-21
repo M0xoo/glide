@@ -105,6 +105,8 @@ const OPEN_QUIET_OPEN_MS: u64 = 350;
 /// In a pause this long after words that sound finished, the agent gets them to think on. The turn
 /// itself ends after the user's learned pause (1–1.7 s): most of its first step fits in the rest.
 const AHEAD_QUIET_MS: u64 = 350;
+/// How long into a pause it waits for the judge's word on what was said, before that.
+const ASKING_MAX_MS: u64 = 900;
 /// The longest the agent's action waits for the user to finish.
 const HOLD_MAX: Duration = Duration::from_secs(60);
 /// An action planned with a refused one comes right behind it; one planned after hearing of the
@@ -145,24 +147,70 @@ fn base(s: &State) -> u64 {
 }
 
 /// The words so far not started on: what the judge is asked about. Empty when the recognizer has
-/// changed the ones that were (the whole request, at the end, sorts that out).
+/// changed the ones that were beyond recognition (the whole request, at the end, sorts that out).
 fn left(inner: &Inner, full: &str) -> String {
     let started = inner.read(|s| s.head.as_ref().and_then(|h| if h.held { h.done.clone() } else { Some(h.said.clone()) }));
     let Some(said) = started else { return full.to_string() };
-    let rest = after(full, &said).unwrap_or_default();
+    let words: Vec<&str> = full.split_whitespace().collect();
+    // Words change after they were acted on ("Delta" becomes "go to"): what follows them is still
+    // new, and the user is still saying it.
+    let rest = after(full, &said).or_else(|| place(&words, &said).map(|at| words[at..].join(" "))).unwrap_or_default();
     // "…and then": it only joins what follows to what was started.
     let joins = |w: &&str| matches!(w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str(), "" | "and" | "then");
     rest.split_whitespace().skip_while(joins).collect::<Vec<_>>().join(" ")
 }
 
-/// The words so far: the quicker recognizer's until the main one has more. At as many words too:
-/// the main one spells its last out letter by letter ("my documents f"), each a question for nothing.
+/// The words so far: the main recognizer's, and after them what only the quicker one has yet.
+/// Where both have heard it, the main one is right more often ("Delta chess.com" for "go to
+/// chess.com", said in a room).
 fn heard(s: &State) -> Vec<String> {
     let (u, early) = &s.early;
-    if s.utt == Some(*u) && !early.is_empty() && voice::word_count(early) >= voice::word_count(&s.transcript.text()) {
-        return vec![early.clone()];
+    let early = if s.utt == Some(*u) { early.as_str() } else { "" };
+    if s.transcript.is_empty() {
+        return if early.is_empty() { Vec::new() } else { vec![early.to_string()] };
     }
-    if s.transcript.is_empty() { Vec::new() } else { s.transcript.readings() }
+    s.transcript.readings().iter().map(|r| joined(r, early)).collect()
+}
+
+/// `main`, then what `early` has after it. The main recognizer spells its last word out letter by
+/// letter ("my documents f"): that word is the quicker one's, when it has it whole.
+fn joined(main: &str, early: &str) -> String {
+    let (mut m, e): (Vec<&str>, Vec<&str>) = (main.split_whitespace().collect(), early.split_whitespace().collect());
+    // Nothing in common where they should meet: by count.
+    let at = place(&e, main).unwrap_or(m.len()).min(e.len());
+    if let (Some(last), Some(whole)) = (m.last_mut(), at.checked_sub(1).map(|i| e[i])) {
+        if bare(whole).len() > bare(last).len() && bare(whole).starts_with(&bare(last)) {
+            *last = whole;
+        }
+    }
+    m.extend(&e[at..]);
+    m.join(" ")
+}
+
+/// Where in `words` what follows `part` begins, when they're two hearings of the same speech: one
+/// of `part`'s last words, near where it should be.
+fn place(words: &[&str], part: &str) -> Option<usize> {
+    let part: Vec<String> = part.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
+    let n = part.len();
+    (0..n.min(3)).find_map(|k| {
+        let at = n - 1 - k;
+        let near = |i: &usize| i.abs_diff(at) <= 2 && bare(words[*i]) == part[at];
+        let i = (0..words.len()).filter(near).min_by_key(|i| i.abs_diff(at))?;
+        // The words after that one, split another way: "Roadmap" and "road map", "chess.com" and
+        // "chess dot com".
+        let (rest, mut same, mut j) = (part[at + 1..].concat(), String::new(), i + 1);
+        while let Some(w) = words.get(j).map(|w| bare(w)).filter(|w| w == "dot" || !w.is_empty() && rest[same.len()..].starts_with(w.as_str())) {
+            if w != "dot" {
+                same += &w;
+            }
+            j += 1;
+        }
+        Some(if !rest.is_empty() && same == rest { j } else { (i + 1 + k).min(words.len()) })
+    })
+}
+
+fn bare(w: &str) -> String {
+    w.chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect::<String>().to_lowercase()
 }
 
 /// Listening starts (or the provider changed): the judge's session starts now, not on the first
@@ -231,6 +279,12 @@ fn ask(inner: &Arc<Inner>, text: String, quiet: bool) {
 
 /// The judge's answer to `ask`, `ms` after it was asked: the first action to start, if any.
 pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::judge::Start>, ms: u64) {
+    inner.update_quiet(|s| {
+        if s.head_asked == ask.text {
+            s.head_judged.clone_from(&ask.text);
+        }
+        false
+    });
     // About another turn, or older than an answer already in: what it judged has moved on.
     let current = inner.read(|s| ask.turn == s.head_turn && ask.seq >= s.head_answered && ask.base == base(s));
     if !current {
@@ -274,25 +328,29 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
     // The agent is already thinking on just this, and it can start now: nothing to wait for.
     let thinking = inner.update(|s| {
         let h = s.head.as_mut().filter(|h| h.held)?;
-        let clear = h.what == Started::Sent && (same_words(&h.said, &start.said) || same_words(&h.said, &upto));
+        let clear = h.what == Started::Sent && (same_words(&h.said, &start.said) || same_words(&h.said, &upto)
+            // All but an "okay so" the judge left out.
+            || after(&h.said, &start.said).is_some_and(|rest| rest.is_empty()));
         if clear {
             h.held = false;
             s.ahead.let_go = h.id;
         }
-        // They went on inside that part, and now it's whole: the agent gets it as it is.
-        let grown = !clear && h.what == Started::Sent && voice::word_count(&upto) > voice::word_count(&h.said);
+        // Another part than it's thinking on can start: they went on inside that one and now it's
+        // whole, or they paused after several and this is the first. The agent gets it as it is,
+        // now: with the whole on hold, nothing would happen until they're done.
+        let other = !clear && h.what == Started::Sent;
         let (id, had) = (h.id, h.said.clone());
         if clear {
             if let Some(answer) = s.ahead.reply.take() {
                 s.show_reply(&answer);
             }
         }
-        Some((id, clear, grown.then_some(had)))
+        Some((id, clear, other.then_some(had)))
     });
-    if let Some((id, clear, grown)) = thinking {
+    if let Some((id, clear, other)) = thinking {
         if clear {
             on_from(inner, id);
-        } else if let Some(had) = grown {
+        } else if let Some(had) = other {
             instead(inner, id, start.said, upto, &had);
         }
         return;
@@ -334,7 +392,6 @@ fn before(full: &str, rest: &str) -> String {
 
 /// What was said after `part`, if `text` still says it (word for word, punctuation aside).
 pub(crate) fn after(text: &str, part: &str) -> Option<String> {
-    let bare = |w: &str| w.chars().filter(|c| c.is_alphanumeric() || *c == '\'').collect::<String>().to_lowercase();
     let words: Vec<&str> = text.split_whitespace().collect();
     let want: Vec<String> = part.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
     if want.is_empty() {
@@ -560,8 +617,10 @@ pub fn think_ahead(inner: &Arc<Inner>, now_ms: u64) {
     let due = inner.update_quiet(|s| {
         let text = s.transcript.text();
         // The main recognizer's words only, once it has caught up: they're what will be sent.
+        // Something in it may start at once: that comes first, and it's being asked.
+        let asking = s.head_asked != s.head_judged && now_ms.saturating_sub(s.last_loud_ms) < ASKING_MAX_MS;
         let caught_up = s.utt != Some(s.early.0) || voice::word_count(&text) >= voice::word_count(&s.early.1);
-        let due = caught_up && voice::word_count(&text) >= 3 && s.ahead_tried != text && voice::may_end_early(&text, s.arrows_in_play(now_ms));
+        let due = caught_up && !asking && voice::word_count(&text) >= 3 && s.ahead_tried != text && voice::may_end_early(&text, s.arrows_in_play(now_ms));
         if due {
             s.ahead_tried = text;
         }
@@ -763,6 +822,7 @@ pub fn over(inner: &Inner) {
         s.ahead_tried.clear();
         s.head_tried.clear();
         s.head_asked.clear();
+        s.head_judged.clear();
         s.head_asks = 0;
         s.head_log = None;
         s.head_turn += 1;
@@ -1755,6 +1815,53 @@ mod tests {
         assert_eq!(sent(&inner, &session).len(), 1);
     }
 
+    /// Held with the whole of it, nothing used to start until the user was done, seconds later.
+    #[test]
+    fn a_pause_after_several_things_doesnt_hold_up_the_first() {
+        let (inner, session) = listening();
+        pause_after(&inner, "Make a folder called Trips then open Notes");
+        assert!(inner.read(held));
+        sent(&inner, &session);
+        hear(&inner, "Make a folder called Trips then open Notes and");
+        assert!(inner.read(under_way), "nothing starts until they're done");
+        let got = sent(&inner, &session);
+        assert!(got.len() == 2 && got[1].contains("] Make a folder called Trips\n"), "{got:?}");
+        assert!(hold(&inner).is_err(), "what it planned for the whole goes before it heard");
+        assert_eq!(left(&inner, "Make a folder called Trips then open Notes and"), "open Notes and");
+    }
+
+    #[test]
+    fn the_main_recognizers_words_win_and_the_quicker_one_adds_to_them() {
+        let early = "Open chromeand Delta chess.com then make a";
+        assert_eq!(joined("Open Chrome and go to chess.com", early), "Open Chrome and go to chess.com then make a");
+        assert_eq!(joined("Open Chrome and go to", "Open chrome and Delta chess"), "Open Chrome and go to");
+        assert_eq!(joined("put it in my doc", "put it in my documents folder"), "put it in my documents folder");
+        assert_eq!(joined("Open", "Open Chrome and go"), "Open Chrome and go");
+        assert_eq!(joined("Open Chrome and go", "Open"), "Open Chrome and go");
+    }
+
+    #[test]
+    fn words_that_changed_after_they_were_acted_on_dont_stop_the_next_part() {
+        let (inner, session) = listening();
+        hear(&inner, "Open calendar and Delta Gmail and reply");
+        inner.update(|s| s.head = Some(head(7, "Open calendar and Delta Gmail", Started::Sent)));
+        hear(&inner, "Open Calendar and go to Gmail then make a folder called Trips then open");
+        // The agent is on the part before: with its next result.
+        let next = inner.read(|s| s.rest.as_ref().map(|r| r.message.clone())).unwrap_or_default();
+        assert!(next.contains("make a folder called Trips"), "{next:?} {:?}", sent(&inner, &session));
+    }
+
+    #[test]
+    fn it_doesnt_think_ahead_while_something_may_start() {
+        let (inner, _session) = listening();
+        inner.update(|s| s.head_asked = NOTE.into());
+        pause_after(&inner, NOTE);
+        assert!(inner.read(|s| s.head.is_none()));
+        inner.update(|s| s.head_judged = NOTE.into());
+        think_ahead(&inner, 1_000 + AHEAD_QUIET_MS);
+        assert!(inner.read(held));
+    }
+
     #[test]
     fn a_typed_stop_stops_it_while_it_thinks() {
         let (inner, _session) = listening();
@@ -1991,5 +2098,93 @@ mod tests {
         let got = sent(&inner, &session);
         assert!(inner.read(State::is_paused));
         assert!(got.is_empty() || hold(&inner).is_err(), "stopped, yet the agent got it and its calls go: {got:?}");
+    }
+
+    // ---- Sixth review: each of these fails on the working tree over 9666964. ----
+
+    #[test]
+    fn a_word_the_two_hear_split_is_not_said_twice() {
+        assert_eq!(joined("Make a folder called Roadmap", "make a folder called road map then open"), "Make a folder called Roadmap then open");
+        assert_eq!(joined("Go to chess.com", "go to chess dot com then open"), "Go to chess.com then open");
+    }
+
+    #[test]
+    fn an_address_the_quicker_one_spells_out_opens_as_said() {
+        let (inner, _session) = listening();
+        inner.update(|s| s.early = (1, "go to chess dot com then open".into()));
+        hear(&inner, "Go to chess.com");
+        let did = inner.read(|s| s.head_log.clone()).map(|l| l.0).unwrap_or_default();
+        assert!(!did.contains("chess.com.com"), "{did}");
+    }
+
+    #[test]
+    fn a_half_spelled_address_is_not_opened() {
+        let (inner, _session) = listening();
+        // The main recognizer spells its last word out: ".com" is ".co" for a moment.
+        inner.update(|s| s.transcript.guess("Go to chess.co"));
+        let turn = inner.read(|s| s.head_turn);
+        let ask = crate::judge::Ask { text: "Go to chess.co".into(), quiet: false, turn, seq: u64::MAX, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to chess.co".into(), go: true, next: None }), 500);
+        let did = inner.read(|s| s.head_log.clone()).map(|l| l.0).unwrap_or_default();
+        assert!(!did.contains("opened chess.co "), "{did}");
+    }
+
+    /// Has the draw.io app, and keeps what it's told to do.
+    #[derive(Default)]
+    struct DrawIo(std::sync::Mutex<Vec<String>>);
+    impl glide_desktop::Desktop for DrawIo {
+        fn permissions(&self) -> glide_core::Permissions {
+            Default::default()
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+            Err(glide_desktop::DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+            None
+        }
+        fn perform(&self, a: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+            self.0.lock().unwrap().push(format!("{a:?}"));
+            Ok("ok".into())
+        }
+        fn pointer(&self) -> glide_core::Point {
+            Default::default()
+        }
+        fn screen(&self) -> glide_core::Rect {
+            Default::default()
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+            Ok(())
+        }
+        fn app_names(&self) -> Vec<String> {
+            vec!["draw.io".into()]
+        }
+    }
+
+    #[test]
+    fn an_installed_app_named_like_a_site_opens_as_the_app() {
+        let desk = Arc::new(DrawIo::default());
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        crate::tools::open_app_talking(&inner, &route::app_to_open(&inner, "Open draw.io").unwrap()).unwrap();
+        let did = desk.0.lock().unwrap().clone();
+        assert!(did.iter().any(|a| a.starts_with("OpenApp")), "{did:?}");
+    }
+
+    #[test]
+    fn a_move_after_an_okay_is_asked_for_once() {
+        let (inner, session) = listening();
+        pause_after(&inner, "Okay so go to my Gmail");
+        assert!(inner.read(held));
+        let turn = inner.read(|s| s.head_turn);
+        let ask = crate::judge::Ask { text: "Okay so go to my Gmail".into(), quiet: true, turn, seq: u64::MAX, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "go to my Gmail".into(), go: true, next: None }), 500);
+        ready(&inner);
+        turn_over(&inner);
+        agent_turn_ends(&inner);
+        let got = sent(&inner, &session);
+        assert_eq!(got.len(), 1, "it had the whole already: {got:#?}");
     }
 }

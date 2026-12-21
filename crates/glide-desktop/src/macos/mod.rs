@@ -308,7 +308,7 @@ impl Desktop for MacDesktop {
                 input::move_to(self.point_of(*to)?);
                 Ok("moved".into())
             }
-            Action::OpenUrl { url } => apps::open_url(url),
+            Action::OpenUrl { url } => apps::open_url(url, self.front().map(|(app, _)| app).as_deref()),
             Action::OpenApp { name } => {
                 let before = focused_pid();
                 let opened = apps::open_app(name)?;

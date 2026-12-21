@@ -171,7 +171,7 @@ pub fn opened_for_user(said: &str, app: &str) -> String {
 
 /// The first part of what the user is still saying.
 pub fn head_start(part: &str) -> String {
-    format!("{part}\n\n(They are still talking: this is only the first part of their request, and the rest follows in a moment. Do just this part now, in one `act` if you can, then stop: no other tool, nothing to tell them.)")
+    format!("{part}\n\n(They are still talking: this is only the first part of their request, and the rest follows in a moment. Do just this part now, in one `act` if you can, then stop: don't wait for it to load or check it, no other tool, nothing to tell them.)")
 }
 
 /// [`head_start`], said while the agent works on something else.
@@ -181,12 +181,12 @@ pub fn head_start_mid(part: &str) -> String {
 
 /// [`head_start`], in place of what the agent got at a pause (`had`), which it hasn't acted on.
 pub fn part_instead(part: &str, had: &str) -> String {
-    format!("{part}\n\n(This in place of “{had}”: they went on, and none of the actions you planned for that have run. They are still talking: do just this part now, in one `act` if you can, then stop: no other tool, nothing to tell them. The rest follows in a moment.)")
+    format!("{part}\n\n(This in place of “{had}”: they went on, and none of the actions you planned for that have run. They are still talking: do just this part now, in one `act` if you can, then stop: don't wait for it to load or check it, no other tool, nothing to tell them. The rest follows in a moment.)")
 }
 
 /// The next part of what they're saying, for an agent still on the one before.
 pub fn next_part(part: &str) -> String {
-    format!("[They go on] {part}\n\n(The next part of the same request, and they are still talking. Do it right after what you're on, then stop: no other tool, nothing to tell them.)")
+    format!("[They go on] {part}\n\n(The next part of the same request, and they are still talking. Do it right after what you're on, then stop: don't wait for it to load or check it, no other tool, nothing to tell them.)")
 }
 
 /// The whole of a request whose first part the agent already has.

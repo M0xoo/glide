@@ -230,8 +230,13 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     to_agent(inner, text, was, also);
 }
 
-/// The installed app a plain "open …" names, if any.
+/// What a plain "open …" or "go to …" names that Glide can open itself: an installed app, or a
+/// web address said as one ("chess.com").
 pub(crate) fn app_to_open(inner: &Inner, text: &str) -> Option<String> {
+    installed_app(inner, text).or_else(|| glide_core::open_app::site(text))
+}
+
+fn installed_app(inner: &Inner, text: &str) -> Option<String> {
     let phrase = match glide_core::open_app::open_request(text) {
         Some(p) => p,
         // "Go to Notes" is the app, unless something on screen has that name (a "Notes" tab).

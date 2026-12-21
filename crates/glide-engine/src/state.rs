@@ -76,6 +76,8 @@ pub struct State {
     pub head_log: Option<(String, u64)>,
     /// The words the judge was last asked about, and how many times it was asked this turn.
     pub head_asked: String,
+    /// The newest of those it has answered.
+    pub head_judged: String,
     pub head_asks: u32,
     /// Which turn the head start is on (each one's judge answers are its own), and the newest
     /// question answered in it.

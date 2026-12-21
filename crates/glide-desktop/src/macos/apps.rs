@@ -1,9 +1,14 @@
 use crate::DesktopError;
 use std::process::Command;
 
-pub fn open_url(url: &str) -> Result<String, DesktopError> {
+/// Browsers a page opens in when they're in front ("open Chrome and go to chess.com"): otherwise
+/// it's the user's default one.
+const BROWSERS: &[&str] = &["Google Chrome", "Safari", "Arc", "Firefox", "Brave Browser", "Microsoft Edge", "Zen", "Vivaldi", "Opera", "Chromium", "Dia", "Orion"];
+
+pub fn open_url(url: &str, front: Option<&str>) -> Result<String, DesktopError> {
     let url = if url.contains("://") || url.starts_with("mailto:") { url.to_string() } else { format!("https://{url}") };
-    open(&[&url]).map(|()| format!("opened {url}"))
+    let browser = front.filter(|f| BROWSERS.contains(f) && url.starts_with("http"));
+    browser.map_or_else(|| open(&[&url]), |b| open(&["-a", b, &url])).map(|()| format!("opened {url}"))
 }
 
 pub fn open_app(name: &str) -> Result<String, DesktopError> {

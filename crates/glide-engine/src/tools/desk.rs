@@ -205,9 +205,14 @@ pub fn press_keys(inner: &Inner, keys: &[&str]) -> Result<(), DesktopError> {
 /// Open `app` for the user straight away, without the agent ("open Chrome"), the way `act`
 /// would. `Ok`: what happened; `Err`: why it didn't.
 pub fn open_app_now(inner: &Inner, app: &str) -> Result<String, String> {
-    let report = run_checked(inner, &[Action::OpenApp { name: app.to_string() }])?;
+    let report = run_checked(inner, &[to_open(inner, app)])?;
     let text = report.lines.join("\n");
     if report.failed || !report.ran_any { Err(text) } else { Ok(text) }
+}
+
+/// Opens an app, or a web address (`glide_core::open_app::site`).
+fn to_open(inner: &Inner, name: &str) -> Action {
+    if glide_core::open_app::is_site(name) && !inner.desktop.app_names().iter().any(|a| a == name) { Action::OpenUrl { url: name.to_string() } } else { Action::OpenApp { name: name.to_string() } }
 }
 
 /// [`open_app_now`] while the user goes on talking: it's what they just asked for, so it doesn't
@@ -217,7 +222,7 @@ pub fn open_app_talking(inner: &Inner, app: &str) -> Result<String, String> {
         return Err("Paused by the user.".into());
     }
     inner.update(|s| s.stage.driving = true);
-    let report = run_batch(inner, &[Action::OpenApp { name: app.to_string() }], 0, State::is_paused);
+    let report = run_batch(inner, &[to_open(inner, app)], 0, State::is_paused);
     let text = report.lines.join("\n");
     if report.failed || !report.ran_any { Err(text) } else { Ok(text) }
 }

@@ -20,8 +20,10 @@ wait (`crates/glide-engine/src/judge.rs`, its instructions in `judge.txt`).
 - **A move** ("open Calculator", "go to my Gmail") starts as soon as it's complete. It's harmless,
   and the whole request still follows. A name that may go on ("go to chess", chess.com?) waits.
 - **A thing to do** ("make a folder called Trips", "search for flights to Lisbon") starts only
-  once the user has begun the next action. Glide checks there were words after it in what the model
-  saw: now and then it takes "a folder called Invoices" as over just before "2026".
+  once the user has begun the next action. The model names that action's verb, or the "then" that
+  announces it, and Glide checks it was really said after the first: otherwise it now and then
+  takes "a folder called Invoices" as over just before "2026", or "…called Trips" before "in my
+  Documents". "and" alone isn't enough ("Trips and Falls").
 - **Anything that may still go on waits**: a name ("the folder named Draft and Send"), words to
   write or say ("reply saying…"), chatter, or something unclear.
 
@@ -60,25 +62,32 @@ Before (0.11.0: one start a turn, moves once gone past) against after. Times fro
 
 | case | before | after |
 |---|---|---|
-| "Open Calculator and work out…" (4.5 s said): Calculator open | 2.75 s | 2.24 s |
+| "Open Calculator and work out…" (4.5 s said): Calculator open | 2.75 s | 2.2–2.5 s |
 | …the request with the agent | 5.84 s | 5.05 s (thinking; it acts once they're done) |
 | "Make a new folder called Trips… and then open…" (6.4 s said): first part with the agent | 5.20 s | 4.24 s |
 
-**Simulated Mac** (real agent; 2 runs before, 1 after on the final version; first action visible / done):
+**Simulated Mac** (real agent; median of 3 runs each; first action visible / done):
 
 | case | before | after |
 |---|---|---|
-| "Open Calculator and then make a new folder… and then open TextEdit and write… and then tell me…" (12.3 s said): folder and TextEdit both up | 18.9 s / 26.0 s | 9.8 s / 15.9 s |
-| "Make a new folder called Invoices 2026 in my Documents folder" (nothing after it) | 8.0 s / 9.3 s | 6.9 s / 8.2 s |
-| "Open TextEdit and write…" | 2.4 s / 9.1 s | 1.7 s / 7.9 s |
-| "Go to my Gmail and open the email from Sarah…" | 4.2 s / 13.0 s | 3.5 s / 11.0 s |
-| "Open Calculator, no, sorry, open TextEdit…" | 5.1 s / 9.4 s | 4.1 s / 8.8 s |
-| "Open Calculator." | 1.7 s / 2.4 s | 1.7 s / 2.4 s |
+| "Open Calculator and then make a new folder… and then open TextEdit and write… and then tell me…" (12.3 s said): folder and TextEdit both up | 19.1 s / 26.1 s | 10.0 s / 16.3 s |
+| "Open Calculator, no, sorry, open TextEdit…" | 5.0 s / 8.8 s | 3.3 s / 7.7 s |
+| "Make a new folder called Invoices 2026 in my Documents folder" (nothing after it) | 8.0 s / 9.2 s | 6.9 s / 8.2 s |
+| "Go to my Gmail and open the email from Sarah…" | 4.3 s / 13.1 s | 3.5 s / 11.0 s |
+| "Open TextEdit and write…" | 2.4 s / 9.1 s | 2.0 s / 7.9 s |
+| "Make a new folder called Trips… and then open TextEdit and write…": the folder made | 6.8 s / 16.4 s | 7.2 s / 11.9 s |
+| "Open Calculator." | 1.7 s / 2.4 s | 2.0 s / 2.7 s |
+| mid-task: "Also open Calculator and work out…" | 5.5 s / 18.0 s | 5.5 s / 17.3 s |
 
-**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 634
-starts right, 40 missed, 17 wrong, none of them a thing to do: moves begun a word early ("go to
-the Gmail drafts", then "folder"), corrections it read right that the labels don't have, and one
-answer that wasn't JSON.
+The last three first actions aren't quicker. The folder now waits for "then" where it used to start
+at "and", which was a guess; the next part starts sooner. One app and nothing else was already as
+quick as the model answers (1.7 s in the run of three on a quieter Mac). An agent in the middle of
+an action hears the words with its next result.
+
+**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 627
+starts right, 47 missed, 16 wrong. Of those, 14 are moves, mostly begun a word early ("go to the
+GitHub notifications", then more), and 2 are things to do started at "…, then", right words, where
+the labels wait for the verb.
 
 **Cost.** The second recognizer takes about 0.05 of a core while listening to speech. The third
 judge session is one more `claude` process (~150 MB). More questions are asked a turn.

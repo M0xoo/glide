@@ -271,7 +271,8 @@ final class Utterance {
             results = pump(t.results) { ($0.text, $0.range, $0.isFinal, $0.alternatives) }
         }
         try await analyzer.start(inputSequence: stream)
-        await early?.begin(id)
+        // Not waited for: the main recognizer never hangs on this one (its audio is kept meanwhile).
+        if let early { Task { [id] in await early.begin(id) } }
     }
 
     /// Reports each result as it comes: its words, and how loud the audio behind them was.

@@ -70,6 +70,8 @@ pub struct State {
     pub head_tried: String,
     /// …and those last given to the agent to think on in one.
     pub ahead_tried: String,
+    /// What became of the agent's thinking ahead.
+    pub ahead: crate::headstart::Ahead,
     /// For the voice log: what the head start did this turn (or why it didn't), and when (engine ms).
     pub head_log: Option<(String, u64)>,
     /// The words the judge was last asked about, and how many times it was asked this turn.
@@ -262,6 +264,8 @@ pub struct Rest {
     pub said: String,
     /// What the agent gets.
     pub message: String,
+    /// With parts of what they're still saying in it: what the agent had before those.
+    pub had: Option<String>,
 }
 
 /// What the recognizer made of something said, and what Glide made of that.

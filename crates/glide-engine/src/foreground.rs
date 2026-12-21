@@ -266,7 +266,12 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
             s.feed.push(FeedKind::Error, text);
         } else if ok && !interrupted && quiet && !s.is_paused() && !text.trim().is_empty() && !glide_provider::is_waiting(&text) {
             // An answer written as plain text, never shown: it is now.
-            s.show_reply(&text);
+            // Written ahead of the end of what they say: shown then, if that was all of it.
+            if crate::headstart::held(s) {
+                s.ahead.reply = Some(text);
+            } else {
+                s.show_reply(&text);
+            }
         }
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;

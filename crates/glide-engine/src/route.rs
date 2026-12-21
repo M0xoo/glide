@@ -25,7 +25,7 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     // "No, I said Figma": learned before anything else, so the next utterance has it.
     let learned = crate::learning::learn_from(inner, text);
     // With an expert at work there's something to stop, though the agent itself is idle.
-    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() && !crate::headstart::held(s) || !s.experts.is_empty() });
+    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() && !thinking_on(s, text) || !s.experts.is_empty() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
         Command::Resume => {
@@ -38,6 +38,11 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
         Command::Deny => answer(inner, Verdict::Denied),
         Command::Message(t) => message(inner, &t, learned),
     }
+}
+
+/// The agent is thinking on just these words, ahead of their end: they don't come in mid-task.
+fn thinking_on(s: &crate::state::State, text: &str) -> bool {
+    crate::headstart::held(s) && s.head.as_ref().is_some_and(|h| crate::headstart::same_words(&h.said, text))
 }
 
 fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
@@ -96,15 +101,15 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         // the rest of a request split at a pause comes after it.
         if !s.phase.is_busy() {
             // A part that never got to the agent: it doesn't have what it's thought to.
-            if s.rest.take().is_some_and(|r| r.said.is_empty()) {
+            if let Some(had) = s.rest.take().and_then(|r| r.had) {
                 if let Some(h) = s.head.as_mut().filter(|h| h.what == Started::Sent) {
-                    h.what = Started::Failed;
+                    (h.what, h.done) = (Started::Failed, Some(had));
                 }
             }
         }
         // Thinking on this with its actions held: they're let go only once it has these words, or
         // has them already.
-        let went_on = crate::headstart::held(s) && s.head.as_ref().is_some_and(|h| !crate::headstart::same_words(&h.said, text));
+        let went_on = s.head.as_ref().is_some_and(|h| h.held && h.what == Started::Sent && !crate::headstart::same_words(&h.said, text));
         let head = if went_on { s.head.clone() } else { s.head.take() };
         // An app still opening for this request is Glide's own doing, not a task the words
         // interrupt; its worker leaves the phase alone from here.
@@ -121,6 +126,12 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         // It has every word of this: nothing to add but the recognizer's other readings.
         if crate::headstart::same_words(&h.said, text) {
             inner.update(|s| {
+                if h.held {
+                    s.ahead.let_go = h.id;
+                    if let Some(answer) = s.ahead.reply.take() {
+                        s.show_reply(&answer);
+                    }
+                }
                 s.requests.push(text.to_string());
                 let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
                 s.requests.drain(..old);
@@ -153,8 +164,8 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                     let message = with_also(whole.clone(), &also);
                     // One still waiting (the last request's) goes first, not overwritten.
                     s.rest = Some(match s.rest.take() {
-                        Some(old) => crate::state::Rest { said: if old.said.is_empty() { text.to_string() } else { format!("{}\n\n{text}", old.said) }, message: format!("{}\n\n{message}", old.message) },
-                        None => crate::state::Rest { said: text.to_string(), message },
+                        Some(old) => crate::state::Rest { said: if old.said.is_empty() { text.to_string() } else { format!("{}\n\n{text}", old.said) }, message: format!("{}\n\n{message}", old.message), had: None },
+                        None => crate::state::Rest { said: text.to_string(), message, had: None },
                     });
                 }
                 on_it
@@ -170,10 +181,16 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             let h = head.as_ref().expect("matched");
             // Several things, all of them started: the agent has its own, and hears of this one.
             if !all && crate::headstart::same_words(said, text) {
-                inner.update(|s| s.inbox.push(prompts::opened_for_user(&h.part, app)));
+                inner.update(|s| s.inbox.extend(h.apps().iter().map(|(app, part)| prompts::opened_for_user(part, app))));
                 return;
             }
-            inner.update(|s| s.inbox.push(if all { prompts::opened_for_user(text, app) } else { prompts::opened_as_they_spoke(app, &h.part) }));
+            inner.update(|s| {
+                if all {
+                    s.inbox.push(prompts::opened_for_user(text, app));
+                } else {
+                    s.inbox.extend(h.apps().iter().map(|(app, part)| prompts::opened_as_they_spoke(app, part)));
+                }
+            });
             if all {
                 return;
             }
@@ -182,10 +199,12 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                 return;
             }
         }
-        // This part didn't start, but the agent has the ones before it.
-        Some((Started::Failed, _)) if head.as_ref().is_some_and(|h| h.done.is_some()) => {
-            let done = head.as_ref().and_then(|h| h.done.clone()).unwrap_or_default();
-            to_agent_as(inner, text, &prompts::whole_request(text, &done), was, also);
+        // This part didn't start, but the ones before it did.
+        Some((Started::Failed, _)) if head.as_ref().is_some_and(|h| h.done.is_some() || !h.opened.is_empty()) => {
+            let h = head.as_ref().expect("matched");
+            inner.update(|s| s.inbox.extend(h.opened.iter().map(|(app, part)| prompts::opened_as_they_spoke(app, part))));
+            let message = h.done.as_ref().map_or_else(|| text.to_string(), |done| prompts::whole_request(text, done));
+            to_agent_as(inner, text, &message, was, also);
             return;
         }
         _ => {}
@@ -352,11 +371,11 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         }
         // The screen goes with it, so the model can act on what's there without looking first
         // (a step, ~1.4 s; reading it takes tens of ms).
-        Outgoing::Request(message) => send_with_screen(inner, session, pick, move |screen| match screen {
+        Outgoing::Request(message) => send_with_screen(inner, session, pick, head, move |screen| match screen {
             Some(screen) => prompts::request_seen(&message, &screen),
             None => message,
         }),
-        Outgoing::AfterPause(text) => send_with_screen(inner, session, pick, move |screen| match screen {
+        Outgoing::AfterPause(text) => send_with_screen(inner, session, pick, head, move |screen| match screen {
             Some(screen) => prompts::after_pause_seen(&text, &screen),
             None => format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)"),
         }),
@@ -445,6 +464,7 @@ fn send_with_screen(
     inner: &Arc<Inner>,
     session: Arc<dyn glide_provider::Session>,
     pick: Option<(glide_core::Pick, bool)>,
+    head: Option<u64>,
     message: impl FnOnce(Option<String>) -> String + Send + 'static,
 ) {
     let reader = inner.clone();
@@ -460,6 +480,10 @@ fn send_with_screen(
         });
         let text = message(screen_within(&reader, SCREEN_BUDGET, pick.map(|(p, _)| p)));
         let picture = picture.and_then(|rx| rx.recv().ok().flatten());
+        // Thought ahead on a turn that was dropped while this waited here.
+        if head.is_some_and(|id| reader.read(|s| crate::headstart::dropped(s, id))) {
+            return;
+        }
         send_picked(&session_for_user(&reader, session), text, pick, picture);
     });
 }
@@ -574,7 +598,7 @@ pub fn resume(inner: &Arc<Inner>) {
                 }
                 (s.to_the_end.is_some() && !rest.as_ref().is_some_and(|r| r.message.contains(prompts::TO_THE_END)), rest, std::mem::take(&mut s.inbox))
             });
-            send_with_screen(inner, session, None, move |screen| {
+            send_with_screen(inner, session, None, None, move |screen| {
                 let resume = with_notes(notes, &screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen)));
                 let resume = match rest {
                     Some(rest) => format!("{resume}\n\n{}", rest.message),
@@ -705,7 +729,7 @@ mod tests {
     fn a_request_carries_the_picks_elements_and_picture() {
         let inner = inner(0);
         let session = Arc::new(Sent::default());
-        send_with_screen(&inner, session.clone(), Some((AREA, false)), |screen| prompts::request_seen("what's this?", &screen.unwrap()));
+        send_with_screen(&inner, session.clone(), Some((AREA, false)), None, |screen| prompts::request_seen("what's this?", &screen.unwrap()));
         let sent = sent_after(&inner, &session);
         let (text, picture) = &sent[0];
         assert!(text.contains("Picked elements: [1]\n"), "{text}");
@@ -718,7 +742,7 @@ mod tests {
     fn a_message_without_a_pick_goes_as_it_was() {
         let inner = inner(0);
         let session = Arc::new(Sent::default());
-        send_with_screen(&inner, session.clone(), None, |screen| prompts::request_seen("open mail", &screen.unwrap()));
+        send_with_screen(&inner, session.clone(), None, None, |screen| prompts::request_seen("open mail", &screen.unwrap()));
         let (text, picture) = &sent_after(&inner, &session)[0];
         assert!(!text.contains("Picked"), "{text}");
         assert_eq!(picture, &None);

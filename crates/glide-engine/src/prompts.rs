@@ -193,6 +193,9 @@ pub fn whole_request(whole: &str, part: &str) -> String {
 /// planned has run.
 pub fn went_on(whole: &str, had: &str, done: Option<&str>) -> String {
     let done = done.map(|d| format!(" “{d}” is done, from before that.")).unwrap_or_default();
+    if had.is_empty() {
+        return format!("{whole}\n\n(Their whole request. None of the actions you planned while they were still talking have run.{done} Go by these words.)");
+    }
     format!("{whole}\n\n(Their whole request, in place of “{had}”, which you got while they were still talking. None of the actions you planned for that have run.{done} Go by these words.)")
 }
 

@@ -629,6 +629,10 @@ pub fn hold(inner: &Inner) -> Result<(), String> {
             if s.stopping {
                 return Err("Not done: this was called off.".into());
             }
+            // Stopped before the message had left: it went after that.
+            if s.is_paused() {
+                return Err("Not done: the user stopped you.".into());
+            }
             // Planned before it heard they went on, or along with one just refused.
             if s.ahead.unheard {
                 return Err(refuse(s));
@@ -1929,5 +1933,63 @@ mod tests {
         crate::foreground::apply(&inner, AgentEvent::TurnEnd { ok: false, interrupted: true, text: String::new(), duration_ms: 0 });
         plain_answer(&inner, "**95**");
         assert!(inner.read(|s| s.reply.is_some()), "nobody sees the answer");
+    }
+
+    /// Listening on a desktop that opens apps, and counts them.
+    fn listening_with_apps() -> (Arc<Inner>, Arc<Recorded>, Arc<SlowApps>) {
+        let desk = Arc::new(SlowApps(Default::default()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
+        inner.update(|s| (s.phase, s.talk, s.utt) = (Phase::Idle, Talk::HandsFree, Some(1)));
+        fake_judge(&inner);
+        (inner, session, desk)
+    }
+
+    /// The agent writes an `act` call that opens an app, as its stream brings it.
+    fn agent_writes_an_act(inner: &Arc<Inner>) {
+        crate::foreground::apply(inner, AgentEvent::ToolInputDelta { index: 0, json: r#"{"actions": [{"do": "open_app", "name": "Xcode"}"#.into() });
+        std::thread::sleep(Duration::from_millis(700));
+    }
+
+    #[test]
+    fn a_dropped_turns_act_still_being_written_runs_nothing() {
+        let (inner, session, desk) = listening_with_apps();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        crate::tools::early_start(&inner, 0, "mcp__glide__act");
+        // Quiet since (`pause_after`: last heard at 1 s). The recognizer cancels the utterance, as `voice` does it.
+        std::thread::sleep(Duration::from_millis(1_700));
+        inner.update(|s| (s.transcript, s.utt) = (Default::default(), None));
+        over(&inner);
+        agent_writes_an_act(&inner);
+        assert_eq!(desk.0.load(std::sync::atomic::Ordering::SeqCst), 0, "opened an app for a dropped turn");
+    }
+
+    #[test]
+    fn a_dropped_turns_act_doesnt_leave_the_panel_working() {
+        let (inner, session, _desk) = listening_with_apps();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        crate::tools::early_start(&inner, 0, "mcp__glide__act");
+        // Quiet since (`pause_after`: last heard at 1 s). The recognizer cancels the utterance, as `voice` does it.
+        std::thread::sleep(Duration::from_millis(1_700));
+        inner.update(|s| (s.transcript, s.utt) = (Default::default(), None));
+        over(&inner);
+        agent_writes_an_act(&inner);
+        crate::foreground::apply(&inner, AgentEvent::TurnEnd { ok: false, interrupted: true, text: String::new(), duration_ms: 0 });
+        assert_eq!(inner.read(|s| s.phase.clone()), Phase::Idle, "nothing runs, and the panel says it does");
+    }
+
+    #[test]
+    fn a_stop_before_the_message_left_holds_after_the_turns_end() {
+        let (inner, session) = listening();
+        inner.queue_send(|| std::thread::sleep(Duration::from_millis(200)));
+        pause_after(&inner, NOTE);
+        crate::engine::pause(&inner, false);
+        turn_over(&inner);
+        let got = sent(&inner, &session);
+        assert!(inner.read(State::is_paused));
+        assert!(got.is_empty() || hold(&inner).is_err(), "stopped, yet the agent got it and its calls go: {got:?}");
     }
 }

@@ -52,9 +52,13 @@ class S:
 def question(prefix, quiet):
     return ("Heard so far, and they went quiet: " if quiet else "Heard so far: ")+json.dumps(prefix)
 def parse(r):
-    m=re.search(r"\{.*\}", r, re.S)
-    try: return json.loads(m.group(0)) if m else None
-    except Exception: return None
+    # As judge::parse: the last answer in it.
+    last=None
+    for m in re.finditer(r"\{", r):
+        try: v,_=json.JSONDecoder().raw_decode(r[m.start():])
+        except ValueError: continue
+        if isinstance(v,dict) and "start" in v: last=v
+    return last
 def main():
     path=sys.argv[1]; model=sys.argv[2] if len(sys.argv)>2 else "haiku"; workers=int(sys.argv[3]) if len(sys.argv)>3 else 4
     jobs=queue.Queue(); res=[]

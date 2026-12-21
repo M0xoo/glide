@@ -254,10 +254,11 @@ fn question(open: &mut Open, ask: &Ask, max: Duration) -> Result<String, String>
     }
 }
 
-/// `{"start": "Go to Gmail", "as": "go"}` or `{"start": null}`, maybe with words around it.
+/// `{"start": "Go to Gmail", "as": "go"}` or `{"start": null}`, maybe with words around it. When it
+/// thinks again ("Wait, …") and answers twice, the last answer counts.
 pub fn parse(text: &str) -> Option<Start> {
-    let (from, to) = (text.find('{')?, text.rfind('}')?);
-    let v: serde_json::Value = serde_json::from_str(text.get(from..=to)?).ok()?;
+    let answers = text.match_indices('{').filter_map(|(at, _)| serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>().next()?.ok());
+    let v = answers.filter(|v| v.get("start").is_some()).last()?;
     let said = v.get("start")?.as_str()?.trim().to_string();
     let next = v.get("next").and_then(|n| n.as_str()).map(str::to_string);
     (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go"), next })
@@ -279,6 +280,13 @@ mod tests {
         assert_eq!(parse(r#"{"start": null}"#), None);
         assert_eq!(parse(r#"{"start": ""}"#), None);
         assert_eq!(parse("I think so"), None);
+    }
+
+    #[test]
+    fn an_answer_it_thinks_again_about_is_still_read() {
+        let once = "{\"start\": \"open Notes\", \"as\": \"go\"}\n\nWait, the {rule} says so.";
+        assert_eq!(parse(once).unwrap().said, "open Notes");
+        assert!(parse(&format!("{once}\n{{\"start\": null}}")).is_none());
     }
 
     #[test]

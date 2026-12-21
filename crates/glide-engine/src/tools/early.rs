@@ -115,10 +115,18 @@ fn run(inner: &Inner, rx: std::sync::mpsc::Receiver<Value>) -> Done {
             done.held = Some(why);
             continue;
         }
-        inner.update(|s| {
-            s.phase = Phase::Acting;
-            s.stage.driving = true;
+        // Called off since: the panel isn't on this any more.
+        let off = inner.update(|s| {
+            if !s.stopping {
+                s.phase = Phase::Acting;
+                s.stage.driving = true;
+            }
+            s.stopping
         });
+        if off {
+            done.held = Some("its turn was called off".into());
+            continue;
+        }
         desk::run_one(inner, &action, done.ran.len(), prev.as_ref(), true, &State::is_paused, pace, &mut done.report);
         inner.update(|s| {
             if s.phase == Phase::Acting {
@@ -143,6 +151,8 @@ fn not_now(inner: &Inner, action: &Action, first: bool) -> Option<String> {
     let busy = inner.read(|s| {
         if s.is_paused() {
             Some("the user took over")
+        } else if s.stopping {
+            Some("its turn was called off")
         } else if s.gate.has_pending() {
             Some("the user said something")
         } else if crate::headstart::held(s) {

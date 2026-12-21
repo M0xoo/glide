@@ -56,10 +56,10 @@
   .glide { fill: none; stroke: var(--lime); stroke-width: 26; stroke-linecap: round; }
   .phone .glide { stroke-width: 15; }
 
-  /* Hero: it and the ticker fit one screen. --h is one design pixel of its own, bound by the
-     width and by the height. 2.7vw and 2vw leave room for the ticker's tilt. */
-  :root { --screen: max(100svh, 500px); --h: min(min(100vw, 600px) / 390, (var(--screen) - 2.7vw) / 682); --end: 652; --t: calc(58 * var(--h)); --tilt: 2.7vw; }
-  .hero { display: grid; justify-content: center; align-content: center; height: clamp(calc(var(--end) * var(--h)), calc(var(--screen) - var(--t) / 2 - var(--tilt)), calc(var(--end) * 1.3 * var(--h))); }
+  /* Hero: it fits one screen. --h is one design pixel of its own, bound by the width and by
+     the height. */
+  :root { --screen: max(100svh, 500px); --h: min(min(100vw, 600px) / 390, var(--screen) / 652); --end: 652; }
+  .hero { display: grid; justify-content: center; align-content: center; height: clamp(calc(var(--end) * var(--h)), var(--screen), calc(var(--end) * 1.4 * var(--h))); }
   .hero .stage { width: calc(390 * var(--h)); height: calc(var(--end) * var(--h)); z-index: 1; }
   .hero .scene { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
   .hero .phone { display: block; } .hero .wide { display: none; }
@@ -78,13 +78,8 @@
   .pitch .btn { width: 100%; height: calc(54 * var(--h)); margin-top: calc(13 * var(--h)); font-size: calc(20 * var(--h)); }
   .pitch small { display: none; font-size: max(14px, calc(18 * var(--h))); color: var(--mute); }
 
-  /* Ticker */
-  .band { position: relative; z-index: 2; overflow-x: clip; }
-  .ticker { width: 108vw; margin: calc(var(--t) / -2) 0 calc(var(--t) / -2) -4vw; background: var(--ink); color: var(--lime); transform: rotate(-3deg); overflow: hidden; white-space: nowrap; font: 400 calc(var(--t) * .6)/var(--t) var(--display); }
-  .ticker div { display: inline-flex; animation: ticker 32s linear infinite; }
-  .ticker span::after { content: ""; display: inline-block; width: .34em; height: .34em; margin: 0 .34em; border-radius: 50%; background: var(--orange); vertical-align: .22em; }
-  @keyframes ticker { to { transform: translateX(-50%); } }
-  .ticker:hover div, .stopped .ticker div { animation-play-state: paused; }
+  /* The hero ends on a still curve, the one in the app icon. */
+  .edge { position: absolute; z-index: 2; left: 0; bottom: -1px; width: 100%; height: 7vw; fill: var(--purple); }
 
   /* Change your mind */
   .course { background: var(--purple); color: #fff; }
@@ -201,7 +196,7 @@
 
   /* Wider than tall: the hero is the wide composition. */
   @media (min-width: 760px) and (min-aspect-ratio: 5/4) {
-    :root { --screen: max(100svh, 540px); --h: calc(var(--c) / 1568); --end: 852; --t: calc(110 * var(--h)); --tilt: 2vw; }
+    :root { --screen: max(100svh, 540px); --h: calc(var(--c) / 1568); --end: 852; }
     .hero .stage { width: calc(1720 * var(--h)); }
     .hero .wide { display: block; } .hero .phone { display: none; }
     nav { width: var(--c); top: calc(34 * var(--h)); font-size: max(14px, calc(20 * var(--h))); }
@@ -214,7 +209,6 @@
     .pitch div { display: flex; align-items: center; gap: calc(26 * var(--h)); margin-top: calc(18 * var(--h)); }
     .pitch .btn { width: auto; margin: 0; height: max(44px, calc(78 * var(--h))); font-size: max(17px, calc(26 * var(--h))); }
     .pitch small { display: block; }
-    .ticker { transform: rotate(-2.2deg); }
   }
 
   @media (min-width: 1000px) {
@@ -326,9 +320,8 @@
       <small>Free and open source</small></div>
     </div>
   </div>
+  <svg class="edge" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 72C300 108 620 92 860 52 1080 16 1260 2 1440 22V100H0Z"/></svg>
 </section>
-
-<div class="band" aria-hidden="true"><div class="ticker"><div><span>TALK</span><span>WATCH</span><span>INTERRUPT</span><span>CHANGE YOUR MIND</span><span>DONE</span><span>TALK</span><span>WATCH</span><span>INTERRUPT</span><span>CHANGE YOUR MIND</span><span>DONE</span><span>TALK</span><span>WATCH</span><span>INTERRUPT</span><span>CHANGE YOUR MIND</span><span>DONE</span><span>TALK</span><span>WATCH</span><span>INTERRUPT</span><span>CHANGE YOUR MIND</span><span>DONE</span></div></div></div>
 
 <main>
 <section class="course on-dark" id="how">

@@ -25,7 +25,7 @@
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
-  body { margin: 0; background: var(--cream); color: var(--ink); font: 500 18px/1.45 var(--text); overflow-x: clip; }
+  body { margin: 0; background: var(--cream); color: var(--ink); font: 500 17px/1.45 var(--text); overflow-x: clip; }
   h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
   ul, ol { list-style: none; }
   h1, h2, h3 { font-family: var(--display); font-weight: 400; line-height: .98; letter-spacing: -.025em; }
@@ -43,8 +43,8 @@
   .wide, .br { display: none; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: .5em; white-space: nowrap;
-    padding: 0 1.4em; height: 64px; border-radius: 99px; background: var(--ink); color: #fff;
-    font-weight: 700; font-size: 21px; text-decoration: none; transition: transform .2s cubic-bezier(.3,1.6,.5,1);
+    padding: 0 1.4em; height: 56px; border-radius: 99px; background: var(--ink); color: #fff;
+    font-weight: 700; font-size: 19px; text-decoration: none; transition: transform .2s cubic-bezier(.3,1.6,.5,1);
   }
   .btn:hover { transform: rotate(-2deg) scale(1.03); }
   .btn:active { transform: scale(.97); }
@@ -56,27 +56,31 @@
   .glide { fill: none; stroke: var(--lime); stroke-width: 26; stroke-linecap: round; }
   .phone .glide { stroke-width: 15; }
 
-  /* Hero */
-  .hero .stage { height: calc(950 * var(--u)); z-index: 1; }
+  /* Hero: it and the ticker fit one screen. --h is one design pixel of its own, bound by the
+     width and by the height. 2.7vw and 2vw leave room for the ticker's tilt. */
+  :root { --screen: max(100svh, 500px); --h: min(min(100vw, 600px) / 390, (var(--screen) - 2.7vw) / 682); --end: 652; --t: calc(58 * var(--h)); --tilt: 2.7vw; }
+  .hero { display: grid; justify-content: center; align-content: center; height: clamp(calc(var(--end) * var(--h)), calc(var(--screen) - var(--t) / 2 - var(--tilt)), calc(var(--end) * 1.3 * var(--h))); }
+  .hero .stage { width: calc(390 * var(--h)); height: calc(var(--end) * var(--h)); z-index: 1; }
   .hero .scene { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
-  nav { position: absolute; z-index: 3; left: calc(20 * var(--u)); right: calc(20 * var(--u)); top: calc(20 * var(--u)); display: flex; align-items: center; gap: 32px; font-weight: 600; font-size: 17px; }
+  .hero .phone { display: block; } .hero .wide { display: none; }
+  nav { position: absolute; z-index: 3; left: 50%; width: calc(350 * var(--h)); translate: -50%; top: calc(16 * var(--h)); display: flex; align-items: center; gap: calc(40 * var(--h)); font-weight: 600; }
   nav a { text-decoration: none; }
   nav a:not(.btn, .brand):hover { text-decoration: underline; }
-  .brand { display: flex; align-items: center; gap: 9px; margin-right: auto; font: 400 29px/1.2 var(--display); }
-  .brand svg { width: 44px; }
-  nav .btn { height: 44px; font-size: 15px; }
+  .brand { display: flex; align-items: center; gap: .3em; margin-right: auto; font: 400 calc(29 * var(--h))/1.2 var(--display); }
+  .brand svg { width: 1.5em; }
+  nav .btn { height: calc(44 * var(--h)); font-size: calc(15 * var(--h)); }
   nav .plain { display: none; }
-  h1 { position: absolute; z-index: 1; left: calc(18 * var(--u)); top: calc(92 * var(--u)); font-size: calc(94 * var(--u)); }
+  h1 { position: absolute; z-index: 1; left: calc(18 * var(--h)); top: calc(72 * var(--h)); font-size: calc(66 * var(--h)); line-height: .992; white-space: nowrap; }
   h1 span { display: block; }
-  h1 .b { color: var(--purple); width: min-content; }
-  .pitch { position: absolute; z-index: 3; left: calc(20 * var(--u)); right: calc(20 * var(--u)); top: calc(704 * var(--u)); }
-  .pitch p { font-weight: 600; font-size: 25px; line-height: 1.3; }
-  .pitch .btn { width: 100%; margin-top: 18px; }
-  .pitch small { display: block; margin-top: 10px; font-size: 16px; color: var(--mute); text-align: center; }
+  h1 .b { color: var(--purple); }
+  .pitch { position: absolute; z-index: 3; left: calc(20 * var(--h)); right: calc(20 * var(--h)); top: calc(510 * var(--h)); }
+  .pitch p { font-weight: 600; font-size: calc(21 * var(--h)); line-height: 1.3; white-space: nowrap; }
+  .pitch .btn { width: 100%; height: calc(54 * var(--h)); margin-top: calc(13 * var(--h)); font-size: calc(20 * var(--h)); }
+  .pitch small { display: none; font-size: max(14px, calc(18 * var(--h))); color: var(--mute); }
 
   /* Ticker */
   .band { position: relative; z-index: 2; overflow-x: clip; }
-  .ticker { width: 108vw; margin: -31px 0 -31px -4vw; background: var(--ink); color: var(--lime); transform: rotate(-3deg); overflow: hidden; white-space: nowrap; font: 400 36px/62px var(--display); }
+  .ticker { width: 108vw; margin: calc(var(--t) / -2) 0 calc(var(--t) / -2) -4vw; background: var(--ink); color: var(--lime); transform: rotate(-3deg); overflow: hidden; white-space: nowrap; font: 400 calc(var(--t) * .6)/var(--t) var(--display); }
   .ticker div { display: inline-flex; animation: ticker 32s linear infinite; }
   .ticker span::after { content: ""; display: inline-block; width: .34em; height: .34em; margin: 0 .34em; border-radius: 50%; background: var(--orange); vertical-align: .22em; }
   @keyframes ticker { to { transform: translateX(-50%); } }
@@ -85,7 +89,7 @@
   /* Change your mind */
   .course { background: var(--purple); color: #fff; }
   .course .stage { padding: 92px 20px 40px; }
-  .course h2 { color: var(--cream); font-size: min(54px, 13.8cqw); }
+  .course h2 { color: var(--cream); font-size: min(44px, 11.4cqw); }
   .course p { margin-top: 24px; max-width: 34em; }
   .course .scene { width: calc(100% + 40px); margin: 22px -20px 0; }
   .js .cue { opacity: 0; transform: scale(.7); transform-box: fill-box; transform-origin: 20% 90%; transition: opacity .2s, transform .45s cubic-bezier(.3,1.7,.5,1); }
@@ -97,17 +101,17 @@
 
   /* Stickers */
   .boss .stage { padding: 72px 20px 64px; }
-  .boss h2 { font-size: min(68px, 17cqw); }
+  .boss h2 { font-size: min(52px, 13.4cqw); }
   .boss .intro { margin-top: 20px; }
   .stickers { display: grid; gap: 34px 26px; margin-top: 44px; }
   .sticker {
-    --r: -2deg; position: relative; display: flex; flex-direction: column; min-height: 290px; padding: 26px 24px;
+    --r: -2deg; position: relative; display: flex; flex-direction: column; min-height: 260px; padding: 26px 24px;
     border: 10px solid #fff; border-radius: 42px; background: var(--c); transform: rotate(var(--r));
     box-shadow: 0 14px 34px rgb(23 18 31 / .18); transition: transform .5s cubic-bezier(.3,1.7,.5,1), opacity .2s, box-shadow .3s;
   }
   .sticker:hover { transform: rotate(calc(var(--r) * -.6)) translateY(-6px); box-shadow: 0 26px 44px rgb(23 18 31 / .24); }
   .js .sticker.wait { opacity: 0; transform: rotate(calc(var(--r) * -4)) scale(1.25); }
-  .sticker h3 { font-size: 35px; letter-spacing: -.01em; }
+  .sticker h3 { font-size: 30px; letter-spacing: -.01em; }
   .sticker p { margin-top: .85em; line-height: 1.4; }
   .grab { --c: var(--orange); }
   .grab h3 { max-width: 7.2em; }
@@ -130,7 +134,7 @@
   .keys.down span, .keys:active span { box-shadow: 0 2px 0 #b9aef0; translate: 0 7px; }
   .aim { --c: var(--lilac); --r: 2deg; }
   .aim svg { width: 175px; margin: 4px auto 22px; }
-  .aim h3 { font-size: 33px; margin-top: auto; }
+  .aim h3 { font-size: 30px; margin-top: auto; }
     .hears { container-type: inline-size; position: relative; width: min(100%, 400px); aspect-ratio: 1; justify-self: center; display: grid; place-content: center; justify-items: center; text-align: center; color: #fff; transform: rotate(-6deg); transition: transform .8s cubic-bezier(.3,1.5,.5,1), opacity .2s; }
   .hears:hover { transform: rotate(14deg); }
   .js .hears.wait { opacity: 0; transform: rotate(-60deg) scale(1.2); }
@@ -146,7 +150,7 @@
   /* Models */
   .models { background: var(--lime); }
   .models .stage { padding: 60px 20px 44px; }
-  .models h2 { font-size: min(60px, 15.2cqw); }
+  .models h2 { font-size: min(48px, 12.2cqw); }
   .models p { margin-top: 28px; }
   .models ul { margin-top: 30px; border-bottom: 3px solid var(--ink); }
   .models li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 3px solid var(--ink); font-weight: 600; font-size: 15px; text-align: right; }
@@ -168,7 +172,7 @@
   /* Day off */
   .off { background: var(--orange); }
   .off .stage { padding: 52px 20px 40px; }
-  .off h2 { font-size: min(58px, 14.6cqw); }
+  .off h2 { font-size: min(48px, 12.2cqw); }
   .off .nap { width: 88%; margin: 34px auto 30px; }
   .off .btn { width: 100%; }
   .off p { margin-top: 16px; font-weight: 600; font-size: 16px; text-align: center; }
@@ -191,38 +195,42 @@
     .off .btn { width: auto; display: flex; max-width: 350px; margin: auto; }
   }
 
-  /* From here the hero is the wide composition. */
-  @media (min-width: 760px) {
-    .stage { --u: calc(min(100cqw, 1680px) / 1440); }
-    .hero .stage { width: min(100%, 1680px); height: calc(1010 * var(--u)); }
+  /* One content width for the hero and every section, bound by the window's height too. */
+  @media (min-width: 760px) { :root { --c: min(84vw, 1280px, (max(100svh, 540px) - 2vw) * 1.5); } }
+  @media (min-width: 1000px) and (max-aspect-ratio: 5/4) { :root { --c: min(84vw, 1280px); } }
+
+  /* Wider than tall: the hero is the wide composition. */
+  @media (min-width: 760px) and (min-aspect-ratio: 5/4) {
+    :root { --screen: max(100svh, 540px); --h: calc(var(--c) / 1568); --end: 852; --t: calc(110 * var(--h)); --tilt: 2vw; }
+    .hero .stage { width: calc(1720 * var(--h)); }
     .hero .wide { display: block; } .hero .phone { display: none; }
-    nav { left: calc(64 * var(--u)); right: calc(64 * var(--u)); top: calc(38 * var(--u)); gap: calc(40 * var(--u)); font-size: max(15px, calc(18 * var(--u))); }
+    nav { width: var(--c); top: calc(34 * var(--h)); font-size: max(14px, calc(20 * var(--h))); }
     nav .plain { display: block; }
-    nav .btn { height: max(40px, calc(54 * var(--u))); font-size: inherit; }
-    .brand { font-size: max(26px, calc(40 * var(--u))); } .brand svg { width: 1.5em; }
-    h1 { left: calc(58 * var(--u)); top: calc(186 * var(--u)); font-size: calc(240 * var(--u)); line-height: .992; }
-    h1 .b { width: auto; white-space: nowrap; }
-    .pitch { left: calc(64 * var(--u)); right: auto; top: calc(706 * var(--u)); }
-    .pitch p { font-size: max(19px, calc(34 * var(--u))); }
-    .pitch .btn { width: auto; height: max(50px, calc(76 * var(--u))); margin-top: calc(26 * var(--u)); font-size: max(18px, calc(24 * var(--u))); }
-    .pitch small { text-align: left; margin-top: calc(14 * var(--u)); font-size: max(14px, calc(18 * var(--u))); }
-    .ticker { --t: min(7vw, 118px); margin-top: calc(var(--t) * -.5); margin-bottom: calc(var(--t) * -.5); transform: rotate(-2.2deg); font-size: calc(var(--t) * .6); line-height: var(--t); }
+    nav .btn { height: max(34px, calc(58 * var(--h))); font-size: inherit; }
+    .brand { font-size: max(24px, calc(44 * var(--h))); }
+    h1 { left: calc(66 * var(--h)); top: calc(112 * var(--h)); font-size: calc(262 * var(--h)); }
+    .pitch { left: calc(76 * var(--h)); right: auto; top: calc(664 * var(--h)); }
+    .pitch p { font-size: max(18px, calc(36 * var(--h))); }
+    .pitch div { display: flex; align-items: center; gap: calc(26 * var(--h)); margin-top: calc(18 * var(--h)); }
+    .pitch .btn { width: auto; margin: 0; height: max(44px, calc(78 * var(--h))); font-size: max(17px, calc(26 * var(--h))); }
+    .pitch small { display: block; }
+    .ticker { transform: rotate(-2.2deg); }
   }
 
   @media (min-width: 1000px) {
-    .stage { width: min(100%, 1680px); }
+    .stage { --u: calc(var(--c) / 1312); width: calc(1440 * var(--u)); }
     .wide { display: block; } .phone { display: none; }
-    .course .stage { height: calc(1010 * var(--u)); padding: calc(160 * var(--u)) calc(64 * var(--u)) 0; }
-    .course h2 { font-size: calc(112 * var(--u)); }
-    .course p { position: relative; margin-top: calc(38 * var(--u)); width: calc(610 * var(--u)); font-size: calc(26 * var(--u)); }
-    .course .scene { position: absolute; inset: 0; width: 100%; margin: 0; }
-    .boss .stage { padding: calc(110 * var(--u)) calc(64 * var(--u)) calc(120 * var(--u)); }
+    .course .stage { height: calc(930 * var(--u)); padding: calc(118 * var(--u)) calc(64 * var(--u)) 0; }
+    .course h2 { font-size: calc(96 * var(--u)); }
+    .course p { position: relative; margin-top: calc(34 * var(--u)); width: calc(610 * var(--u)); font-size: max(16px, calc(24 * var(--u))); }
+    .course .scene { position: absolute; left: 0; top: calc(-70 * var(--u)); width: 100%; margin: 0; }
+    .boss .stage { padding: calc(96 * var(--u)) calc(64 * var(--u)) calc(100 * var(--u)); }
     .boss header { display: flex; align-items: flex-end; justify-content: space-between; }
-    .boss h2 { font-size: calc(150 * var(--u)); }
+    .boss h2 { font-size: calc(112 * var(--u)); }
     .boss .intro { width: calc(392 * var(--u)); margin: 0; font-size: max(17px, calc(24 * var(--u))); }
-    .stickers { grid-template-columns: repeat(24, 1fr); gap: calc(56 * var(--u)) 0; margin-top: calc(76 * var(--u)); align-items: center; }
-    .sticker { min-height: calc(420 * var(--u)); padding: calc(42 * var(--u)) calc(42 * var(--u)); border-radius: calc(54 * var(--u)); }
-    .sticker h3 { font-size: calc(56 * var(--u)); } .sticker p { font-size: max(16px, calc(25 * var(--u))); }
+    .stickers { grid-template-columns: repeat(24, 1fr); gap: calc(50 * var(--u)) 0; margin-top: calc(60 * var(--u)); align-items: center; }
+    .sticker { min-height: calc(390 * var(--u)); padding: calc(42 * var(--u)) calc(42 * var(--u)); border-radius: calc(54 * var(--u)); }
+    .sticker h3 { font-size: calc(50 * var(--u)); } .sticker p { font-size: max(15px, calc(23 * var(--u))); }
     .grab { grid-column: 1 / 13; --r: -2.5deg; } .grab h3 { max-width: none; }
     .grab p { max-width: calc(360 * var(--u)); }
     .grab .arrow { width: calc(156 * var(--u)); right: calc(26 * var(--u)); bottom: calc(22 * var(--u)); }
@@ -236,20 +244,20 @@
     .hears { grid-column: 9 / 19; width: calc(500 * var(--u)); margin: calc(-20 * var(--u)) 0; z-index: 0; }
     .esc, .hears { grid-row: 2; } .aim { grid-column: 18 / 25; grid-row: 2; --r: -3deg; padding-left: calc(30 * var(--u)); padding-right: calc(20 * var(--u)); }
     .aim h3 { font-size: calc(34 * var(--u)); } .aim p { font-size: max(16px, calc(23 * var(--u))); } .aim svg { width: calc(210 * var(--u)); }
-    .models .stage { display: grid; grid-template-columns: 1fr calc(676 * var(--u)); gap: calc(40 * var(--u)); padding: calc(110 * var(--u)) calc(64 * var(--u)); }
-    .models h2 { font-size: calc(104 * var(--u)); }
+    .models .stage { display: grid; grid-template-columns: 1fr calc(676 * var(--u)); gap: calc(40 * var(--u)); padding: calc(96 * var(--u)) calc(64 * var(--u)); }
+    .models h2 { font-size: calc(86 * var(--u)); }
     .models p { width: calc(480 * var(--u)); font-size: max(17px, calc(26 * var(--u))); margin-top: calc(48 * var(--u)); }
-    .models ul { margin: calc(10 * var(--u)) 0 0; align-self: start; border-width: 4px; } .models li { border-width: 4px; padding: 0; height: calc(150 * var(--u)); font-size: max(16px, calc(22 * var(--u))); }
-    .models b { font-size: calc(58 * var(--u)); }
+    .models ul { margin: calc(10 * var(--u)) 0 0; align-self: start; } .models li { padding: 0; height: calc(118 * var(--u)); font-size: max(16px, calc(22 * var(--u))); }
+    .models b { font-size: calc(46 * var(--u)); }
     .setup .stage { padding: calc(90 * var(--u)) calc(64 * var(--u)) calc(70 * var(--u)); }
-    .setup h2 { font-size: calc(72 * var(--u)); }
+    .setup h2 { font-size: calc(68 * var(--u)); }
     .setup .wide { width: calc(1440 * var(--u)); margin: calc(20 * var(--u)) calc(-64 * var(--u)) 0; }
     .setup ol { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0; margin-top: calc(24 * var(--u)); margin-right: calc(-32 * var(--u)); }
     .setup li { height: auto; padding-right: calc(70 * var(--u)); font-size: max(16px, calc(20 * var(--u))); }
     .setup h3 { font-size: calc(34 * var(--u)); margin-bottom: .4em; }
-    .off .stage { height: calc(646 * var(--u)); padding: calc(82 * var(--u)) calc(64 * var(--u)) 0; }
+    .off .stage { height: calc(646 * var(--u)); padding: calc(96 * var(--u)) calc(64 * var(--u)) 0; }
     .off { overflow: clip; }
-    .off h2 { font-size: calc(118 * var(--u)); }
+    .off h2 { font-size: calc(104 * var(--u)); }
     .off .nap { position: absolute; right: 0; top: 0; width: calc(600 * var(--u)); margin: 0; }
     .off .get { display: flex; align-items: center; gap: calc(30 * var(--u)); margin-top: calc(72 * var(--u)); }
     .off .btn { width: auto; height: max(54px, calc(76 * var(--u))); font-size: max(18px, calc(24 * var(--u))); }
@@ -282,40 +290,40 @@
 </svg>
 
 <section class="hero">
-  <div class="stage">
     <nav aria-label="Main">
       <a class="brand" href="./"><svg viewBox="0 0 60 48" aria-hidden="true"><path d="M5 40C23 46 29 14 47 9" fill="none" stroke="#6c4cf1" stroke-width="9" stroke-linecap="round"/><circle cx="50" cy="10" r="9" fill="#6c4cf1"/></svg>glide.</a>
       <a class="plain" href="#how">How it works</a>
       <a class="plain" href="https://github.com/M0xoo/glide">GitHub</a>
       <a class="btn" href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg">Get it free</a>
     </nav>
+  <div class="stage">
 
-    <svg class="scene wide" viewBox="0 0 1440 1010" aria-hidden="true">
-      <circle cx="1150" cy="236" r="262" fill="#ff6b35"/><circle cx="880" cy="850" r="150" fill="#c6f432"/>
-      <path class="glide" d="M905 838C1120 850 1420 850 1396 690 1370 560 1010 720 1010 560 1010 470 1180 440 1276 394"/>
+    <svg class="scene wide" viewBox="0 0 1720 852" aria-hidden="true">
+      <circle cx="1420" cy="240" r="275" fill="#ff6b35"/><circle cx="1180" cy="762" r="122" fill="#c6f432"/>
+      <path class="glide" d="M1480 726C1640 726 1720 690 1700 630 1680 570 1570 590 1420 604 1260 620 1116 640 1112 555 1108 460 1330 430 1538 392"/>
     </svg>
-    <svg class="scene phone" viewBox="0 0 390 950" aria-hidden="true">
-      <circle cx="292" cy="508" r="140" fill="#ff6b35"/><circle cx="64" cy="622" r="60" fill="#c6f432"/>
-      <path class="glide" d="M200 640C330 650 410 640 380 590 350 545 318 585 296 548"/>
+    <svg class="scene phone" viewBox="0 0 390 652" aria-hidden="true">
+      <circle cx="292" cy="340" r="135" fill="#ff6b35"/><circle cx="64" cy="450" r="56" fill="#c6f432"/>
+      <path class="glide" d="M200 474C330 484 408 462 384 424 360 388 324 424 300 390"/>
     </svg>
 
     <h1><span>Look,</span> <span class="b">no hands.</span></h1>
 
-    <svg class="scene wide" style="z-index:2" viewBox="0 0 1440 1010" role="img" aria-label="You say: reply to Sam, say I’m on my way. Glide writes the email and its cursor lands on Send.">
-      <g transform="rotate(4 1132 275)"><use href="#mail" x="890" y="126" style="filter:drop-shadow(0 26px 30px rgb(23 18 31/.35))"/><g transform="translate(1263 376)"><g class="land"><use href="#ring"/></g></g></g>
-      <g transform="rotate(-3 900 838)"><rect x="624" y="794" width="552" height="88" rx="44" fill="#fff" style="filter:drop-shadow(0 14px 17px rgb(23 18 31/.18))"/><use href="#wave" x="661" y="838" color="#6c4cf1"/><text x="742" y="847" font-size="26" fill="#17121f">reply to Sam, say I’m on my way</text></g>
-      <g class="tip" transform="translate(1276 394)"><use href="#cursor" transform="rotate(4) scale(1.15)"/></g>
+    <svg class="scene wide" style="z-index:2" viewBox="0 0 1720 852" role="img" aria-label="You say: reply to Sam, say I’m on my way. Glide writes the email and its cursor lands on Send.">
+      <g transform="rotate(4 1397 270)"><g transform="translate(1150 112) scale(1.02)"><use href="#mail" style="filter:drop-shadow(0 26px 30px rgb(23 18 31/.35))"/></g><g transform="translate(1530 367)"><g class="land"><use href="#ring"/></g></g></g>
+      <g transform="translate(376 -108) rotate(-3 900 838)"><rect x="624" y="794" width="552" height="88" rx="44" fill="#fff" style="filter:drop-shadow(0 14px 17px rgb(23 18 31/.18))"/><use href="#wave" x="661" y="838" color="#6c4cf1"/><text x="742" y="847" font-size="26" fill="#17121f">reply to Sam, say I’m on my way</text></g>
+      <g class="tip" transform="translate(1538 392)"><use href="#cursor" transform="rotate(4) scale(1.15)"/></g>
     </svg>
-    <svg class="scene phone" style="z-index:2" viewBox="0 0 390 950" role="img" aria-label="You say: reply to Sam, say I’m on my way. Glide writes the email and its cursor lands on Send.">
-      <g transform="rotate(4 215 470)"><g transform="translate(62 386) scale(.63)"><use href="#mail" style="filter:drop-shadow(0 26px 30px rgb(23 18 31/.35))"/></g><g transform="translate(297 543) scale(.6)"><g class="land"><use href="#ring"/></g></g></g>
-      <g transform="rotate(-3 190 640)"><rect x="16" y="612" width="350" height="58" rx="29" fill="#fff" style="filter:drop-shadow(0 10px 12px rgb(23 18 31/.18))"/><g transform="translate(40 641) scale(.69)"><use href="#wave" color="#6c4cf1"/></g><text x="93" y="647" font-size="17" fill="#17121f">reply to Sam, say I’m on my way</text></g>
-      <g class="tip" transform="translate(296 548)"><use href="#cursor" transform="rotate(4) scale(.72)"/></g>
+    <svg class="scene phone" style="z-index:2" viewBox="0 0 390 652" role="img" aria-label="You say: reply to Sam, say I’m on my way. Glide writes the email and its cursor lands on Send.">
+      <g transform="rotate(4 214.5 320)"><g transform="translate(62 222) scale(.63)"><use href="#mail" style="filter:drop-shadow(0 26px 30px rgb(23 18 31/.35))"/></g><g transform="translate(297 379.5) scale(.6)"><g class="land"><use href="#ring"/></g></g></g>
+      <g transform="translate(0 -167) rotate(-3 190 640)"><rect x="16" y="612" width="350" height="58" rx="29" fill="#fff" style="filter:drop-shadow(0 10px 12px rgb(23 18 31/.18))"/><g transform="translate(40 641) scale(.69)"><use href="#wave" color="#6c4cf1"/></g><text x="93" y="647" font-size="17" fill="#17121f">reply to Sam, say I’m on my way</text></g>
+      <g class="tip" transform="translate(300 390)"><use href="#cursor" transform="rotate(4) scale(.6)"/></g>
     </svg>
 
     <div class="pitch">
       <p>Say it. Your Mac does it. You&nbsp;watch.</p>
-      <a class="btn purple" id="download" href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
-      <small>Free and open source</small>
+      <div><a class="btn purple" id="download" href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+      <small>Free and open source</small></div>
     </div>
   </div>
 </section>
@@ -325,12 +333,12 @@
 <main>
 <section class="course on-dark" id="how">
   <div class="stage">
-    <h2>Change your mind. <br class="br">It changes course.</h2>
+    <h2>Change your mind. <br>It changes course.</h2>
     <p>Cut in out loud, mid-task. Glide holds its next click while you talk, then carries on with the new plan.</p>
-    <svg class="scene wide scrub" data-ext="600" viewBox="0 1010 1440 1010" role="img" aria-label="Glide is heading for hotels in Lisbon. You say: no wait, Porto. It swerves and opens Porto instead.">
+    <svg class="scene wide scrub" data-ext="1600" viewBox="0 1010 1440 1010" role="img" aria-label="Glide is heading for hotels in Lisbon. You say: no wait, Porto. It swerves and opens Porto instead.">
       <g class="lisbon"><path d="M760 1690C900 1660 960 1560 1080 1540" fill="none" stroke="#d9d0ff" stroke-width="10" stroke-linecap="round" stroke-dasharray="1 26" opacity=".7"/>
         <g transform="rotate(-4 1220 1510)"><rect x="1070" y="1420" width="310" height="180" rx="28" fill="#5a3bdc" stroke="#8d75f7" stroke-width="3"/><text class="display" x="1098" y="1510" font-size="65" fill="#d9d0ff">Lisbon</text><text x="1100" y="1556" font-size="21" fill="#d9d0ff">Hotels, 12 to 14 April</text></g></g>
-      <path class="glide" d="M-600 1800H-300C-200 1800 -72 1780 0 1800 180 1850 300 1760 420 1740 560 1715 640 1720 740 1694 830 1672 850 1760 900 1830 940 1890 1010 1900 1060 1892 1090 1888 1130 1888 1160 1890"/>
+      <path class="glide" d="M-1600 1800H-300C-200 1800 -72 1780 0 1800 180 1850 300 1760 420 1740 560 1715 640 1720 740 1694 830 1672 850 1760 900 1830 940 1890 1010 1900 1060 1892 1090 1888 1130 1888 1160 1890"/>
       <g transform="rotate(4 1200 1810)"><rect x="1020" y="1672" width="370" height="270" rx="28" fill="#fff4e6" style="filter:drop-shadow(0 14px 17px rgb(23 18 31/.18))"/><text class="display" x="1050" y="1770" font-size="82" fill="#17121f">Porto</text><text x="1052" y="1820" font-size="22" fill="#17121f">Hotels, 12 to 14 April</text><rect x="1050" y="1850" width="170" height="58" rx="29" fill="#6c4cf1"/><text x="1135" y="1887" font-size="21" fill="#fff" text-anchor="middle">See rooms</text><g transform="translate(1135 1879) scale(.79)"><g class="land"><use href="#ring"/></g></g></g>
       <g transform="rotate(-2 330 1650)"><rect x="64" y="1600" width="470" height="92" rx="46" fill="#fff" style="filter:drop-shadow(0 14px 17px rgb(23 18 31/.18))"/><use href="#wave" x="102" y="1646" color="#6c4cf1"/><text x="186" y="1656" font-size="27" fill="#17121f">find me a hotel in Lisbon</text></g>
       <g transform="rotate(3 730 1580)"><g class="cue" data-at=".55"><rect x="580" y="1530" width="350" height="92" rx="46" fill="#ff6b35" style="filter:drop-shadow(0 14px 17px rgb(23 18 31/.18))"/><use href="#wave" x="618" y="1576" color="#17121f"/><text x="702" y="1586" font-size="28" fill="#17121f">no wait, Porto</text></g></g>
@@ -383,8 +391,8 @@
 <section class="setup on-dark">
   <div class="stage">
     <h2>Set it up once.</h2>
-    <svg class="wide scrub" data-ext="600" data-both viewBox="0 4540 1440 180" aria-hidden="true">
-      <path class="glide" style="stroke-width:18" d="M-620 4700H-220C-130 4700 -90 4682 -20 4700 60 4720 40 4660 88 4640 220 4590 320 4680 424 4672 560 4660 640 4596 760 4596 900 4596 980 4660 1096 4648 1240 4630 1320 4560 1470 4590H2070"/>
+    <svg class="wide scrub" data-ext="1600" data-both viewBox="0 4540 1440 180" aria-hidden="true">
+      <path class="glide" style="stroke-width:18" d="M-1620 4700H-220C-130 4700 -90 4682 -20 4700 60 4720 40 4660 88 4640 220 4590 320 4680 424 4672 560 4660 640 4596 760 4596 900 4596 980 4660 1096 4648 1240 4630 1320 4560 1470 4590 1530 4602 1600 4600 1680 4600H3070"/>
       <circle class="stop" cx="88" cy="4640" r="24"/><circle class="stop" cx="424" cy="4672" r="24"/><circle class="stop" cx="760" cy="4596" r="24"/><circle class="stop" cx="1096" cy="4648" r="24"/>
     </svg>
     <ol>
@@ -419,7 +427,7 @@
       </g>
     </svg>
     <div class="get"><a class="btn" href="https://github.com/M0xoo/glide/releases/latest/download/Glide.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
-    <p>macOS 26 or later, Apple silicon.<br>Signed and notarized by Apple.</p></div>
+    <p>Free and open source. macOS 26 or later, <br class="br">Apple silicon. Signed and notarized by Apple.</p></div>
   </div>
 </section>
 </main>

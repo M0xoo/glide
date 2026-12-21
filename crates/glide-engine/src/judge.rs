@@ -39,7 +39,7 @@ impl Start {
     /// name it, the model no longer takes "…called Trips in" for the start of something else.
     fn follows(&self, asked: &str) -> bool {
         let Some(rest) = crate::headstart::after(asked, &self.said).filter(|_| !self.go) else { return self.go };
-        self.next.as_deref().is_some_and(|next| !next.trim().is_empty() && crate::headstart::after(&rest, next).is_some())
+        self.next.as_deref().is_some_and(|next| !next.trim().is_empty() && !crate::headstart::same_words(next, "and") && crate::headstart::after(&rest, next).is_some())
     }
 }
 
@@ -287,6 +287,7 @@ mod tests {
         let folder = r#"{"start": "Make a folder called Trips", "as": "do", "next": "open"}"#;
         assert!(start(folder).follows("Make a folder called Trips and then open"));
         assert!(!start(folder).follows("Make a folder called Trips in"));
+        assert!(!start(r#"{"start": "Make a folder called Trips", "as": "do", "next": "and"}"#).follows("Make a folder called Trips and"));
         assert!(!start(r#"{"start": "Make a folder called Trips", "as": "do"}"#).follows("Make a folder called Trips in"));
         assert!(start(r#"{"start": "Open Notes", "as": "go"}"#).follows("Open Notes"));
     }

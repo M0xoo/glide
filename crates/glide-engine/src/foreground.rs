@@ -54,7 +54,10 @@ pub fn restart(inner: &Arc<Inner>) {
 pub(crate) fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
     // Its end won't come any more, and the next session never saw what this one was given.
-    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head, s.ahead.unheard) = (false, false, None, None, false));
+    inner.update(|s| {
+        crate::headstart::session_gone(s);
+        (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None);
+    });
     if let Some(old) = old {
         old.session.kill();
         crate::background::drop_experts(inner);
@@ -223,9 +226,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
                 // The first part went to the session that's gone: the next gets the whole.
-                if crate::headstart::given(s) {
-                    s.head = None;
-                }
+                crate::headstart::session_gone(s);
                 // Stopped, and now idle: there's no "continue" to wait for, and the user's stop
                 // still holds. The rest of what they said doesn't start a new session on its own.
                 if s.is_paused() && s.rest.take().is_some() {

@@ -346,12 +346,14 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         }
         Phase::Paused { .. } => {
             s.gate.reset();
+            s.ahead.unheard = false;
             s.phase = Phase::Thinking;
             let notes = std::mem::take(&mut s.inbox);
             Outgoing::AfterPause(with_also(with_notes(notes, text), &also))
         }
         _ => {
             s.gate.reset();
+            s.ahead.unheard = false;
             s.phase = Phase::Thinking;
             let mut notes = std::mem::take(&mut s.inbox);
             if let Some(id) = head {
@@ -513,7 +515,8 @@ fn start_turn(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>, user:
     let session = inner.session().unwrap_or(queued_for);
     inner.update(|s| {
         if user {
-            s.quiet_turn = !s.turn_on;
+            // One that's stopping doesn't count: its end goes by before this one's.
+            s.quiet_turn = !s.turn_on || s.stopping;
         }
         s.turn_on = true;
     });

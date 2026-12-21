@@ -82,7 +82,7 @@ def main():
             # As headstart::decided does: a thing to do needs the next one begun after it.
             if got and a and a.get("as")!="go":
                 p,w=bare(prefix),bare(got); at=next((i+len(w) for i in range(len(p)) if p[i:i+len(w)]==w), len(p))
-                if not bare(a.get("next") or "") or bare(a["next"])[0] not in p[at:]: got=None
+                if bare(a.get("next") or "") in ([],["and"]) or bare(a["next"])[0] not in p[at:]: got=None
             # The words before the action ("um", "could you please") may be left out: it's told to.
             ok = (got is None and want is None) or bool(got and want and bare(got) and bare(want)[-len(bare(got)):]==bare(got))
             with lock: res.append((ok, want, got, prefix, q, ms, a.get("as") if a else None))

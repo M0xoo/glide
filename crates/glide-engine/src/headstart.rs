@@ -267,6 +267,10 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
         false
     });
     let Some((start, upto)) = start else { return };
+    // Stopped while it thought: that holds, whatever they say next.
+    if inner.read(State::is_paused) {
+        return;
+    }
     // The agent is already thinking on just this, and it can start now: nothing to wait for.
     let thinking = inner.update(|s| {
         let h = s.head.as_mut().filter(|h| h.held)?;
@@ -507,8 +511,8 @@ fn instead(inner: &Arc<Inner>, held: u64, part: String, upto: String, had: &str)
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 48);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let taken = inner.update(|s| {
-        let busy = s.phase.is_busy();
-        let Some(h) = s.head.as_mut().filter(|h| h.id == held && h.held && h.what == Started::Sent) else { return false };
+        let (busy, paused) = (s.phase.is_busy(), s.is_paused());
+        let Some(h) = s.head.as_mut().filter(|h| !paused && h.id == held && h.held && h.what == Started::Sent) else { return false };
         (h.id, h.said, h.part, h.what, h.held) = (id, upto, part.clone(), Started::Sending, false);
         h.parts += 1;
         s.ahead.reply = None;
@@ -622,7 +626,7 @@ pub fn hold(inner: &Inner) -> Result<(), String> {
     let Some(id) = inner.read(|s| s.head.as_ref().filter(|_| held(s)).map(|h| h.id)) else {
         return inner.update(|s| {
             // Its turn was dropped or stopped, and this was on its way.
-            if s.stopping && !s.is_paused() {
+            if s.stopping {
                 return Err("Not done: this was called off.".into());
             }
             // Planned before it heard they went on, or along with one just refused.
@@ -666,6 +670,27 @@ fn refuse(s: &mut State) -> String {
     s.ahead.refused = Some(Instant::now());
     s.ahead.unheard = false;
     s.gate.take().map_or_else(|| WENT_ON.into(), |words| format!("Not done: the user went on: “{words}”. Go by their whole request."))
+}
+
+/// The session is gone, and with it all it was given: a message still waiting for it doesn't go
+/// to the next one.
+pub(crate) fn session_gone(s: &mut State) {
+    if given(s) {
+        if s.head.as_ref().is_some_and(|h| h.held) {
+            drop_message(s);
+        }
+        s.head = None;
+    }
+    (s.ahead.unheard, s.ahead.refused, s.ahead.reply) = (false, None, None);
+}
+
+/// What the agent was to think ahead on doesn't leave if it hasn't yet: what went with it goes
+/// with what's said next.
+fn drop_message(s: &mut State) {
+    s.ahead.dropped = s.head.as_ref().map_or(0, |h| h.id);
+    if let Some((_, notes)) = s.ahead.notes.take() {
+        s.inbox.splice(0..0, notes);
+    }
 }
 
 /// Head start `id`'s message is about to leave: not if it was thinking on a turn that was dropped.
@@ -718,12 +743,8 @@ pub fn over(inner: &Inner) {
         // Thinking on words that turned out to be nothing to send: it stops, and does none of it.
         let mut running = false;
         if held(s) {
-            s.ahead.dropped = s.head.as_ref().map_or(0, |h| h.id);
+            drop_message(s);
             s.ahead.reply = None;
-            // Still waiting to leave, it won't: what went with it goes with what's said next.
-            if let Some((_, notes)) = s.ahead.notes.take() {
-                s.inbox.splice(0..0, notes);
-            }
             // Nothing it still says or leaves undone is for anyone.
             (s.to_the_end, s.quiet_turn) = (None, false);
             if s.phase.is_busy() {
@@ -1817,5 +1838,96 @@ mod tests {
         assert_eq!(sent(&inner, &session).len(), 1);
         hear(&inner, "Make a folder called Trips in my Documents then open");
         assert!(inner.read(under_way), "nothing starts for the rest of the turn");
+    }
+
+    #[test]
+    fn a_stop_while_it_thinks_ahead_holds_when_they_go_on() {
+        let (inner, session) = listening();
+        pause_after(&inner, "Make a folder called Trips");
+        sent(&inner, &session);
+        crate::engine::pause(&inner, false);
+        hear(&inner, "Make a folder called Trips in my Documents then open");
+        let got = sent(&inner, &session);
+        assert!(inner.read(State::is_paused) && got.len() == 1, "un-stopped itself: {:?} {got:?}", inner.read(|s| s.phase.clone()));
+    }
+
+    #[test]
+    fn a_model_change_keeps_a_half_request_from_the_new_session() {
+        let (inner, _old) = listening();
+        inner.queue_send(|| std::thread::sleep(Duration::from_millis(200)));
+        pause_after(&inner, NOTE);
+        crate::foreground::end_session(&inner);
+        let new = Arc::new(Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: new.clone(), generation: 2 });
+        let got = sent(&inner, &new);
+        assert!(got.is_empty() || hold(&inner).is_err(), "sent with nothing holding it: {got:?}");
+    }
+
+    #[test]
+    fn a_new_session_is_not_refused_for_the_last_ones_words() {
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        inner.update(|s| s.transcript.guess("Make a note about the offsite in Lisbon"));
+        turn_over(&inner);
+        crate::foreground::apply(&inner, AgentEvent::Exited(None));
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 2 });
+        route::submit(&inner, "What's the weather in Paris");
+        sent(&inner, &session);
+        assert_eq!(hold(&inner), Ok(()));
+    }
+
+    #[test]
+    fn a_request_after_a_stop_is_not_refused_for_the_last_ones_words() {
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        inner.update(|s| s.transcript.guess("Make a note about the offsite in Lisbon"));
+        turn_over(&inner);
+        sent(&inner, &session);
+        crate::engine::pause(&inner, false);
+        route::submit(&inner, "What's the weather in Paris");
+        sent(&inner, &session);
+        // The stopped turn's end, then the new one's first call.
+        crate::foreground::apply(&inner, AgentEvent::TurnEnd { ok: false, interrupted: true, text: String::new(), duration_ms: 0 });
+        assert_eq!(hold(&inner), Ok(()));
+    }
+
+    #[test]
+    fn a_look_planned_with_it_doesnt_let_a_late_call_through() {
+        use glide_mcp::ToolHandler;
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        inner.update(|s| s.transcript.guess("Make a note about the offsite in Lisbon"));
+        turn_over(&inner);
+        // Two calls written together before it heard: a look, and the words for the half.
+        let tools = crate::tools::Tools::new(inner.clone());
+        tools.call("observe", &serde_json::json!({}));
+        let out = tools.call("tell_user", &serde_json::json!({ "text": "Noted the offsite." }));
+        assert!(out.is_error && inner.read(|s| s.reply.is_none()), "spoke for the half");
+    }
+
+    #[test]
+    fn a_call_that_comes_after_a_stop_and_the_turns_end_is_refused() {
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        crate::engine::pause(&inner, false);
+        turn_over(&inner);
+        assert!(inner.read(|s| s.is_paused() && s.stopping), "stopped, its end not in yet");
+        assert!(hold(&inner).is_err(), "goes though the user stopped it");
+    }
+
+    #[test]
+    fn a_plain_answer_right_after_a_dropped_turn_is_shown() {
+        let (inner, session) = listening();
+        pause_after(&inner, NOTE);
+        sent(&inner, &session);
+        over(&inner);
+        route::submit(&inner, "How much is five plus ninety");
+        sent(&inner, &session);
+        crate::foreground::apply(&inner, AgentEvent::TurnEnd { ok: false, interrupted: true, text: String::new(), duration_ms: 0 });
+        plain_answer(&inner, "**95**");
+        assert!(inner.read(|s| s.reply.is_some()), "nobody sees the answer");
     }
 }

@@ -251,7 +251,10 @@ impl State {
     pub fn take_notices(&mut self) -> Option<String> {
         let mut lines = Vec::from_iter(self.rest.take().map(|r| r.message));
         if let Some(words) = self.gate.take() {
-            self.ahead.unheard = false;
+            if std::mem::take(&mut self.ahead.unheard) {
+                // What was planned along with this call hasn't heard it.
+                self.ahead.refused = Some(std::time::Instant::now());
+            }
             lines.push(format!("⚠ The user said while you worked: “{words}”. Apply it before going on (see “When the user speaks while you work”)."));
         }
         lines.append(&mut self.inbox);

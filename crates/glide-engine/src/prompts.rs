@@ -179,6 +179,11 @@ pub fn head_start_mid(part: &str) -> String {
     format!("{part}\n\n(They are still talking: this is only the first part of what they're saying now, and the rest follows in a moment. Start on it, alongside what you're doing if it goes with it.)")
 }
 
+/// The next part of what they're saying, for an agent still on the one before.
+pub fn next_part(part: &str) -> String {
+    format!("[They go on] {part}\n\n(The next part of the same request, and they are still talking. Do it right after what you're on, then stop: no other tool, nothing to tell them.)")
+}
+
 /// The whole of a request whose first part the agent already has.
 pub fn whole_request(whole: &str, part: &str) -> String {
     format!("{whole}\n\n(Their whole request. You already have its first part, “{part}”: don't do that again, go on with the rest. If these words say it differently, go by these.)")

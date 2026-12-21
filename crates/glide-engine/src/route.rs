@@ -95,7 +95,12 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         // Stopped, anything said replaces a request that waited for "continue". Not otherwise:
         // the rest of a request split at a pause comes after it.
         if !s.phase.is_busy() {
-            s.rest = None;
+            // A part that never got to the agent: it doesn't have what it's thought to.
+            if s.rest.take().is_some_and(|r| r.said.is_empty()) {
+                if let Some(h) = s.head.as_mut().filter(|h| h.what == Started::Sent) {
+                    h.what = Started::Failed;
+                }
+            }
         }
         // Thinking on this with its actions held: they're let go only once it has these words, or
         // has them already.
@@ -148,7 +153,7 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                     let message = with_also(whole.clone(), &also);
                     // One still waiting (the last request's) goes first, not overwritten.
                     s.rest = Some(match s.rest.take() {
-                        Some(old) => crate::state::Rest { said: format!("{}\n\n{text}", old.said), message: format!("{}\n\n{message}", old.message) },
+                        Some(old) => crate::state::Rest { said: if old.said.is_empty() { text.to_string() } else { format!("{}\n\n{text}", old.said) }, message: format!("{}\n\n{message}", old.message) },
                         None => crate::state::Rest { said: text.to_string(), message },
                     });
                 }
@@ -162,10 +167,26 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         // The app is up already. Only that asked for: done. More: the agent goes on from there.
         Some((Started::Opened(app), said)) => {
             let all = app_to_open(inner, text).as_ref() == Some(app);
-            inner.update(|s| s.inbox.push(if all { prompts::opened_for_user(text, app) } else { prompts::opened_as_they_spoke(app, said) }));
+            let h = head.as_ref().expect("matched");
+            // Several things, all of them started: the agent has its own, and hears of this one.
+            if !all && crate::headstart::same_words(said, text) {
+                inner.update(|s| s.inbox.push(prompts::opened_for_user(&h.part, app)));
+                return;
+            }
+            inner.update(|s| s.inbox.push(if all { prompts::opened_for_user(text, app) } else { prompts::opened_as_they_spoke(app, &h.part) }));
             if all {
                 return;
             }
+            if let Some(done) = &h.done {
+                to_agent_as(inner, text, &prompts::whole_request(text, done), was, also);
+                return;
+            }
+        }
+        // This part didn't start, but the agent has the ones before it.
+        Some((Started::Failed, _)) if head.as_ref().is_some_and(|h| h.done.is_some()) => {
+            let done = head.as_ref().and_then(|h| h.done.clone()).unwrap_or_default();
+            to_agent_as(inner, text, &prompts::whole_request(text, &done), was, also);
+            return;
         }
         _ => {}
     }
@@ -288,7 +309,7 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         // Only once it goes: a head start that's refused leaves the request's own alone.
         s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
         // What the user asked, for an expert: as they said it, once (a head start's part is in the whole).
-        if head.is_none() {
+        if head.is_none() && !said.is_empty() {
             s.requests.push(said.to_string());
             let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
             s.requests.drain(..old);
@@ -355,7 +376,8 @@ pub(crate) fn send_rest(inner: &Arc<Inner>) -> bool {
 /// The session the agent had the first part of a request in is gone: the next one gets the
 /// request as the user said it.
 pub(crate) fn send_rest_afresh(inner: &Arc<Inner>) {
-    if let Some(rest) = inner.update(|s| if s.is_paused() { None } else { s.rest.take() }) {
+    // Only a part of what they're still saying: the whole of it is on its way.
+    if let Some(rest) = inner.update(|s| if s.is_paused() { None } else { s.rest.take() }).filter(|r| !r.said.is_empty()) {
         to_agent(inner, &rest.said, Phase::Idle, None);
     }
 }

@@ -3,7 +3,7 @@
 //!
 //! It is the agent provider's fastest model (Haiku with Claude), in a session of its own kept
 //! warm: starting one takes seconds, a question to a warm one about half a second. Questions
-//! come with every partial transcript. Two sessions take them, so a new one never waits behind
+//! come with every partial transcript. Three sessions take them, so a new one never waits behind
 //! the answer to an older one; only the newest waits (the words before it have moved on). The
 //! answer goes to [`crate::headstart`], which acts on it.
 
@@ -41,10 +41,14 @@ pub struct Ask {
     pub quiet: bool,
     pub turn: u64,
     pub seq: u64,
+    /// The head start its words come after (0: none): once another part has started, an answer
+    /// about the ones before is no use.
+    pub base: u64,
 }
 
-/// Sessions kept warm: a question never waits behind the answer to an older one.
-const SESSIONS: usize = 2;
+/// Sessions kept warm: a question never waits behind the answer to an older one. The words change
+/// about four times a second and an answer takes 0.5–1 s, so two were often both busy.
+const SESSIONS: usize = 3;
 
 /// What the sessions are asked next.
 #[derive(Default)]
@@ -214,7 +218,7 @@ fn ensure(inner: &Inner, open: &mut Option<Open>) -> Result<(), String> {
     let (session, events) = provider.start(spec)?;
     let mut o = Open { session, events, on, asked: 0 };
     // Its first answer is the slow one (the instructions are read in): not a real question's.
-    question(&mut o, &Ask { text: "Open".into(), quiet: false, turn: 0, seq: 0 }, PRIME_MAX)?;
+    question(&mut o, &Ask { text: "Open".into(), quiet: false, turn: 0, seq: 0, base: 0 }, PRIME_MAX)?;
     *open = Some(o);
     Ok(())
 }

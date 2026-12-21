@@ -630,7 +630,7 @@ final class VirtualMic: @unchecked Sendable {
         lock.lock(); generation += 1; let mine = generation; lock.unlock()
         let feeder = Feeder(target: target)
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false) else { return }
-        Thread {
+        let mic = Thread {
             let t0 = Date()
             var sent = 0
             while self.current(mine) {
@@ -645,7 +645,10 @@ final class VirtualMic: @unchecked Sendable {
                 feeder.feed(buf, into: sink)
                 sent += 512
             }
-        }.start()
+        }
+        // As the real mic's audio thread: on a busy Mac it must not fall behind real time.
+        mic.qualityOfService = .userInteractive
+        mic.start()
     }
 
     func stop() { lock.lock(); generation += 1; lock.unlock() }

@@ -30,14 +30,20 @@ use std::time::{Duration, Instant};
 pub struct Head {
     /// Which head start this is: a late worker leaves a later one alone.
     pub id: u64,
-    /// The user's words for it.
+    /// The user's words for everything started so far, from the first of them.
     pub said: String,
+    /// …and for the latest part of it.
+    pub part: String,
     pub what: Started,
     /// It's all they've said, given to the agent in a pause that may not be the end: it thinks,
     /// and what it wants to do waits for the turn's end ([`think_ahead`], [`hold`]).
     pub held: bool,
-    /// Held: the first part of it the agent had, and has done.
+    /// What the agent had of it before this.
     pub done: Option<String>,
+    /// How many parts were started this turn.
+    pub parts: u8,
+    /// Held: the head start it came after (0: none).
+    pub base: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,7 +82,7 @@ fn on() -> bool {
 /// it asks them something (their words are the answer) or is being taught.
 fn free(s: &State) -> bool {
     matches!(s.talk, Talk::HandsFree | Talk::Held { .. })
-        && s.head.is_none()
+        && s.head.as_ref().is_none_or(goes_on)
         && !matches!(s.phase, Phase::Paused { .. } | Phase::Offline { .. })
         && s.review.is_none()
         && s.training.is_none()
@@ -85,10 +91,35 @@ fn free(s: &State) -> bool {
         && !s.scripting
 }
 
-/// The words so far: the quicker recognizer's while the main one hasn't caught up with it.
+/// Parts started one after another in a turn, at most: a long story isn't a list of things to do.
+const PARTS_MAX: u8 = 6;
+
+/// This part is with whoever does it: the next one can start as soon as it's said.
+fn goes_on(h: &Head) -> bool {
+    !h.held && h.parts < PARTS_MAX && matches!(h.what, Started::Opened(_) | Started::Sent)
+}
+
+/// Which head start the words still to be judged come after (0: none yet).
+fn base(s: &State) -> u64 {
+    s.head.as_ref().map_or(0, |h| if h.held { h.base } else { h.id })
+}
+
+/// The words so far not started on: what the judge is asked about. Empty when the recognizer has
+/// changed the ones that were (the whole request, at the end, sorts that out).
+fn left(inner: &Inner, full: &str) -> String {
+    let started = inner.read(|s| s.head.as_ref().and_then(|h| if h.held { h.done.clone() } else { Some(h.said.clone()) }));
+    let Some(said) = started else { return full.to_string() };
+    let rest = after(full, &said).unwrap_or_default();
+    // "…and then": it only joins what follows to what was started.
+    let joins = |w: &&str| matches!(w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str(), "" | "and" | "then");
+    rest.split_whitespace().skip_while(joins).collect::<Vec<_>>().join(" ")
+}
+
+/// The words so far: the quicker recognizer's until the main one has more. At as many words too:
+/// the main one spells its last out letter by letter ("my documents f"), each a question for nothing.
 fn heard(s: &State) -> Vec<String> {
     let (u, early) = &s.early;
-    if s.utt == Some(*u) && voice::word_count(early) > voice::word_count(&s.transcript.text()) {
+    if s.utt == Some(*u) && !early.is_empty() && voice::word_count(early) >= voice::word_count(&s.transcript.text()) {
         return vec![early.clone()];
     }
     if s.transcript.is_empty() { Vec::new() } else { s.transcript.readings() }
@@ -112,7 +143,7 @@ pub fn on_words(inner: &Arc<Inner>) {
     if !on() || !open_to_start(inner) || !crate::judge::available(inner) {
         return;
     }
-    let text = so_far(inner);
+    let text = left(inner, &so_far(inner));
     if text.split_whitespace().count() < 2 {
         return;
     }
@@ -143,7 +174,10 @@ pub fn on_quiet(inner: &Arc<Inner>, now_ms: u64) {
         due
     });
     if due {
-        ask(inner, so_far(inner), true);
+        let text = left(inner, &so_far(inner));
+        if !text.trim().is_empty() {
+            ask(inner, text, true);
+        }
     }
 }
 
@@ -151,20 +185,21 @@ pub fn on_quiet(inner: &Arc<Inner>, now_ms: u64) {
 fn ask(inner: &Arc<Inner>, text: String, quiet: bool) {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let turn = inner.read(|s| s.head_turn);
-    crate::judge::ask(inner, crate::judge::Ask { text, quiet, turn, seq });
+    let (turn, base) = inner.read(|s| (s.head_turn, base(s)));
+    crate::judge::ask(inner, crate::judge::Ask { text, quiet, turn, seq, base });
 }
 
 /// The judge's answer to `ask`, `ms` after it was asked: the first action to start, if any.
 pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::judge::Start>, ms: u64) {
     // About another turn, or older than an answer already in: what it judged has moved on.
-    let current = inner.read(|s| ask.turn == s.head_turn && ask.seq >= s.head_answered);
+    let current = inner.read(|s| ask.turn == s.head_turn && ask.seq >= s.head_answered && ask.base == base(s));
     if !current {
         return;
     }
     // The recognizer may have changed its words since: what starts must still be what's said,
     // and not taken back by what followed.
-    let now = so_far(inner);
+    let full = so_far(inner);
+    let now = left(inner, &full);
     let wait = answer.is_none();
     let start = answer.and_then(|start| {
         // A move is harmless: it starts as soon as the judge finds it complete. Anything else only
@@ -175,7 +210,9 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
         }
         let past = ask.quiet || start.go;
         let (said, after) = still_said(&now, &ask.text, &start.said, past)?;
-        (!takes_back(&after)).then_some(crate::judge::Start { said, go: start.go })
+        // Everything up to here has been started once this is.
+        let upto = if ask.base == 0 { said.clone() } else { before(&full, &after) };
+        (!takes_back(&after)).then_some((crate::judge::Start { said, go: start.go }, upto))
     });
     // A wait, or a start that holds, is the newest answer; a start refused here outranks nothing
     // (an older answer, told the user went quiet, may still come in and hold).
@@ -189,11 +226,11 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
         s.head_asks += 1;
         false
     });
-    let Some(start) = start else { return };
+    let Some((start, upto)) = start else { return };
     // The agent is already thinking on just this, and it can start now: nothing to wait for.
     let thinking = inner.update(|s| {
         let Some(h) = s.head.as_mut().filter(|h| h.held) else { return false };
-        if start.go && same_words(&h.said, &start.said) {
+        if start.go && (same_words(&h.said, &start.said) || same_words(&h.said, &upto)) {
             h.held = false;
         }
         true
@@ -205,10 +242,10 @@ pub(crate) fn decided(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Optio
     // A move to an installed app, with Glide doing nothing else: Glide opens it itself, now.
     if start.go && idle {
         if let Some(app) = route::app_to_open(inner, &start.said) {
-            return open(inner, start.said, app, ms);
+            return open(inner, start.said, upto, ask.base, app, ms);
         }
     }
-    send(inner, start.said, ms);
+    send(inner, start.said, upto, ask.base, ms);
 }
 
 /// `part` (of what the judge was `asked` about) in what is said `now`, and what was said after
@@ -228,6 +265,12 @@ fn still_said(now: &str, asked: &str, part: &str, quiet: bool) -> Option<(String
         x == y || x.len() >= 4 && y.len() >= 4 && (x.starts_with(&y) || y.starts_with(&x))
     };
     ((b.len() > n || quiet && b.len() == n) && a[..n].iter().zip(&b[..n]).all(|(x, y)| close(x, y))).then(|| (b[..n].join(" ").trim_end_matches(',').to_string(), b[n..].join(" ")))
+}
+
+/// `full` up to its last words, `rest`.
+fn before(full: &str, rest: &str) -> String {
+    let n = full.split_whitespace().count().saturating_sub(rest.split_whitespace().count());
+    full.split_whitespace().take(n).collect::<Vec<_>>().join(" ").trim_end_matches(',').to_string()
 }
 
 /// What was said after `part`, if `text` still says it (word for word, punctuation aside).
@@ -268,20 +311,26 @@ fn so_far(inner: &Inner) -> String {
     voice::corrected(inner, &readings, arrows, false).0
 }
 
-/// Takes the turn's one head start, if it's still free. Its id.
-fn take(inner: &Arc<Inner>, said: &str, what: Started, note: String, ms: u64) -> Option<u64> {
+/// Starts the next part of the turn (`said`; `upto`: all started with it), if nothing else did
+/// since `after`. Its id.
+fn take(inner: &Arc<Inner>, said: &str, upto: String, after: u64, what: Started, note: String, ms: u64) -> Option<u64> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let taken = inner.update(|s| {
-        if !free(s) {
+        if !free(s) || base(s) != after {
             return false;
         }
         let did = match &what {
             Started::Opening(app) => format!("opened {app} on “{said}” ({ms} ms to decide)"),
             _ => format!("sent “{said}” to the agent ({ms} ms to decide)"),
         };
-        s.head_log = Some((did, inner.now_ms()));
-        s.head = Some(Head { id, said: said.into(), what, held: false, done: None });
+        s.head_log = Some(match s.head_log.take() {
+            Some((before, at)) => (format!("{before}; {did}"), at),
+            None => (did, inner.now_ms()),
+        });
+        let parts = s.head.as_ref().map_or(0, |h| h.parts) + 1;
+        let done = hand_over(s);
+        s.head = Some(Head { id, said: upto, part: said.into(), what, held: false, done, parts, base: 0 });
         s.feed.push(FeedKind::Route, note);
         true
     });
@@ -289,6 +338,27 @@ fn take(inner: &Arc<Inner>, said: &str, what: Started, note: String, ms: u64) ->
         t.voice("head", Some(said), None);
     }
     taken.then_some(id)
+}
+
+/// The head start so far makes way for the next: what the agent has by now, if anything. An app
+/// Glide opened goes in its next message.
+fn hand_over(s: &mut State) -> Option<String> {
+    match s.head.take()? {
+        Head { what: Started::Opened(app), part, done, .. } => {
+            s.inbox.push(prompts::opened_as_they_spoke(&app, &part));
+            done
+        }
+        Head { what: Started::Sent, said, .. } => Some(said),
+        Head { done, .. } => done,
+    }
+}
+
+/// Head start `id` is with whoever does it: on to what was said meanwhile, if it's still this
+/// turn's.
+fn on_from(inner: &Arc<Inner>, id: u64) {
+    if inner.read(|s| s.head.as_ref().is_some_and(|h| h.id == id)) {
+        on_words(inner);
+    }
 }
 
 /// Head start `id` is `what` now (if it's still this turn's).
@@ -300,8 +370,8 @@ fn settle(inner: &Inner, id: u64, what: Started) {
     });
 }
 
-fn open(inner: &Arc<Inner>, said: String, app: String, ms: u64) {
-    let Some(id) = take(inner, &said, Started::Opening(app.clone()), format!("Opening {app} while you talk."), ms) else { return };
+fn open(inner: &Arc<Inner>, said: String, upto: String, after: u64, app: String, ms: u64) {
+    let Some(id) = take(inner, &said, upto, after, Started::Opening(app.clone()), format!("Opening {app} while you talk."), ms) else { return };
     let inner = inner.clone();
     // Off the voice thread: the user is still talking, and their words must keep coming in.
     std::thread::spawn(move || {
@@ -336,20 +406,36 @@ fn open(inner: &Arc<Inner>, said: String, app: String, ms: u64) {
             }
         });
         settle(&inner, id, if done.is_ok() { Started::Opened(app) } else { Started::Failed });
+        on_from(&inner, id);
     });
 }
 
-fn send(inner: &Arc<Inner>, said: String, ms: u64) {
-    let Some(id) = take(inner, &said, Started::Sending, format!("Started on “{said}” while you talk."), ms) else { return };
+fn send(inner: &Arc<Inner>, said: String, upto: String, after: u64, ms: u64) {
+    let Some(id) = take(inner, &said, upto, after, Started::Sending, format!("Started on “{said}” while you talk."), ms) else { return };
     let inner = inner.clone();
     std::thread::spawn(move || {
         // A session starting can take a while: if the turn ended meanwhile, its whole request
         // went on its own, and this part mustn't come after it.
         let up = crate::foreground::ensure(&inner);
+        // Still on the part before: this one goes with its next result, or as its turn ends.
+        let next = inner.update(|s| {
+            let on_it = s.phase.is_busy() && s.head.as_ref().is_some_and(|h| h.id == id && h.what == Started::Sending && h.done.is_some());
+            if on_it {
+                let message = prompts::next_part(&said);
+                let message = s.rest.take().map_or_else(|| message.clone(), |r| format!("{}\n\n{message}", r.message));
+                s.rest = Some(crate::state::Rest { said: String::new(), message });
+            }
+            on_it
+        });
+        if next {
+            settle(&inner, id, Started::Sent);
+            return on_from(&inner, id);
+        }
         // Mid-task, it's said while the agent works: it hears it as that, not as a new request.
         let part = if inner.read(|s| s.phase.is_busy()) { prompts::head_start_mid(&said) } else { prompts::head_start(&said) };
         let sent = up && route::head_to_agent(&inner, &said, &part, id);
         settle(&inner, id, if sent { Started::Sent } else { Started::Failed });
+        on_from(&inner, id);
     });
 }
 
@@ -402,21 +488,13 @@ pub fn think_ahead(inner: &Arc<Inner>, now_ms: u64) {
         if !paused(s) {
             return false;
         }
-        let before = s.head.take();
-        let done = match before {
-            // It has it all already, and did it.
-            Some(h) if h.what == Started::Sent && same_words(&h.said, &text) => {
-                s.head = Some(h);
-                return false;
-            }
-            Some(Head { what: Started::Opened(app), said, .. }) => {
-                s.inbox.push(prompts::opened_as_they_spoke(&app, &said));
-                None
-            }
-            Some(Head { what: Started::Sent, said, .. }) => Some(said),
-            _ => None,
-        };
-        s.head = Some(Head { id, said: text.clone(), what: Started::Sending, held: true, done });
+        // All of it is started already.
+        if s.head.as_ref().is_some_and(|h| same_words(&h.said, &text)) {
+            return false;
+        }
+        let (base, parts) = (base(s), s.head.as_ref().map_or(0, |h| h.parts));
+        let done = hand_over(s);
+        s.head = Some(Head { id, said: text.clone(), part: text.clone(), what: Started::Sending, held: true, done, parts, base });
         if s.head_log.is_none() {
             s.head_log = Some(("the agent thought ahead in the pause".into(), inner.now_ms()));
         }
@@ -531,6 +609,10 @@ mod tests {
     use super::*;
     use crate::testing::{NoScreen, Recorded};
     use glide_provider::AgentEvent;
+
+    fn head(id: u64, said: &str, what: Started) -> Head {
+        Head { id, said: said.into(), part: said.into(), what, held: false, done: None, parts: 1, base: 0 }
+    }
 
     /// Listening hands-free, idle, with a session that records what it's sent.
     fn listening() -> (Arc<Inner>, Arc<Recorded>) {
@@ -741,7 +823,7 @@ mod tests {
     #[test]
     fn typed_while_the_first_part_is_on_its_way_goes_as_typed() {
         let (inner, session) = listening();
-        inner.update(|s| s.head = Some(Head { id: 3, said: "Go to Gmail".into(), what: Started::Sending, held: false, done: None }));
+        inner.update(|s| s.head = Some(head(3, "Go to Gmail", Started::Sending)));
         route::submit(&inner, WHOLE);
         let got = sent(&inner, &session);
         assert_eq!(got.len(), 1);
@@ -753,7 +835,7 @@ mod tests {
     fn a_request_made_while_its_app_opens_is_a_request() {
         let (inner, session) = listening();
         inner.update(|s| {
-            s.head = Some(Head { id: 4, said: "Open Xcode".into(), what: Started::Opening("Xcode".into()), held: false, done: None });
+            s.head = Some(head(4, "Open Xcode", Started::Opening("Xcode".into())));
             s.phase = Phase::Acting;
         });
         route::submit(&inner, "Open Xcode and build the app");
@@ -767,7 +849,7 @@ mod tests {
     #[test]
     fn a_late_worker_leaves_the_next_head_start_alone() {
         let (inner, _) = listening();
-        inner.update(|s| s.head = Some(Head { id: 7, said: "Open Notes".into(), what: Started::Opening("Notes".into()), held: false, done: None }));
+        inner.update(|s| s.head = Some(head(7, "Open Notes", Started::Opening("Notes".into()))));
         settle(&inner, 6, Started::Failed);
         assert_eq!(inner.read(|s| s.head.clone().unwrap().what), Started::Opening("Notes".into()));
     }
@@ -791,7 +873,7 @@ mod tests {
     fn an_app_opened_meanwhile_is_told_with_the_request() {
         let (inner, session) = listening();
         inner.update(|s| {
-            s.head = Some(Head { id: 0, said: "Open Notes".into(), what: Started::Opened("Notes".into()), held: false, done: None });
+            s.head = Some(head(0, "Open Notes", Started::Opened("Notes".into())));
             s.transcript.guess("Open Notes and write buy milk");
         });
         turn_over(&inner);
@@ -843,10 +925,10 @@ mod tests {
     fn the_judges_words_must_still_be_heard_and_not_taken_back() {
         let (inner, session) = listening();
         inner.update(|s| s.transcript.guess("Go to Gmail, no, Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
         inner.update(|s| s.transcript = Default::default());
         inner.update(|s| s.transcript.guess("Go to Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
     }
 
@@ -1043,7 +1125,7 @@ mod tests {
         over(&inner);
         inner.update(|s| s.transcript.guess("Delete the old files only in Downloads"));
         // The judge's answer about turn N lands now (slow answer, or asked after a rotation).
-        decided(&inner, &crate::judge::Ask { text: "Delete the old files and then empty".into(), quiet: false, turn: turn_n, seq: u64::MAX }, Some(crate::judge::Start { said: "Delete the old files".into(), go: false }), 2500);
+        decided(&inner, &crate::judge::Ask { text: "Delete the old files and then empty".into(), quiet: false, turn: turn_n, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Delete the old files".into(), go: false }), 2500);
         ready(&inner);
         let got = sent(&inner, &session);
         assert!(got.is_empty() && inner.read(|s| s.head.is_none()), "turn N's answer started turn N+1: {got:?}");
@@ -1054,7 +1136,7 @@ mod tests {
         let (inner, session) = listening();
         inner.update(|s| s.transcript.guess("launch Mail and Messages"));
         let turn = inner.read(|s| s.head_turn);
-        let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq };
+        let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq, base: 0 };
         decided(&inner, &ask("launch Mail and Messages", 9), None, 500);
         decided(&inner, &ask("launch Mail and", 8), Some(crate::judge::Start { said: "launch Mail".into(), go: true }), 900);
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
@@ -1079,7 +1161,7 @@ mod tests {
         let (inner, _session) = listening();
         inner.update(|s| s.transcript.guess("Go to Gmail."));
         let turn = inner.read(|s| s.head_turn);
-        let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq };
+        let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq, base: 0 };
         // The Final's question (newer, not quiet) is answered first: the judge goes by the full stop.
         decided(&inner, &ask("Go to Gmail.", false, 21), Some(crate::judge::Start { said: "Go to Gmail.".into(), go: true }), 500);
         // The quiet question (older) comes in after it.
@@ -1112,7 +1194,7 @@ mod tests {
         let (inner, _session) = listening();
         inner.update(|s| s.transcript.guess("Go to Gmail"));
         let turn = inner.read(|s| s.head_turn);
-        let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq };
+        let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq, base: 0 };
         decided(&inner, &ask("Go to Figma", false, 21), Some(crate::judge::Start { said: "Go to Figma".into(), go: true }), 500);
         assert!(inner.read(|s| s.head.is_none()), "refused: not what is said");
         decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 600);
@@ -1126,7 +1208,7 @@ mod tests {
         hear(&inner, "Go to Gmail and reply to");
         let (did, _) = inner.read(|s| s.head_log.clone()).unwrap();
         assert_eq!(did, "sent “Go to Gmail” to the agent (0 ms to decide)");
-        assert_eq!(inner.read(|s| s.head_asks), 2);
+        assert_eq!(inner.read(|s| s.head_asks), 3, "and about what came after it");
         over(&inner);
         assert!(inner.read(|s| s.head_log.is_none() && s.head_asks == 0), "each turn its own");
     }
@@ -1220,7 +1302,7 @@ mod tests {
         pause_after(&inner, "Go to my Gmail");
         assert!(inner.read(held));
         let turn = inner.read(|s| s.head_turn);
-        let ask = crate::judge::Ask { text: "Go to my Gmail".into(), quiet: true, turn, seq: 99 };
+        let ask = crate::judge::Ask { text: "Go to my Gmail".into(), quiet: true, turn, seq: 99, base: 0 };
         decided(&inner, &ask, Some(crate::judge::Start { said: "Go to my Gmail".into(), go: true }), 500);
         assert!(inner.read(under_way));
         assert_eq!(hold(&inner), Ok(()));
@@ -1250,7 +1332,7 @@ mod tests {
         let (inner, _session) = listening();
         inner.update(|s| s.transcript.guess("Make a folder called Invoices 2026"));
         let turn = inner.read(|s| s.head_turn);
-        let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq };
+        let ask = |text: &str, seq| crate::judge::Ask { text: text.into(), quiet: false, turn, seq, base: 0 };
         let start = |said: &str| Some(crate::judge::Start { said: said.into(), go: false });
         decided(&inner, &ask("Make a folder called Invoices", 21), start("Make a folder called Invoices"), 500);
         assert!(inner.read(|s| s.head.is_none()));
@@ -1276,5 +1358,53 @@ mod tests {
         assert!(got.contains("tonight"), "{got}");
         let all = sent(&inner, &session);
         assert!(all.len() == 3 && all[2].contains("“Go to Gmail” is done"), "{all:?}");
+    }
+
+    #[test]
+    fn each_part_starts_as_soon_as_it_is_said() {
+        let (inner, session) = listening();
+        hear(&inner, "Go to Gmail and open");
+        assert_eq!(sent(&inner, &session).len(), 1);
+        // Still on the first part: the second goes with its next result, not as a correction.
+        hear(&inner, "Go to Gmail and open the first email and reply");
+        let next = inner.update(|s| s.take_notices()).unwrap();
+        assert!(next.contains("[They go on] open the first email\n"), "{next}");
+        assert!(!next.contains("Apply it before going on"), "{next}");
+        assert_eq!(sent(&inner, &session).len(), 1);
+        // Done with those: the next is a message of its own.
+        agent_turn_ends(&inner);
+        hear(&inner, "Go to Gmail and open the first email and reply saying yes then search");
+        let all = sent(&inner, &session);
+        assert!(all.len() == 2 && all[1].contains("reply saying yes\n"), "{all:?}");
+        agent_turn_ends(&inner);
+        inner.update(|s| s.transcript.guess("Go to Gmail and open the first email and reply saying yes then search for flights"));
+        turn_over(&inner);
+        let all = sent(&inner, &session);
+        assert!(all.len() == 3 && all[2].contains("“Go to Gmail and open the first email and reply saying yes”"), "{all:?}");
+    }
+
+    #[test]
+    fn a_next_part_that_never_got_to_the_agent_isnt_said_to_be_done() {
+        let (inner, session) = listening();
+        hear(&inner, "Go to Gmail and open");
+        hear(&inner, "Go to Gmail and open the first email and reply");
+        assert!(inner.read(|s| s.rest.is_some()));
+        inner.update(|s| s.phase = Phase::Idle);
+        inner.update(|s| s.transcript.guess("Go to Gmail and open the first email and reply saying yes"));
+        turn_over(&inner);
+        let last = sent(&inner, &session).pop().unwrap();
+        assert!(last.contains("“Go to Gmail”") && !last.contains("part, “Go to Gmail and open"), "{last}");
+    }
+
+    #[test]
+    fn a_late_answer_about_a_part_already_started_starts_nothing() {
+        let (inner, session) = listening();
+        hear(&inner, "Go to Gmail and open");
+        let turn = inner.read(|s| s.head_turn);
+        inner.update(|s| s.transcript.guess("Go to Gmail and go to Gmail and open"));
+        let ask = crate::judge::Ask { text: "Go to Gmail and open".into(), quiet: false, turn, seq: u64::MAX, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true }), 500);
+        ready(&inner);
+        assert!(sent(&inner, &session).len() == 1 && inner.read(|s| s.rest.is_none()));
     }
 }

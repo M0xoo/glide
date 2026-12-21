@@ -577,6 +577,19 @@ fn spoken_go_to_a_site_then_read() {
     });
 }
 
+/// Each thing is done as it's said, not only the first: the third is up before the talking ends.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_one_thing_after_another() {
+    let words = "Open Calculator and then make a new folder called Trips in my Documents folder and then open TextEdit and write packing list for Lisbon and then tell me when it is done";
+    let up = |r: &Run| r.desk.state_of("TextEdit").is_some() && r.desk.files().is_folder("~/Documents/Trips");
+    spoken_until("say-chain", SimDesktop::default(), None, words, Some(&up), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase();
+        let ok = r.desk.files().is_folder("~/Documents/Trips") && t.matches("packing list for lisbon").count() == 1;
+        (ok, json!({ "text": t }))
+    });
+}
+
 /// Nothing in it can start before its end: the agent thinks in the pause that ends the turn.
 #[test]
 #[ignore = "uses the real agent (your Claude subscription)"]

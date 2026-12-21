@@ -37,7 +37,11 @@ agent gets the whole request and starts thinking, but whatever it wants to do, e
 until the turn has ended (`headstart::hold`). They were done: it's most of a step ahead. They go
 on: what it planned is refused and it gets the whole.
 
-Glide then opens an installed app itself, when that's all the move is and Glide is free.
+**Two recognizers.** The main one's words are used wherever it has them, and the quicker one only
+adds what comes after: where both have heard it, the main one is right more often. When words
+change after they were acted on, Glide finds its place again by the words around it.
+
+Glide then opens an installed app, or a web address said as one ("chess.com"), itself, when that's all the move is and Glide is free.
 Otherwise the agent gets that part: as a new request, or, while it works on something, as words
 said while it works. When the user's turn ends, the agent gets the whole request, once, with a
 note of what it already has.
@@ -84,8 +88,21 @@ at "and", which was a guess; the next part starts sooner. One app and nothing el
 quick as the model answers (1.7 s in the run of three on a quieter Mac). An agent in the middle of
 an action hears the words with its next result.
 
-**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 627
-starts right, 47 missed, 16 wrong. Of those, 14 are moves, mostly begun a word early ("go to the
+**Said in a room.** The cases above are clean. A sentence played through the speakers and heard by
+the real recognizers (`crates/glide-sim/tests/heard/room.jsonl`, 9 s with two pauses and an "uh";
+six runs each, alternating) showed what they hide: the quicker recognizer heard "Delta" for "go
+to", won over the main one, and every later part waited for the end.
+
+| "Open Chrome and go to chess.com. Then make a new folder called Trips, uh, and then open TextEdit and write hello." | clean-speech version | now |
+|---|---|---|
+| chess.com up | 3.5 s | 2.7 s |
+| folder made | 12.5 s | 10.4 s |
+| all done | 17.8 s | 14.4 s |
+
+The folder is still made after the last word: the agent takes 2 to 3 s to act on a part.
+
+**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 632
+starts right, 42 missed, 21 wrong. Of those, 19 are moves, mostly begun a word early ("go to the
 GitHub notifications", then more), and 2 are things to do started at "…, then", right words, where
 the labels wait for the verb.
 

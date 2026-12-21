@@ -106,7 +106,7 @@ const OPEN_QUIET_OPEN_MS: u64 = 350;
 /// itself ends after the user's learned pause (1–1.7 s): most of its first step fits in the rest.
 const AHEAD_QUIET_MS: u64 = 350;
 /// How long into a pause it waits for the judge's word on what was said, before that.
-const ASKING_MAX_MS: u64 = 900;
+const ASKING_MAX_MS: u64 = 1_500;
 /// The longest the agent's action waits for the user to finish.
 const HOLD_MAX: Duration = Duration::from_secs(60);
 /// An action planned with a refused one comes right behind it; one planned after hearing of the

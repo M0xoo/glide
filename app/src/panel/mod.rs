@@ -8,6 +8,7 @@ mod controls;
 mod question;
 mod reply;
 mod training;
+pub mod wave;
 pub mod widgets;
 
 use crate::theme::{self, size};
@@ -28,11 +29,13 @@ pub struct Panel {
     pub picking: bool,
     /// The watch whose tip is open (a click on its chip's time).
     pub watch_tip: Option<u64>,
+    /// The user's voice, as the line draws it.
+    pub wave: wave::Wave,
 }
 
 impl Panel {
     pub fn new(engine: Option<Engine>) -> Self {
-        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false, watch_tip: None }
+        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false, watch_tip: None, wave: Default::default() }
     }
 
     /// Run `f` against the engine if there is one.
@@ -47,11 +50,34 @@ impl Panel {
         self.report_frame();
     }
 
-    /// "Listening" is the idle state: while the agent works, the panel shows the work, and the
-    /// mic only shows once the user actually starts talking.
+    /// "Listening" is the idle state: while the agent works or is paused, the line says so (the
+    /// mic button shows it's listening), and the level only shows once the user actually starts talking.
     pub fn shows_listening(&self) -> bool {
         let v = &self.snap.voice;
-        v.is_listening() && (!v.text.is_empty() || v.speaking || !self.snap.phase.is_busy())
+        v.is_listening() && (!v.text.is_empty() || v.speaking || !(self.snap.phase.is_busy() || self.is_paused()))
+    }
+
+    /// The user is being heard, and hasn't typed anything (that stays in view).
+    pub fn shows_wave(&self) -> bool {
+        let v = &self.snap.voice;
+        v.is_listening() && (v.speaking || !v.text.is_empty()) && self.draft.text.is_empty()
+    }
+
+    /// What the engine published.
+    pub fn show(&mut self, snap: Snapshot) {
+        let v = &snap.voice;
+        self.wave.hear(v.level, v.is_listening() && (v.speaking || !v.text.is_empty()));
+        self.snap = snap;
+    }
+
+    fn is_paused(&self) -> bool {
+        matches!(self.snap.phase, Phase::Paused { .. })
+    }
+
+    /// A watch or an expert has its chip in the line. Not while paused: Done and Continue need
+    /// the room, and it's back once the user has picked one.
+    fn shows_side_chip(&self) -> bool {
+        !self.is_paused() && !(self.snap.thinking.is_empty() && self.snap.watching.is_empty())
     }
 
     fn report_frame(&self) {
@@ -59,16 +85,10 @@ impl Panel {
     }
 
     /// What the line says when the input is empty: a word or two. The details are on screen.
-    /// While the user talks, their words (only here, never echoed on screen).
+    /// While the user talks, nothing: their voice shows as a wave (`wave`), never their words.
     fn prompt(&self) -> String {
-        let v = &self.snap.voice;
-        if v.is_listening() && !v.text.is_empty() {
-            return tail(&v.text, 30);
-        }
-        // Sound is coming in but no word is recognized yet (that takes the recognizer about a
-        // second): show it at once, so speaking never looks ignored.
-        if v.is_listening() && v.speaking {
-            return "…".into();
+        if self.shows_wave() {
+            return String::new();
         }
         if self.snap.training.is_some() {
             return "Read the phrase above".into();
@@ -85,12 +105,11 @@ impl Panel {
             .into();
         }
         let p = self.snap.permissions;
-        let beside = !self.snap.thinking.is_empty() || !self.snap.watching.is_empty();
+        let beside = self.shows_side_chip();
         match &self.snap.phase {
             Phase::Offline { .. } if !self.snap.provider.fix.is_empty() => return self.snap.provider.fix.clone(),
             Phase::Offline { .. } => return format!("Can't start {}", self.snap.provider.label),
             _ if !p.all_granted() => "Needs permissions",
-            Phase::Paused { took_over: true } => "You have control",
             Phase::Paused { .. } => "Paused",
             Phase::Starting => "Starting…",
             // Beside a chip there's room for less (and Stop and the dot say it too).
@@ -102,16 +121,6 @@ impl Panel {
         }
         .into()
     }
-}
-
-/// The last `n` characters of `text` (the newest words), "…" in front when cut.
-fn tail(text: &str, n: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= n {
-        return text.to_string();
-    }
-    let cut: String = chars[chars.len() - n..].iter().collect();
-    format!("…{}", cut.trim_start())
 }
 
 /// What opens beside the line (above it, or `below`): a question waiting for the user first,
@@ -139,15 +148,16 @@ pub fn view(s: &Panel, _cx: &mut Cx<Panel>) -> El {
     let line = row()
         .key("line")
         .w_full()
-        .gap(8.0)
+        // Done, Continue and the mic beside “Paused”: a little closer, so it all fits.
+        .gap(if s.is_paused() { 5.0 } else { 8.0 })
         .items_center()
         .pl(14.0)
         .pr(7.0)
         .py(7.0)
         .child(controls::status_dot(s))
-        .children(controls::expert_chip(s))
-        .children(controls::watch_chip(s))
-        .children(controls::picked_chip(s))
+        .children(controls::expert_chip(s).filter(|_| s.shows_side_chip()))
+        .children(controls::watch_chip(s).filter(|_| s.shows_side_chip()))
+        .children(controls::picked_chip(s).filter(|_| !s.is_paused()))
         .child(composer::view(s))
         .children(controls::view(s));
     // The card opens on the side with room: above the line, or below it when the panel is

@@ -63,7 +63,7 @@ written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anoma
   links. It decides what's worth telling you; Glide doesn't filter it. Long answers scroll.
 - **It asks before anything risky.** Before sending, paying or deleting, a question card opens
   with the choices spelled out. Answer with a click, by typing, or by voice.
-- **You're always in charge.** Move the mouse or type, and Glide pauses ("You have control").
+- **You're always in charge.** Move the mouse or type, and Glide pauses.
   Press **Esc twice** to stop it. Its panel and marks are hidden from its own screenshots.
 
 <p align="center">
@@ -73,7 +73,7 @@ written in Rust, with a GPU-rendered UI built on [Rune](https://github.com/anoma
 
 <details>
 <summary><b>Every panel state</b></summary>
-<p align="center"><img src="docs/states.png" alt="The panel's states: idle, listening, hearing you, your words live, working, typing, you took over, first run" width="420"></p>
+<p align="center"><img src="docs/states.png" alt="The panel's states: idle, listening, hearing you, working, talking mid-task, typing, you took over, first run" width="420"></p>
 </details>
 
 ## Requirements
@@ -188,11 +188,11 @@ Signing`, and set its type to *Code Signing*. You can also use your own identity
 | **"this", "here"** | With nothing picked, Glide takes what's under your pointer. |
 | **"Point at it"** | When words won't do ("which photo?"), Glide asks you to point: the picker opens with its question. Drag or click to answer, or just say it. |
 | **Return** | Send what you typed. |
-| **Talk** | The mic is on by default: just speak. Turn it off with the panel's mic button or from the menu bar. |
+| **Talk** | The mic is on by default: just speak. Turn it off with the panel's mic button, there whatever Glide is doing, or from the menu bar. |
 | **Hold right ⌥** | Push to talk, when the mic is off. |
-| **Move the mouse or type** | Take control; Glide pauses. Press **Continue** (or say "continue") to hand it back. |
+| **Move the mouse or type** | Take control; Glide pauses. Press **Continue** (or say "continue") to hand it back, or **Done** (or say "never mind", "I'm done with this task") to drop the task and start on something else. |
 | **Esc Esc** | Stop the task. |
-| **Menu bar** | Show Glide, turn hands-free listening on or off, train Glide to your voice, stop or continue the task, update Glide, quit. |
+| **Menu bar** | Show Glide, turn hands-free listening on or off, train Glide to your voice, stop, continue or drop the task, update Glide, quit. |
 
 Things to try:
 

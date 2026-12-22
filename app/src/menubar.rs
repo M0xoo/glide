@@ -75,6 +75,7 @@ fn menu(engine: Option<&Engine>) -> Vec<TrayItem> {
         items.push(action("stop", "Stop the task", true));
     } else if matches!(snap.phase, glide_core::Phase::Paused { .. }) {
         items.push(action("continue", "Continue the task", true));
+        items.push(action("drop", "Done with the task", true));
     }
     if snap.voice.mic_blocked {
         items.push(action("mic", "Allow the microphone…", true));
@@ -128,6 +129,7 @@ fn pick(id: &str, engine: Option<&Engine>, show: fn()) {
         ("voice", Some(e)) => e.toggle_voice(),
         ("stop", Some(e)) => e.stop(),
         ("continue", Some(e)) => e.resume(),
+        ("drop", Some(e)) => e.drop_task(),
         ("mic", Some(e)) => e.open_mic_settings(),
         ("grant", Some(e)) => e.request_permissions(),
         ("train", Some(e)) => {

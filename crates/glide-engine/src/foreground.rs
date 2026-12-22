@@ -190,7 +190,12 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
         AgentEvent::TurnEnd { ok, interrupted, text, .. } => {
             let spoken_since = inner.update(|s| {
                 s.turn_on = false;
-                let old = std::mem::take(&mut s.stopping) && s.phase.is_busy();
+                let stopped = std::mem::take(&mut s.stopping);
+                // Dropped as it finished: nobody wants its answer any more.
+                if stopped && s.phase == Phase::Idle {
+                    s.quiet_turn = false;
+                }
+                let old = stopped && s.phase.is_busy();
                 if old {
                     s.last_reply = None;
                     s.last_told = None;
@@ -431,6 +436,48 @@ mod tests {
         assert!(inner.read(|s| s.is_paused()));
         inner.update(|s| s.phase = glide_core::Phase::Thinking);
         super::apply(&inner, end(false));
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+    }
+
+    #[test]
+    fn a_dropped_task_is_over() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
+        inner.update(|s| {
+            (s.phase, s.turn_on, s.quiet_turn) = (glide_core::Phase::Acting, true, true);
+            s.stack.set_plan(Some("Book a flight".into()), None, vec![]);
+        });
+        crate::engine::pause(&inner, true);
+        crate::engine::drop_task(&inner);
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle, "nothing waits for a continue");
+        assert!(inner.read(|s| s.stack.current().is_none()));
+        // A call it had on its way does nothing, and its question doesn't open.
+        let act = [glide_desktop::Action::OpenApp { name: "Notes".into() }];
+        assert!(crate::tools::desk::run_checked(&inner, &act).is_err_and(|e| e.contains("Paused by the user")));
+        assert_eq!(crate::tools::talk::go_ahead(&inner, "Pay?", None, glide_core::Risk::Normal), glide_core::Verdict::Denied);
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+        // Its end shows no answer and sets nothing off.
+        super::apply(&inner, glide_provider::AgentEvent::TurnEnd { ok: true, interrupted: false, text: "Booked.".into(), duration_ms: 0 });
+        assert!(inner.read(|s| s.phase == glide_core::Phase::Idle && s.reply.is_none() && !s.is_halted()));
+        assert!(session.0.lock().unwrap().is_empty());
+        // The next request is a new one, and says the old one is off.
+        crate::route::submit(&inner, "What's the weather in Porto?");
+        for _ in 0..200 {
+            if !session.0.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let got = session.0.lock().unwrap().join("\n");
+        assert!(got.contains(crate::prompts::DROPPED) && got.contains("Porto") && !got.contains("You were paused"), "{got}");
+    }
+
+    #[test]
+    fn saying_never_mind_mid_task_drops_it() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        inner.update(|s| s.phase = glide_core::Phase::Thinking);
+        crate::route::submit(&inner, "Okay, never mind.");
         assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
     }
 

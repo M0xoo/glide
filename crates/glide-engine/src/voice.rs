@@ -1172,6 +1172,31 @@ mod tests {
     }
 
     #[test]
+    fn the_mic_turns_off_and_on_whatever_the_agent_is_doing() {
+        struct Deaf;
+        impl Recognizer for Deaf {
+            fn start(&self) {}
+            fn next(&self) {}
+            fn stop(&self) {}
+            fn cancel(&self) {}
+            fn set_context(&self, _: &[String]) {}
+        }
+        use glide_core::Phase;
+        for phase in [Phase::Thinking, Phase::Acting, Phase::Waiting, Phase::Paused { took_over: false }, Phase::Offline { reason: String::new() }] {
+            let dir = std::env::temp_dir().join(format!("glide-mic-{}", std::process::id()));
+            let inner = Arc::new(Inner::new(Arc::new(crate::testing::NoScreen), Default::default(), dir));
+            let _ = inner.voice.set(Arc::new(Deaf));
+            inner.update(|s| s.phase = phase.clone());
+            set_hands_free(&inner, true);
+            assert!(inner.read(|s| s.voice.is_listening()), "{phase:?}");
+            toggle_hands_free(&inner);
+            assert!(inner.read(|s| !s.voice.is_listening() && !s.voice.hands_free && s.phase == phase), "{phase:?}");
+            toggle_hands_free(&inner);
+            assert!(inner.read(|s| s.voice.is_listening() && s.phase == phase), "{phase:?}");
+        }
+    }
+
+    #[test]
     fn hands_free_drops_stray_words_but_keeps_commands() {
         assert!(!worth_sending("um", true, false));
         assert!(!worth_sending("  ", true, false));

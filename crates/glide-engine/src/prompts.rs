@@ -101,6 +101,9 @@ pub fn expert_stopped(question: &str) -> String {
     format!("[Meanwhile] The user stopped the work on “{question}”: there's no answer coming. Leave it unless they ask for it again.")
 }
 
+/// The user dropped the task they had stopped: for when they next ask for something.
+pub const DROPPED: &str = "[Meanwhile] The user is done with the task you were on: it's dropped, and any you had parked. Don't go on with it or mention it; what they say next is a new request.";
+
 pub fn expert_failed(question: &str, why: &str) -> String {
     format!("{EXPERT_NOTICE} has no answer to “{question}”: {why} If it's still wanted, work it out yourself and say so if you aren't sure.")
 }

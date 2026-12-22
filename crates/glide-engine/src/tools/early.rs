@@ -127,7 +127,7 @@ fn run(inner: &Inner, rx: std::sync::mpsc::Receiver<Value>) -> Done {
             done.held = Some("its turn was called off".into());
             continue;
         }
-        desk::run_one(inner, &action, done.ran.len(), prev.as_ref(), true, &State::is_paused, pace, &mut done.report);
+        desk::run_one(inner, &action, done.ran.len(), prev.as_ref(), true, &State::is_halted, pace, &mut done.report);
         inner.update(|s| {
             if s.phase == Phase::Acting {
                 s.phase = Phase::Thinking;
@@ -149,7 +149,7 @@ fn run(inner: &Inner, rx: std::sync::mpsc::Receiver<Value>) -> Done {
 fn not_now(inner: &Inner, action: &Action, first: bool) -> Option<String> {
     let now = inner.now_ms();
     let busy = inner.read(|s| {
-        if s.is_paused() {
+        if s.is_halted() {
             Some("the user took over")
         } else if s.stopping {
             Some("its turn was called off")

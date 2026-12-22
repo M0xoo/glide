@@ -4,7 +4,7 @@
 
 use crate::foreground;
 use crate::inner::Inner;
-use crate::engine::pause;
+use crate::engine::{drop_task, pause};
 use crate::headstart::Started;
 use crate::prompts;
 use glide_core::{classify, Command, FeedKind, IntentContext, Phase, ReviewKind, Verdict};
@@ -28,6 +28,7 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() && !thinking_on(s, text) || !s.experts.is_empty() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
+        Command::Drop => drop_task(inner),
         Command::Resume => {
             if glide_core::to_the_end(text) {
                 inner.update(|s| s.to_the_end = Some(prompts::TO_THE_END_TURNS));

@@ -1,6 +1,6 @@
 //! Training Glide to the user's voice: the phrase to read aloud, how far along they are, what
 //! the last phrase taught Glide, and Skip / Done. It opens beside the line like an answer; the
-//! line below shows what Glide hears as they read.
+//! line below shows their voice as they read.
 
 use super::widgets::button;
 use super::Panel;

@@ -146,7 +146,7 @@ fn main() {
     }
     rune::run_windows_with(RunOptions { accessory: true }, move |_| {
         let mut app =
-            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).global_shortcut("Alt+Shift+Space", toggle_pick).on_reopen(on_reopen);
+            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).global_shortcut("Alt+Shift+Space", toggle_pick).on_reopen(on_reopen).prewarm_shaders([panel::wave::shader()]);
         // In the Dock (and ⌘Tab) while it runs, with its own icon; launched as an accessory so
         // no window opens, then shown.
         app.handle().set_dock_icon(true);
@@ -202,7 +202,7 @@ fn start_engine() -> Option<(Engine, Arc<OnceLock<Handles>>)> {
         stages.show(&snap.stage, paused, snap.panel);
         // The agent asked the user to point: picking opens with its question.
         picker::asked(snap.review.as_ref().filter(|r| r.kind == glide_core::ReviewKind::Point).map(|r| (r.id, r.prompt.clone())));
-        panel.update(move |s, _| s.snap = snap);
+        panel.update(move |s, _| s.show(snap));
     });
     match engine {
         Ok(e) => Some((e, slot)),

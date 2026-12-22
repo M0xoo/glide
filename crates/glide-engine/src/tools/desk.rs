@@ -236,7 +236,7 @@ pub(crate) fn run_checked(inner: &Inner, actions: &[Action]) -> Result<BatchRepo
 
 /// [`run_checked`], for the rest of a batch whose first `first` actions already ran.
 pub(crate) fn run_checked_from(inner: &Inner, actions: &[Action], first: usize) -> Result<BatchReport, String> {
-    if inner.read(|s| s.is_paused()) {
+    if inner.read(|s| s.is_halted()) {
         return Err("Paused by the user. Don't continue; wait for their next message.".into());
     }
     if let Some((what, risk)) = guard::deletion(actions) {
@@ -261,7 +261,7 @@ pub(crate) fn run_checked_from(inner: &Inner, actions: &[Action], first: usize) 
         s.phase = Phase::Acting;
         s.stage.driving = true;
     });
-    let report = run_batch(inner, actions, first, State::is_paused);
+    let report = run_batch(inner, actions, first, State::is_halted);
     inner.update(|s| {
         s.stage.target = None;
         if s.phase == Phase::Acting {

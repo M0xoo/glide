@@ -1,7 +1,7 @@
 //! Glide's MCP tools: the agent's hands, voice and notebook.
 
 mod action_stream;
-mod desk;
+pub(crate) mod desk;
 mod early;
 mod eyes;
 mod guard;
@@ -102,7 +102,7 @@ impl ToolHandler for Tools {
         }
         // Whatever the user said, and finished background work, rides along with any result. Not
         // once the user stopped it: that result goes to a turn cut off, and the notes with it.
-        let out = match inner.update(|s| if s.is_paused() { None } else { s.take_notices() }) {
+        let out = match inner.update(|s| if s.is_halted() { None } else { s.take_notices() }) {
             Some(notices) => out.prepend_text(notices),
             None => out,
         };

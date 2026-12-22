@@ -37,6 +37,16 @@ agent gets the whole request and starts thinking, but whatever it wants to do, e
 until the turn has ended (`headstart::hold`). They were done: it's most of a step ahead. They go
 on: what it planned is refused and it gets the whole.
 
+**Things to do get ready before they may start.** When the model says the first action is a thing to
+do, the agent is given it at once, on hold, as soon as "and" follows it (or the user pauses, without
+waiting for the model's next word). It has usually planned the first step by the time the next verb
+or "then" lets it go (`headstart::waits`). A question the agent has meanwhile would stand in the way
+of all they say next, so it's told to wait, and hears when they're done.
+
+**Handing over.** When the next part only opens an app or a site, Glide does that itself the moment
+the agent is done with the one before. The agent says so with `last` on its last action:
+opening it any earlier put the new app over a folder half made.
+
 **Two recognizers.** The main one's words are used wherever it has them, and the quicker one only
 adds what comes after: where both have heard it, the main one is right more often. When words
 change after they were acted on, Glide finds its place again by the words around it.
@@ -99,10 +109,25 @@ to", won over the main one, and every later part waited for the end.
 | folder made | 12.5 s | 10.4 s |
 | all done | 17.8 s | 14.4 s |
 
-The folder is still made after the last word: the agent takes 2 to 3 s to act on a part.
+**Things to do, started while they talk** (2026-12-22; real agent, median of five runs each, twelve for four things in one breath). Times from the first word:
 
-**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 632
-starts right, 42 missed, 21 wrong. Of those, 19 are moves, mostly begun a word early ("go to the
+| case | shows | before | now |
+|---|---|---|---|
+| "Open TextEdit and write buy oat milk and then open Calculator and click on seven and then…" (12 s) | the words typed | 6.2 s | 5.2 s |
+| Said in a room (9 s) | folder made | 10.3 s | 9.1 s |
+| "Make a new folder called Trips… and then open TextEdit…" | folder made | 7.0 s | 6.7 s |
+| Four things in one breath (12.3 s) | folder and TextEdit both up | 10.1 s | 8.4 s |
+| One thing to do, nothing after it | folder made | 6.9 s | 7.0 s |
+
+The end comes no sooner than before (within the runs' spread), and one thing with nothing after it
+still waits for the pause that ends the turn. A part takes the agent 1 to 2.5 s once it's let go.
+
+How the agent is told matters: "true when these actions complete all you've been asked" made it turn
+"write packing list for Lisbon" into a list of its own in 13 of 14 runs. As it's worded now, 1 of 12
+(3 of 12 before).
+
+**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 625
+starts right, 48 missed, 19 wrong. Of those, 17 are moves, mostly begun a word early ("go to the
 GitHub notifications", then more), and 2 are things to do started at "…, then", right words, where
 the labels wait for the verb.
 

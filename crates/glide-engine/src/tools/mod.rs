@@ -28,6 +28,9 @@ const QUIET: [&str; 4] = ["observe", "screenshot", "plan", "remember"];
 /// Tools that change nothing and tell the user nothing.
 const LOOKS: &[&str] = &["observe", "screenshot", "watch_frames"];
 
+/// Tools that put a question to the user.
+const ASKS: &[&str] = &["ask_user", "ask_user_to_point"];
+
 pub struct Tools {
     inner: Arc<Inner>,
 }
@@ -51,6 +54,10 @@ impl ToolHandler for Tools {
         let inner = &self.inner;
         // Thinking ahead of the end of what the user says: only looking goes on before it.
         if !LOOKS.contains(&name) {
+            // A question would stand in the way of all they say next, which may well answer it.
+            if ASKS.contains(&name) && crate::headstart::not_yet(inner) {
+                return ToolOutput::error(crate::prompts::ASK_LATER);
+            }
             if let Err(why) = crate::headstart::hold(inner) {
                 return ToolOutput::error(why);
             }
@@ -85,6 +92,13 @@ impl ToolHandler for Tools {
         // Anything but looking acts or speaks for itself: the turn's closing words aren't its answer.
         if !QUIET.contains(&name) {
             inner.update(|s| s.quiet_turn = false);
+        }
+        // Done with what it was on, it says: what waits behind it can start. Anything less, and an
+        // app would come up over a folder half made.
+        if name == "act" && !out.is_error && args["last"].as_bool() == Some(true) {
+            crate::headstart::open_next(inner);
+        } else {
+            crate::headstart::recheck(inner);
         }
         // Whatever the user said, and finished background work, rides along with any result. Not
         // once the user stopped it: that result goes to a turn cut off, and the notes with it.

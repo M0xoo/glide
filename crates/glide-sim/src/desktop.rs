@@ -442,6 +442,17 @@ impl Desktop for SimDesktop {
                 Ok("moved".into())
             }),
             Action::OpenUrl { url } => {
+                // As on a Mac: a folder's address opens in Finder.
+                if let Some(path) = url.strip_prefix("file://") {
+                    self.open("Finder");
+                    self.with(|w| {
+                        let finder = Finder::at(path, &w.files);
+                        w.apps.retain(|a| a.name() != "Finder");
+                        w.apps.push(Box::new(finder));
+                        w.front = Some(w.apps.len() - 1);
+                    });
+                    return Ok(format!("opened {url}"));
+                }
                 self.open("Google Chrome");
                 if ["mail.google", "gmail"].iter().any(|s| url.contains(s)) {
                     self.with(|w| {

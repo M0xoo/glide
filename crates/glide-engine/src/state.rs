@@ -79,6 +79,8 @@ pub struct State {
     /// The newest of those it has answered.
     pub head_judged: String,
     pub head_asks: u32,
+    /// What's being said begins with a thing to do, the judge says: it waits for the next one.
+    pub head_do: bool,
     /// Which turn the head start is on (each one's judge answers are its own), and the newest
     /// question answered in it.
     pub head_turn: u64,
@@ -273,6 +275,10 @@ pub struct Rest {
     pub message: String,
     /// With parts of what they're still saying in it: what the agent had before those.
     pub had: Option<String>,
+    /// It begins with a part that only opens this app or site, in these words.
+    pub opens: Option<(String, String)>,
+    /// What waited before those parts joined it: an earlier request.
+    pub older: Option<Box<Rest>>,
 }
 
 /// What the recognizer made of something said, and what Glide made of that.

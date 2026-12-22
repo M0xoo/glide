@@ -199,7 +199,10 @@ fn run(inner: &Weak<Inner>) {
                 if let Some(t) = &inner.trace {
                     t.voice("judge", Some(&format!("{} → {}", ask.text, text.trim())), Some(ms));
                 }
-                crate::headstart::decided(&inner, &ask, parse(&text).filter(|a| a.follows(&ask.text)), ms)
+                let start = parse(&text).filter(|a| a.follows(&ask.text));
+                let a_do = start.is_none() && begins_with_a_do(&text);
+                crate::headstart::decided(&inner, &ask, start, ms);
+                crate::headstart::waits(&inner, &ask, a_do);
             }
             // A failed answer ends the session: its late events would read as the next answer.
             Err(e) => {
@@ -257,11 +260,20 @@ fn question(open: &mut Open, ask: &Ask, max: Duration) -> Result<String, String>
 /// `{"start": "Go to Gmail", "as": "go"}` or `{"start": null}`, maybe with words around it. When it
 /// thinks again ("Wait, …") and answers twice, the last answer counts.
 pub fn parse(text: &str) -> Option<Start> {
-    let answers = text.match_indices('{').filter_map(|(at, _)| serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>().next()?.ok());
-    let v = answers.filter(|v| v.get("start").is_some()).last()?;
+    let v = last_answer(text)?;
     let said = v.get("start")?.as_str()?.trim().to_string();
     let next = v.get("next").and_then(|n| n.as_str()).map(str::to_string);
     (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go"), next })
+}
+
+/// Whether it says the first action is a thing to do, started or not.
+fn begins_with_a_do(text: &str) -> bool {
+    last_answer(text).is_some_and(|v| v.get("as").and_then(|a| a.as_str()) == Some("do"))
+}
+
+fn last_answer(text: &str) -> Option<serde_json::Value> {
+    let answers = text.match_indices('{').filter_map(|(at, _)| serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>().next()?.ok());
+    answers.fold(None, |last, v| if v.get("start").is_some() { Some(v) } else { last })
 }
 
 #[cfg(test)]
@@ -280,6 +292,12 @@ mod tests {
         assert_eq!(parse(r#"{"start": null}"#), None);
         assert_eq!(parse(r#"{"start": ""}"#), None);
         assert_eq!(parse("I think so"), None);
+    }
+
+    #[test]
+    fn it_says_when_what_waits_is_a_thing_to_do() {
+        assert!(begins_with_a_do(r#"{"start": null, "as": "do"}"#) && parse(r#"{"start": null, "as": "do"}"#).is_none());
+        assert!(!begins_with_a_do(r#"{"start": null}"#));
     }
 
     #[test]

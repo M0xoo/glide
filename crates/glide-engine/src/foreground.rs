@@ -245,6 +245,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
     crate::tools::clear_early(inner);
     crate::tools::clear_looks(inner);
+    crate::headstart::recheck(inner);
     let rest = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;

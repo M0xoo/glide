@@ -608,6 +608,18 @@ fn spoken_in_a_room() {
     });
 }
 
+/// Typing and clicking start as they're said too: the note is written before the talking ends.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_typing_and_clicking() {
+    let words = "Open TextEdit and write buy oat milk and then open Calculator and click on seven and then click on plus and then click on five and then click on equals";
+    let written = |r: &Run| r.desk.state_of("TextEdit").is_some_and(|t| t.to_lowercase().contains("buy oat milk"));
+    spoken_until("say-type-click", SimDesktop::default(), None, words, Some(&written), |r| {
+        let (note, sum) = (r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase(), r.desk.state_of("Calculator").unwrap_or_default());
+        (note.matches("buy oat milk").count() == 1 && !note.contains("calculator") && sum.contains("12"), json!({ "note": note, "sum": sum }))
+    });
+}
+
 /// Nothing in it can start before its end: the agent thinks in the pause that ends the turn.
 #[test]
 #[ignore = "uses the real agent (your Claude subscription)"]

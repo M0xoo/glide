@@ -108,6 +108,11 @@ fn a_softly_said_ending_reaches_the_agent() {
     assert!(ok, "words were lost or the request was split: {texts:?}");
 }
 
+/// The user's words in what the agent was sent, without Glide's notes under them.
+fn words(sent: &[String]) -> String {
+    sent.iter().filter_map(|t| t.split("\n\n(").next()).collect::<Vec<_>>().join(" ")
+}
+
 /// "Open Calculator and…": the app opens while the user is still saying the rest, and the agent
 /// still gets every word, once, with a note that the app is open.
 #[test]
@@ -130,8 +135,8 @@ fn the_app_opens_while_the_rest_is_said() {
     let sent_ms = sent.first().map(|(t, _)| *t as i64 - start as i64);
     let raw = std::fs::read_to_string(g.dir().join("claude.jsonl")).unwrap_or_default();
     let texts: Vec<String> = sent.into_iter().map(|(_, t)| t).collect();
-    let w = wer("Open Calculator and work out 12 times 12, then copy the result.", &texts.join(" ").replace("workout", "work out"));
-    let told = raw.contains("Glide opened Calculator as soon as it heard");
+    let w = wer("Open Calculator and work out 12 times 12, then copy the result.", &words(&texts).replace("workout", "work out"));
+    let told = raw.contains("Glide opened Calculator for them") || raw.contains("Glide opened Calculator as soon as it heard");
     // Opened before the user finished talking, and the agent told. The
     // recording starts 8 s in: by then the head-start judge is warm, as it is in real use.
     // "…then copy": the sum may start on its own too. The stand-in agent never ends that, so the
@@ -184,7 +189,7 @@ fn a_pause_mid_request_keeps_it_whole() {
     let end = events.iter().find(|e| e.kind() == "injecting").map(|e| e.t() + said_end);
     let last_ms = end.zip(sent.last()).map(|(end, (t, _))| *t as i64 - end as i64);
     let texts: Vec<String> = sent.into_iter().map(|(_, t)| t).collect();
-    let all = texts.join(" ");
+    let all = words(&texts);
     let w = wer("Open Safari and search for the weather in Lisbon.", &all);
     // One request, whole: half a thought sent ahead makes the agent act on it.
     let ok = texts.len() == 1 && w <= 0.15;

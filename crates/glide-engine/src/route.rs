@@ -124,23 +124,36 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         return;
     }
     let was = inner.read(|s| s.phase.clone());
+    // It had a question while they talked, and was told to wait with it.
+    let asked = inner.update(|s| {
+        let asked = std::mem::take(&mut s.ahead.asked);
+        s.inbox.extend(asked.then(|| prompts::ASK_NOW.to_string()));
+        asked
+    });
     if let Some(h) = head.as_ref().filter(|h| h.what == Started::Sent) {
         // It has every word of this: nothing to add but the recognizer's other readings.
         if crate::headstart::same_words(&h.said, text) {
-            inner.update(|s| {
+            // It was told more would follow, and that was all: it hears so, unless it has answered.
+            let unsure = inner.update(|s| {
+                let answer = s.ahead.reply.take().filter(|_| h.held && !asked);
+                let unsure = asked || h.held && h.more && answer.is_none();
                 if h.held {
                     s.ahead.let_go = h.id;
-                    if let Some(answer) = s.ahead.reply.take() {
-                        s.show_reply(&answer);
-                    }
+                }
+                if let Some(answer) = answer {
+                    s.show_reply(&answer);
                 }
                 s.requests.push(text.to_string());
                 let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
                 s.requests.drain(..old);
-                if s.phase.is_busy() {
-                    s.inbox.extend(also.filter(|a| !a.is_empty()));
+                if !unsure && s.phase.is_busy() {
+                    s.inbox.extend(also.clone().filter(|a| !a.is_empty()));
                 }
+                unsure
             });
+            if unsure {
+                to_agent_or_rest(inner, text, prompts::thats_all(text), was, also);
+            }
             return;
         }
         if h.held {
@@ -167,8 +180,8 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                     let message = with_also(whole.clone(), &also);
                     // One still waiting (the last request's) goes first, not overwritten.
                     s.rest = Some(match s.rest.take() {
-                        Some(old) => crate::state::Rest { said: if old.said.is_empty() { text.to_string() } else { format!("{}\n\n{text}", old.said) }, message: format!("{}\n\n{message}", old.message), had: None },
-                        None => crate::state::Rest { said: text.to_string(), message, had: None },
+                        Some(old) => crate::state::Rest { said: if old.said.is_empty() { text.to_string() } else { format!("{}\n\n{text}", old.said) }, message: format!("{}\n\n{message}", old.message), had: None, opens: None, older: None },
+                        None => crate::state::Rest { said: text.to_string(), message, had: None, opens: None, older: None },
                     });
                 }
                 on_it
@@ -185,6 +198,9 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
             // Several things, all of them started: the agent has its own, and hears of this one.
             if !all && crate::headstart::same_words(said, text) {
                 inner.update(|s| s.inbox.extend(h.apps().iter().map(|(app, part)| prompts::opened_for_user(part, app))));
+                if asked {
+                    to_agent_or_rest(inner, text, prompts::thats_all(text), was, also);
+                }
                 return;
             }
             inner.update(|s| {
@@ -228,6 +244,31 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         }
     }
     to_agent(inner, text, was, also);
+}
+
+/// `message` for `text`: with the agent's next result if it's on something, else now.
+/// Not once they've stopped it: nothing here is new to it.
+fn to_agent_or_rest(inner: &Arc<Inner>, text: &str, message: String, was: Phase, also: Option<String>) {
+    if inner.read(crate::state::State::is_paused) {
+        return;
+    }
+    let waits = inner.update(|s| {
+        let busy = s.phase.is_busy();
+        if busy {
+            let (mut all, mut words) = (with_also(message.clone(), &also), text.to_string());
+            if let Some(old) = s.rest.take() {
+                all = format!("{}\n\n{all}", old.message);
+                if !old.said.is_empty() {
+                    words = format!("{}\n\n{words}", old.said);
+                }
+            }
+            s.rest = Some(crate::state::Rest { said: words, message: all, had: None, opens: None, older: None });
+        }
+        busy
+    });
+    if !waits {
+        to_agent_as(inner, text, &message, was, also);
+    }
 }
 
 /// What a plain "open …" or "go to …" names that Glide can open itself: an installed app, or a
@@ -336,7 +377,7 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         // Only once it goes: a head start that's refused leaves the request's own alone.
         s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
         // What the user asked, for an expert: as they said it, once (a head start's part is in the whole).
-        if head.is_none() && !said.is_empty() {
+        if head.is_none() && !said.is_empty() && s.requests.last().is_none_or(|last| last != said) {
             s.requests.push(said.to_string());
             let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
             s.requests.drain(..old);

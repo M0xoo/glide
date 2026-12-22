@@ -30,6 +30,9 @@ pub fn on_signal(inner: &Arc<Inner>, signal: UserSignal) {
         let now = inner.now_ms();
         inner.update_quiet(|s| {
             s.user_input_ms = Some(now);
+            if !matches!(signal, UserSignal::Pointer(_)) {
+                s.typed_ms = Some(now);
+            }
             if s.scripting {
                 s.script_interrupted = true;
             }
@@ -138,6 +141,15 @@ mod tests {
         assert!(inner.read(|s| s.script_interrupted));
         assert_eq!(inner.read(|s| s.phase.clone()), Phase::Idle, "no task to pause");
         assert!(inner.read(|s| s.user_input_ms.is_some()));
+    }
+
+    #[test]
+    fn only_keys_count_as_typing() {
+        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), std::env::temp_dir()));
+        on_signal(&inner, UserSignal::Pointer(Point { x: 600.0, y: 400.0 }));
+        assert_eq!(inner.read(|s| s.typed_ms), None, "the mouse isn't typing");
+        on_signal(&inner, UserSignal::Keyboard);
+        assert!(inner.read(|s| s.typed_ms.is_some()));
     }
 
     #[test]

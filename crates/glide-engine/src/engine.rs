@@ -289,6 +289,12 @@ impl Engine {
         });
     }
 
+    /// The user typed (in any app) within the last `ms`.
+    pub fn typed_within(&self, ms: u64) -> bool {
+        let now = self.inner.now_ms();
+        self.inner.read(|s| s.typed_ms.is_some_and(|t| now.saturating_sub(t) < ms))
+    }
+
     pub fn shutdown(&self) {
         self.inner.closed.store(true, std::sync::atomic::Ordering::Relaxed);
         self.inner.close_outbox();

@@ -40,6 +40,9 @@ pub struct State {
     /// When the user last typed into the panel while Glide worked (engine clock), so Glide
     /// doesn't take the keyboard from them mid-sentence.
     pub panel_typed_ms: Option<u64>,
+    /// When the user last typed (engine clock), anywhere: a question doesn't take the keyboard
+    /// from them mid-sentence.
+    pub typed_ms: Option<u64>,
     /// When the user last moved the mouse or typed (engine clock), anywhere.
     pub user_input_ms: Option<u64>,
     /// A watch's `then` script is running (it runs only while Glide is idle).

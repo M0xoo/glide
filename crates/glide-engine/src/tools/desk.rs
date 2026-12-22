@@ -4,7 +4,8 @@ use super::{guard, parse, talk};
 use crate::inner::Inner;
 use crate::state::State;
 use base64::Engine as _;
-use glide_core::{Annotation, FeedKind, Phase, Rect};
+use glide_core::quick::Quick;
+use glide_core::{Annotation, FeedKind, Phase, Point, Rect};
 use glide_desktop::{format, Action, DesktopError, ObserveOptions, Target};
 use glide_mcp::{Content, ToolOutput};
 use serde_json::Value;
@@ -205,13 +206,38 @@ pub fn press_keys(inner: &Inner, keys: &[&str]) -> Result<(), DesktopError> {
 /// Open `app` for the user straight away, without the agent ("open Chrome"), the way `act`
 /// would. `Ok`: what happened; `Err`: why it didn't.
 pub fn open_app_now(inner: &Inner, app: &str) -> Result<String, String> {
-    let report = run_checked(inner, &[to_open(inner, app)])?;
+    // They may have gone elsewhere while Glide held still for them to finish talking, and ⌘W is
+    // the window in most apps: looked at once more, right before.
+    let still = |i: &Inner| glide_core::quick::quick(app).is_none_or(|q| crate::route::can_do(i, q));
+    let report = run_checked_if(inner, &[to_open(inner, app)], 0, &still)?;
     let text = report.lines.join("\n");
     if report.failed || !report.ran_any { Err(text) } else { Ok(text) }
 }
 
-/// Opens an app, or a web address (`glide_core::open_app::site`).
+/// How far "scroll down" goes (points): most of a laptop's window, some lines still in view.
+const SCROLL: f64 = 600.0;
+
+/// The top of a window that isn't its page: tabs, address, toolbar.
+const TOOLBAR: f64 = 100.0;
+
+/// Where the pointer has to go to scroll the window in front: its middle. `None`: it's on the
+/// page already (or there's no telling), and what's under it scrolls.
+pub(crate) fn scroll_at(inner: &Inner) -> Option<Point> {
+    let w = inner.desktop.front_frame()?;
+    let p = inner.desktop.pointer();
+    let on_page = p.x >= w.x && p.x < w.x + w.w && p.y >= w.y + TOOLBAR.min(w.h / 2.0) && p.y < w.y + w.h;
+    (!on_page).then(|| Point { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 })
+}
+
+/// Opens an app, or a web address (`glide_core::open_app::site`), or does something quick
+/// (`glide_core::quick`).
 fn to_open(inner: &Inner, name: &str) -> Action {
+    match glide_core::quick::quick(name) {
+        Some(Quick::ScrollDown) => return Action::Scroll { at: scroll_at(inner).map(Target::Point), dx: 0.0, dy: SCROLL },
+        Some(Quick::ScrollUp) => return Action::Scroll { at: scroll_at(inner).map(Target::Point), dx: 0.0, dy: -SCROLL },
+        Some(Quick::CloseTab) => return Action::Key { combo: "cmd+w".into() },
+        None => {}
+    }
     if glide_core::open_app::is_site(name) && !inner.desktop.app_names().iter().any(|a| a == name) { Action::OpenUrl { url: name.to_string() } } else { Action::OpenApp { name: name.to_string() } }
 }
 
@@ -220,6 +246,10 @@ fn to_open(inner: &Inner, name: &str) -> Action {
 pub fn open_app_talking(inner: &Inner, app: &str) -> Result<String, String> {
     if inner.read(|s| s.is_paused()) {
         return Err("Paused by the user.".into());
+    }
+    // Closing is never done on words that may go on.
+    if glide_core::quick::quick(app).is_some_and(|q| q == Quick::CloseTab || !crate::route::can_do(inner, q)) {
+        return Err("Not done while they talk.".into());
     }
     inner.update(|s| s.stage.driving = true);
     let report = run_batch(inner, &[to_open(inner, app)], 0, State::is_paused);
@@ -236,6 +266,11 @@ pub(crate) fn run_checked(inner: &Inner, actions: &[Action]) -> Result<BatchRepo
 
 /// [`run_checked`], for the rest of a batch whose first `first` actions already ran.
 pub(crate) fn run_checked_from(inner: &Inner, actions: &[Action], first: usize) -> Result<BatchReport, String> {
+    run_checked_if(inner, actions, first, &|_| true)
+}
+
+/// [`run_checked_from`], if `still` says so once nothing else has to be waited for.
+fn run_checked_if(inner: &Inner, actions: &[Action], first: usize, still: &dyn Fn(&Inner) -> bool) -> Result<BatchReport, String> {
     if inner.read(|s| s.is_halted()) {
         return Err("Paused by the user. Don't continue; wait for their next message.".into());
     }
@@ -256,6 +291,9 @@ pub(crate) fn run_checked_from(inner: &Inner, actions: &[Action], first: usize) 
                 "Not done: the user said “{words}” after you planned these actions. Apply it (correction, addition, new task, …), observe if needed, then act."
             ));
         }
+    }
+    if !still(inner) {
+        return Err("Not done: something else is in front now.".into());
     }
     inner.update(|s| {
         s.phase = Phase::Acting;
@@ -388,7 +426,7 @@ pub(super) fn run_one(
     }
     let done = match action {
         Action::Type { text } => type_until_stopped(inner, text, stopped),
-        _ => inner.desktop.perform(action),
+        _ => inner.desktop.perform(action).inspect(|_| crate::places::went(inner, action)),
     };
     match done {
         Ok(note) => {
@@ -554,5 +592,94 @@ fn note_permission(inner: &Inner, e: &DesktopError) {
             s.permissions = p;
             s.feed.push(FeedKind::Error, format!("Glide needs {what}. Open the panel's setup card to grant it."));
         });
+    }
+}
+
+#[cfg(test)]
+mod quick_tests {
+    use super::*;
+    use glide_core::Point;
+    use std::sync::{Arc, Mutex};
+
+    /// A Mac with one window in front, whose app and pointer the test moves.
+    struct Front {
+        app: Mutex<&'static str>,
+        pointer: Mutex<Point>,
+        did: Mutex<Vec<Action>>,
+    }
+
+    impl glide_desktop::Desktop for Front {
+        fn permissions(&self) -> glide_core::Permissions {
+            glide_core::Permissions { accessibility: true, screen_recording: true }
+        }
+        fn request_permissions(&self) {}
+        fn observe(&self, _: &ObserveOptions) -> Result<glide_desktop::Observation, DesktopError> {
+            Err(DesktopError::Failed("no".into()))
+        }
+        fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, DesktopError> {
+            Err(DesktopError::Failed("no".into()))
+        }
+        fn element_frame(&self, _: glide_desktop::ElementId) -> Option<Rect> {
+            None
+        }
+        fn perform(&self, a: &Action) -> Result<String, DesktopError> {
+            self.did.lock().unwrap().push(a.clone());
+            Ok("done".into())
+        }
+        fn pointer(&self) -> Point {
+            *self.pointer.lock().unwrap()
+        }
+        fn screen(&self) -> Rect {
+            Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }
+        }
+        fn front(&self) -> Option<(String, Option<String>)> {
+            Some((self.app.lock().unwrap().to_string(), None))
+        }
+        fn front_frame(&self) -> Option<Rect> {
+            Some(Rect { x: 100.0, y: 0.0, w: 600.0, h: 800.0 })
+        }
+        fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), DesktopError> {
+            Ok(())
+        }
+    }
+
+    fn at(app: &'static str, x: f64, y: f64) -> (Arc<Front>, Inner) {
+        let desk = Arc::new(Front { app: Mutex::new(app), pointer: Mutex::new(Point { x, y }), did: Default::default() });
+        (desk.clone(), Inner::new(desk, Default::default(), crate::testing::own_dir()))
+    }
+
+    fn keys(d: &Front) -> usize {
+        d.did.lock().unwrap().iter().filter(|a| matches!(a, Action::Key { .. })).count()
+    }
+
+    #[test]
+    fn a_tab_is_closed_only_in_the_browser_still_in_front() {
+        let (desk, inner) = at("Google Chrome", 300.0, 400.0);
+        let what = crate::route::app_to_open(&inner, "Close this tab.").expect("a browser is in front");
+        open_app_now(&inner, &what).unwrap();
+        assert_eq!(keys(&desk), 1);
+        // They went to the terminal while Glide waited: ⌘W would be its window.
+        *desk.app.lock().unwrap() = "Terminal";
+        assert!(open_app_now(&inner, &what).is_err());
+        assert_eq!(crate::route::app_to_open(&inner, "Close this tab."), None);
+        assert_eq!(keys(&desk), 1);
+    }
+
+    #[test]
+    fn nothing_is_closed_while_they_talk() {
+        let (desk, inner) = at("Google Chrome", 300.0, 400.0);
+        assert!(open_app_talking(&inner, "close this tab").is_err());
+        assert_eq!(keys(&desk), 0);
+    }
+
+    #[test]
+    fn scrolling_goes_to_the_page_not_the_toolbar() {
+        for (x, y, moved) in [(300.0, 400.0, false), (300.0, 40.0, true), (900.0, 400.0, true)] {
+            let (desk, inner) = at("Safari", x, y);
+            open_app_now(&inner, "scroll down").unwrap();
+            let did = desk.did.lock().unwrap();
+            let Some(Action::Scroll { at, dy, .. }) = did.last() else { panic!("{did:?}") };
+            assert!(*dy > 0.0 && at.is_some() == moved, "pointer {x},{y}: {at:?}");
+        }
     }
 }

@@ -335,7 +335,7 @@ mod tests {
 
     /// An engine with a live agent and Opus on "Which route?" (id 7).
     fn waiting(phase: Phase) -> (Arc<Inner>, Arc<Recorded>) {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
         inner.update(|s| {

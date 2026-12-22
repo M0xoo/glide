@@ -194,7 +194,8 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         }
         // The app is up already. Only that asked for: done. More: the agent goes on from there.
         Some((Started::Opened(app), said)) => {
-            let all = app_to_open(inner, text).as_ref() == Some(app);
+            // As it was understood then: things may have moved since (the pointer, the tab in front).
+            let all = glide_core::quick::quick(text).map_or_else(|| app_to_open(inner, text), |q| Some(q.name().to_string())).as_ref() == Some(app);
             let h = head.as_ref().expect("matched");
             // Several things, all of them started: the agent has its own, and hears of this one.
             if !all && crate::headstart::same_words(said, text) {
@@ -274,7 +275,11 @@ fn to_agent_or_rest(inner: &Arc<Inner>, text: &str, message: String, was: Phase,
 
 /// What a plain "open …" or "go to …" names that Glide can open itself: an installed app, or a
 /// web address said as one ("chess.com").
+/// Or something quick ("scroll down").
 pub(crate) fn app_to_open(inner: &Inner, text: &str) -> Option<String> {
+    if let Some(quick) = glide_core::quick::quick(text) {
+        return can_do(inner, quick).then(|| quick.name().to_string());
+    }
     installed_app(inner, text).or_else(|| {
         // "Go to GitHub" with that name on screen (a tab, a channel) or an app called that: not the site.
         let taken = |name: &str| {
@@ -283,6 +288,29 @@ pub(crate) fn app_to_open(inner: &Inner, text: &str) -> Option<String> {
         };
         glide_core::open_app::site(text).filter(|_| !glide_core::open_app::site_by_name(text).is_some_and(taken))
     })
+}
+
+/// Whether Glide can do `quick` itself, as things stand.
+pub(crate) fn can_do(inner: &Inner, quick: glide_core::quick::Quick) -> bool {
+    match quick {
+        glide_core::quick::Quick::CloseTab => inner.desktop.front().is_some_and(|(app, _)| glide_core::quick::is_browser(&app)),
+        // What's under the pointer scrolls: the page in front, not Glide's own panel.
+        // No window in front to be read: the agent looks.
+        _ if inner.desktop.front_frame().is_none() => false,
+        _ => {
+            let p = crate::tools::scroll_at(inner).unwrap_or_else(|| inner.desktop.pointer());
+            !inner.read(|s| s.panel.is_some_and(|r| r.intersects(&glide_core::Rect::around(p, 1.0))))
+        }
+    }
+}
+
+/// Whether `text` ("open Chrome") names an installed app in full: no other place of the user's
+/// goes on from there ("Chrome Beta").
+pub(crate) fn whole_app(inner: &Inner, text: &str) -> bool {
+    let Some(app) = installed_app(inner, text) else { return false };
+    let longer = format!("{} ", app.to_lowercase());
+    let often = inner.places.often.lock().unwrap_or_else(|p| p.into_inner()).top(usize::MAX);
+    !often.iter().any(|n| n.to_lowercase().starts_with(&longer))
 }
 
 fn installed_app(inner: &Inner, text: &str) -> Option<String> {
@@ -372,6 +400,9 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         return false;
     }
     let Some(session) = inner.session() else { return false };
+    // Said aloud: what's open and where they go, for a name heard wrong. New to this session only.
+    let generation = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map_or(0, |f| f.generation);
+    let places = if also.is_some() || head.is_some() { crate::places::for_agent(inner, generation) } else { None };
     // A new request: say what's in front, so the model can often act without looking first.
     let front = if was.is_busy() { None } else { inner.desktop.front() };
     // "What's this?" with nothing picked: where the pointer is may be what they mean.
@@ -396,13 +427,14 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
             // What the user said, not Glide's wording around a head start.
             s.gate.note(if head.is_some() { said } else { text });
             s.feed.push(FeedKind::Route, "Heard you mid-task. Glide will adjust before its next action.");
-            Outgoing::Now(with_also(prompts::interjection(text), &also))
+            Outgoing::Now(with_also(with_notes(places.clone().into_iter().collect(), &prompts::interjection(text)), &also))
         }
         Phase::Paused { .. } => {
             s.gate.reset();
             s.ahead.unheard = false;
             s.phase = Phase::Thinking;
-            let notes = std::mem::take(&mut s.inbox);
+            let mut notes = std::mem::take(&mut s.inbox);
+            notes.extend(places.clone());
             Outgoing::AfterPause(with_also(with_notes(notes, text), &also))
         }
         _ => {
@@ -410,6 +442,8 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
             s.ahead.unheard = false;
             s.phase = Phase::Thinking;
             let mut notes = std::mem::take(&mut s.inbox);
+            // With the notes that come back if this never leaves: it counts as told.
+            notes.extend(places.clone());
             if let Some(id) = head {
                 s.ahead.notes = Some((id, notes.clone()));
             }
@@ -419,6 +453,9 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
     }))
     });
     let Some((pick, outgoing)) = outgoing else { return false };
+    if let Some(note) = &places {
+        crate::places::told(inner, generation, note);
+    }
     if front.is_some() {
         *inner.seen_front.lock().unwrap_or_else(|p| p.into_inner()) = front.clone();
     }
@@ -721,7 +758,7 @@ mod tests {
     }
 
     fn inner(read_ms: u64) -> Arc<Inner> {
-        Arc::new(Inner::new(Arc::new(Slow { read: Duration::from_millis(read_ms) }), Default::default(), std::env::temp_dir()))
+        Arc::new(Inner::new(Arc::new(Slow { read: Duration::from_millis(read_ms) }), Default::default(), crate::testing::own_dir()))
     }
 
     /// A session that keeps what it was sent: (text, picture).

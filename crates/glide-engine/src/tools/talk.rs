@@ -270,7 +270,7 @@ mod tests {
 
     /// Ask to point, let `user` act once the request is open, and return the tool's output.
     fn ask(user: impl FnOnce(&mut crate::state::State)) -> (ToolOutput, Arc<Inner>) {
-        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), crate::testing::own_dir()));
         let asking = inner.clone();
         let call = std::thread::spawn(move || ask_user_to_point(&asking, &serde_json::json!({ "question": "Which button?" })));
         let started = std::time::Instant::now();
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn what_the_agent_tells_the_user_shows_in_the_panel() {
-        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), crate::testing::own_dir()));
         let out = tell_user(&inner, &serde_json::json!({ "text": "  It announces **fx v0.0.21**.  " }));
         assert!(!out.is_error);
         assert_eq!(inner.read(|s| s.reply.as_ref().map(|r| r.text.clone())).as_deref(), Some("It announces **fx v0.0.21**."));
@@ -312,7 +312,7 @@ mod tests {
     fn moving_the_mouse_to_point_when_asked_isnt_taking_over() {
         // Glide clicked something earlier in the turn, then asked the user to point: they move
         // the mouse to the thing (before the picker is up) and away again after picking.
-        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Screen), Default::default(), crate::testing::own_dir()));
         inner.update(|s| {
             s.phase = glide_core::Phase::Acting;
             s.stage.driving = true;

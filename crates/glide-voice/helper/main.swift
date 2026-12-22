@@ -136,7 +136,8 @@ final class EarlyEar {
 /// An analyzer fed from an async stream. Built ahead of time (warm) so `start` only has to open
 /// the mic.
 final class Utterance {
-    nonisolated(unsafe) static var count = 0
+    nonisolated(unsafe) private static var count = 0
+    private static let countLock = NSLock()
     let id: Int
     let analyzer: SpeechAnalyzer
     let transcriber: any SpeechModule
@@ -153,8 +154,10 @@ final class Utterance {
     private let levelLock = NSLock()
 
     init(locale: Locale, context: [String]) async throws {
-        Utterance.count += 1
-        id = Utterance.count
+        id = Utterance.countLock.withLock {
+            Utterance.count += 1
+            return Utterance.count
+        }
         transcriber = Utterance.makeTranscriber(locale: locale)
         let ctx = AnalysisContext()
         if !context.isEmpty { ctx.contextualStrings[.general] = context }
@@ -672,11 +675,39 @@ actor Voice {
         self.format = format
     }
 
-    func setContext(_ words: [String]) { context = words; warm = nil }
+    /// Names to expect, from the next utterance on. The one ready with the old names is replaced
+    /// once another is built: a turn that ends meanwhile still has one waiting.
+    func setContext(_ words: [String]) {
+        guard words != context else { return }
+        context = words
+        guard renewal == nil else { return }
+        renewal = Task {
+            // One at a time, until the one waiting has the newest names.
+            var built: [String]?
+            while built != context {
+                let want = context
+                guard let u = try? await Utterance(locale: locale, context: want) else {
+                    // Tried again with the next one (`prewarm`).
+                    break
+                }
+                built = want
+                let old = want == context ? warm : u
+                if want == context { (warm, named) = (u, true) }
+                if let old { Task.detached { await old.cancel() } }
+            }
+            renewal = nil
+        }
+    }
+
+    private var renewal: Task<Void, Never>?
+    /// An utterance with names has been built.
+    private var named = false
 
     /// Build the next utterance ahead of time.
     func prewarm() async {
-        if warm == nil { warm = try? await Utterance(locale: locale, context: context) }
+        guard warm == nil, let u = try? await Utterance(locale: locale, context: context) else { return }
+        // One with newer names came in meanwhile.
+        if warm == nil { warm = u } else { await u.cancel() }
     }
 
     private let sink = Sink()
@@ -693,6 +724,8 @@ actor Voice {
         TurnAudio.shared.newTurn()
         do {
             try openMic()
+            // The first thing said has the names too; the audio is kept meanwhile (`Sink`).
+            if !named { await renewal?.value }
             try await attachNext()
         } catch {
             closeMic()
@@ -739,9 +772,11 @@ actor Voice {
 
     /// Hand the audio to the warm utterance (or a new one), then warm the one after.
     private func attachNext() async throws {
-        let u: Utterance
-        if let w = warm { u = w } else { u = try await Utterance(locale: locale, context: context) }
+        // Taken before anything waits: one swapped in meanwhile is the next one's.
+        let ready = warm
         warm = nil
+        let u: Utterance
+        if let ready { u = ready } else { u = try await Utterance(locale: locale, context: context) }
         try await u.begin()
         live = u
         emit(["type": "listening", "u": u.id])
@@ -993,7 +1028,6 @@ Task {
             case "context":
                 let words = parts.count > 1 ? parts[1].split(separator: "\t").map(String.init) : []
                 await voice.setContext(words)
-                await voice.prewarm()
             case "turn": Task.detached { emit(TurnAudio.shared.judge()) }
             case "audio": OpusTap.shared.turn(on: parts.count > 1 && parts[1] == "on")
             case "quit": exit(0)

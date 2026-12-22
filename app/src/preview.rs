@@ -23,9 +23,9 @@ pub fn run(which: &str) {
     } else if which == "voice" {
         // Someone talking, to see the wave move: `GLIDE_PREVIEW=voice glide --video out.mp4 --duration 6`.
         rune::run(AppSpec {
-            scenes: &[("speaking", scenes::speaking), ("talking", scenes::talking), ("paused_talking", scenes::paused_talking)],
+            scenes: &[("speaking", scenes::speaking), ("speaking_going", scenes::speaking_going), ("talking_going", scenes::talking_going), ("watching_going", scenes::watching_going), ("talking", scenes::talking), ("paused_talking", scenes::paused_talking)],
             poll: Some(scenes::speak),
-            ..AppSpec::new("panel", (360.0, 124.0), || Panel::new(None), panel_view)
+            ..AppSpec::new("panel", (crate::theme::size::PANEL_W + 80.0, 124.0), || Panel::new(None), panel_view)
         });
     } else {
         rune::run(AppSpec {

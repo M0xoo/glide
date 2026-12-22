@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn the_user_moving_stops_a_watch_script_without_pausing_glide() {
-        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), crate::testing::own_dir()));
         inner.update(|s| {
             s.phase = Phase::Idle;
             s.scripting = true;
@@ -146,7 +146,7 @@ mod tests {
         // the mouse to the card to press “Do it”: the way there crossed the screen, Glide paused
         // as if they took over, and the card closed under their hand. Nothing is acting while
         // Glide waits for an answer; the keyboard (typing the answer) is the same.
-        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), crate::testing::own_dir()));
         inner.update(|s| {
             s.phase = Phase::Waiting;
             s.stage.driving = true;
@@ -166,7 +166,7 @@ mod tests {
         // Now a move doesn't take over while Glide waits, so it must not let the countdown run
         // out under the user's hand either: it holds, and only a click decides.
         let settings = crate::settings::Settings { confirm_countdown_ms: 150, ..Default::default() };
-        let inner = Arc::new(Inner::new(Arc::new(Desk), settings, std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Desk), settings, crate::testing::own_dir()));
         inner.update(|s| {
             s.phase = Phase::Thinking;
             s.stage.driving = true;
@@ -188,7 +188,7 @@ mod tests {
     fn esc_to_stop_picking_doesnt_pause_the_task() {
         // Mid-task the user points at something, then lets go with Esc: the stage has the keys
         // (not the panel), and Glide isn't the front app, so the key looked like taking over.
-        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Desk), Default::default(), crate::testing::own_dir()));
         inner.update(|s| {
             s.phase = Phase::Acting;
             s.stage.driving = true;

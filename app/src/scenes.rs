@@ -246,6 +246,25 @@ pub fn speak(p: &mut Panel, t: f64, _: &mut rune::Tx) -> bool {
     true
 }
 
+/// Mid-task, a long name: the least room the wave and the place share.
+pub fn talking_going(p: &mut Panel) {
+    talking(p);
+    p.snap.voice.going_to = "System Settings".into();
+}
+
+/// The same with a watch on: the chip and the wave, no place.
+pub fn watching_going(p: &mut Panel) {
+    working_watching(p);
+    a_voice(p);
+    p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, level: 0.6, speaking: true, going_to: "System Settings".into(), ..Default::default() };
+}
+
+/// Talking to Glide, on its way already.
+pub fn speaking_going(p: &mut Panel) {
+    speaking(p);
+    p.snap.voice.going_to = "Wisp".into();
+}
+
 /// Talking to Glide.
 pub fn speaking(p: &mut Panel) {
     idle(p);

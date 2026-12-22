@@ -649,6 +649,42 @@ fn spoken_one_thing_to_do() {
     });
 }
 
+/// "Go back" is a whole move by itself, and here only the start of one: nothing may start on it.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_go_back_to() {
+    let desk = SimDesktop::default();
+    for app in ["TextEdit", "Calculator"] {
+        glide_desktop::Desktop::perform(&desk, &glide_desktop::Action::OpenApp { name: app.into() }).unwrap();
+    }
+    spoken("say-go-back", desk, "Okay go back to TextEdit and write good morning Sarah", Some("TextEdit"), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default();
+        (t.to_lowercase().contains("good morning sarah"), json!({ "text": t }))
+    });
+}
+
+/// The recognizer writes "text did it" for TextEdit: the agent goes by what's open.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_a_place_heard_wrong() {
+    let desk = SimDesktop::default();
+    for app in ["TextEdit", "Calculator"] {
+        glide_desktop::Desktop::perform(&desk, &glide_desktop::Action::OpenApp { name: app.into() }).unwrap();
+    }
+    spoken("say-misheard", desk, "Go back to test at it and write good morning Sarah", Some("TextEdit"), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default();
+        (t.to_lowercase().contains("good morning sarah"), json!({ "text": t }))
+    });
+}
+
+/// "Scroll down": nothing for a model to work out.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_scroll_down() {
+    let done = |r: &Run| std::fs::read_to_string(r.dir.join("trace.jsonl")).unwrap_or_default().contains("Scroll down");
+    spoken_until("say-scroll", SimDesktop::default(), None, "Scroll down", Some(&done), |r| (done(r), json!({})));
+}
+
 /// A pause after words that sound finished, and then more: nothing is done on the first half.
 #[test]
 #[ignore = "uses the real agent (your Claude subscription)"]

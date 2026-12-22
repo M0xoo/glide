@@ -30,6 +30,9 @@ pub struct VoiceView {
     pub mic_blocked: bool,
     /// Sound is coming in right now: shown at once, before any words are recognized.
     pub speaking: bool,
+    /// Where Glide is already going while they talk ("Wisp"): a place it knows by name, never
+    /// their words. Empty: nothing started, or nothing it can name.
+    pub going_to: String,
 }
 
 impl VoiceView {

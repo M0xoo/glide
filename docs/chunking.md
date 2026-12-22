@@ -17,8 +17,11 @@ is already on the Mac (never a download); `GLIDE_VOICE_EARLY=0` turns it off.
 action's exact words and whether it only goes somewhere ("go") or does something ("do"), or says to
 wait (`crates/glide-engine/src/judge.rs`, its instructions in `judge.txt`).
 
-- **A move** ("open Calculator", "go to my Gmail") starts as soon as it's complete. It's harmless,
-  and the whole request still follows. A name that may go on ("go to chess", chess.com?) waits.
+- **A move** ("open Calculator", "go to my Gmail") starts once a word has followed it, or the user
+  goes quiet there. "Go back" was "go back to Wisp" in 13 of 15 real requests, so the last word
+  heard is never taken for the last one, and "to", "in" or "um" after it isn't past it yet. The
+  model's answer is kept, so the quiet starts it without asking again. An installed app
+  named in full ("open Calculator") doesn't wait: nothing said next makes it another place.
 - **A thing to do** ("make a folder called Trips", "search for flights to Lisbon") starts only
   once the user has begun the next action. The model names that action's verb, or the "then" that
   announces it, and Glide checks it was really said after the first: otherwise it now and then
@@ -59,12 +62,24 @@ that hidden terminal (`claude.rs in_prompt`), puts back a first word clipped as 
 goes by them for all of the above (`relay.rs Turn::so_far`). Apple's are used where Claude has none,
 falls behind, or hears something else than the user (a video).
 
+**Knowing the places.** While the user talks, Glide reads what's open (each app with windows, and
+Chrome's tab titles) and keeps where it was asked to go before (`places.tsv`: app and site names
+only, 60 at most, for 60 days). The names go to the quicker recognizer, the only one that uses
+them, and to the agent as a `[Places]` note: a hint, never a rewrite of what was said. Only
+Chrome-family windows whose own title shows they aren't private are read; for Safari, Firefox and
+everything else the app's name is all that's passed on (`crates/glide-desktop/src/macos/places.rs`).
+
+**Without a model.** "Scroll down", "scroll up" and "close this tab", said on their own, are done
+at once (`glide_core::quick`). Closing needs a browser in front at that very moment, and never
+happens while they're still talking.
+
 Glide then opens an installed app, a web address said as one ("chess.com"), or a well-known site by name (Gmail, X, YouTube…), itself, when that's all the move is and Glide is free.
 Otherwise the agent gets that part: as a new request, or, while it works on something, as words
 said while it works. When the user's turn ends, the agent gets the whole request, once, with a
 note of what it already has.
 
-Two rules stand over the model, for safety. Nothing starts once what follows takes it back ("open
+Two rules stand over the model, for safety. Nothing starts on the last word heard while they go on
+(above), nor once what follows takes it back ("open
 Safari, no, Chrome", "wait", "actually", "I mean"). The whole request always goes at the end, so
 nothing is lost and nothing is sent half-said.
 

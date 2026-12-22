@@ -432,3 +432,19 @@ fn what_starts_early_goes_by_claudes_words() {
     record("app: what starts early goes by Claude's words", ok, json!({ "opened": opened, "said_ms": end - start }));
     assert!(ok || own.is_some(), "said in {} ms, opened {opened:?}", end - start);
 }
+
+#[test]
+#[ignore = "needs a recording of a person: GLIDE_E2E_RECORDING=/path GLIDE_E2E_QUIET=1"]
+fn a_recorded_session() {
+    // What starts early, and what each request says, over a real session. Nothing is asserted: a
+    // person's recording has no script. The requests stay in this run's folder.
+    let Ok(clip) = std::env::var("GLIDE_E2E_RECORDING") else { return println!("skipped: GLIDE_E2E_RECORDING isn't set") };
+    assert!(glide_e2e::quiet(), "quiet only: it would act on this Mac");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    let places: String = std::env::var("GLIDE_E2E_PLACES").unwrap_or_default().split(',').filter(|p| !p.is_empty()).map(|p| format!("{p}\t5\t{now}\n")).collect();
+    let g = GlideApp::launch_seeded("recorded", &[("GLIDE_VOICE_INJECT", format!("{clip}@8.0")), ("GLIDE_VOICE_INJECT_SOLO", "1".into())], &[("places.tsv", places)]);
+    let done = wait_for(Duration::from_secs(480), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
+    assert!(done.is_some(), "the recording never finished playing");
+    std::thread::sleep(Duration::from_secs(6));
+    println!("recorded: {} requests, in {}", g.requests().len(), g.dir().display());
+}

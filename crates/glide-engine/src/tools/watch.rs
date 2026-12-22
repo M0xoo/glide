@@ -579,7 +579,7 @@ mod tests {
 
     fn one_window() -> (Arc<OneWindow>, Arc<Inner>) {
         let desk = Arc::new(OneWindow { typed: Default::default(), on_type: Default::default() });
-        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), crate::testing::own_dir()));
         (desk, inner)
     }
 

@@ -170,7 +170,7 @@ mod tests {
     }
 
     fn desk() -> Arc<Inner> {
-        let inner = Arc::new(Inner::new(Arc::new(Desk::default()), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Desk::default()), Default::default(), crate::testing::own_dir()));
         inner.update(|s| s.phase = glide_core::Phase::Thinking);
         inner
     }

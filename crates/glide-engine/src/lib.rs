@@ -14,6 +14,7 @@ mod headstart;
 mod inner;
 mod judge;
 mod learning;
+mod places;
 mod profile;
 mod prompts;
 mod publisher;

@@ -502,6 +502,11 @@ impl Desktop for SimDesktop {
         Ok(())
     }
 
+    fn open_places(&self) -> Vec<glide_desktop::OpenPlace> {
+        std::thread::sleep(self.latency.observe * 3);
+        self.with(|w| w.apps.iter().map(|a| a.name().to_string()).collect::<Vec<_>>()).into_iter().map(|app| glide_desktop::OpenPlace { app, titles: vec![] }).collect()
+    }
+
     fn screen_words(&self) -> Vec<String> {
         self.with(|w| w.widgets().into_iter().map(|w| w.label).filter(|l| !l.is_empty()).collect())
     }
@@ -514,6 +519,10 @@ impl Desktop for SimDesktop {
 
     fn front(&self) -> Option<(String, Option<String>)> {
         self.with(|w| w.front.map(|i| (w.apps[i].name().to_string(), Some(w.apps[i].title()))))
+    }
+
+    fn front_frame(&self) -> Option<Rect> {
+        Some(SCREEN)
     }
 
     /// The apps it can open, as on a Mac that has them installed.

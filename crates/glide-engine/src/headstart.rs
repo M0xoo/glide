@@ -12,8 +12,9 @@
 //! What's left at the end has nothing after it: in the pause that may end the turn, the agent gets
 //! it to think on, its actions held until the turn is over ([`think_ahead`]).
 //!
-//! One rule stands over the model: nothing starts once what follows takes it back ("open Safari,
-//! no, Chrome").
+//! Two rules stand over the model: nothing starts on its last word heard while they go on (the
+//! judge must have seen what follows it, or they went quiet: "go back" is most often "go back to
+//! …", so "to" isn't past it yet either), nor once what follows takes it back ("open Safari, no, Chrome").
 //!
 //! Nothing is ever cut out of what the user said. When their turn ends, the agent gets the whole
 //! of it, as always, with a note of what is already done. That's what makes a head start safe to
@@ -260,8 +261,8 @@ pub fn on_quiet(inner: &Arc<Inner>, now_ms: u64) {
     }
     let due = inner.update_quiet(|s| {
         let text = s.transcript.text();
-        let wait = if text.trim_end().ends_with(['.', '!', '?']) { OPEN_QUIET_MS } else { OPEN_QUIET_OPEN_MS };
-        let due = (free(s) || held(s)) && s.last_loud_ms != 0 && now_ms.saturating_sub(s.last_loud_ms) >= wait && s.head_tried != text;
+        let wait = quiet_for(&text);
+        let due = (free(s) || held(s)) && s.last_loud_ms != 0 && now_ms.saturating_sub(s.last_loud_ms) >= wait && s.head_tried != text && !trails_off(&text);
         if due {
             s.head_tried = s.transcript.text();
         }
@@ -269,10 +270,30 @@ pub fn on_quiet(inner: &Arc<Inner>, now_ms: u64) {
     });
     if due {
         let text = left(inner, &so_far(inner));
+        // The quicker recognizer may have the "um" first.
+        if trails_off(&text) {
+            return;
+        }
+        // The judge found these words a whole move already, and only the quiet was missing.
+        let waits = inner.update(|s| s.head_waits.take()).filter(|(a, _)| inner.read(|s| a.turn == s.head_turn && a.base == base(s)) && same_words(&a.text, &text));
+        if let Some((ask, start)) = waits {
+            return act_on(inner, &crate::judge::Ask { quiet: true, ..ask }, Some(start), 0);
+        }
         if !text.trim().is_empty() {
             ask(inner, text, true);
         }
     }
+}
+
+/// How long they must be quiet after `text` for it to be all of it, for now.
+fn quiet_for(text: &str) -> u64 {
+    if text.trim_end().ends_with(['.', '!', '?']) { OPEN_QUIET_MS } else { OPEN_QUIET_OPEN_MS }
+}
+
+/// The user has gone quiet and `text` is still the last they said.
+fn quiet_on(inner: &Inner, text: &str) -> bool {
+    let now = inner.now_ms();
+    !trails_off(text) && inner.read(|s| s.last_loud_ms != 0 && now.saturating_sub(s.last_loud_ms) >= quiet_for(&s.transcript.text())) && same_words(&left(inner, &so_far(inner)), text)
 }
 
 /// Asks the judge about `text`, stamped with this turn and its place in line.
@@ -308,16 +329,36 @@ fn act_on(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::jud
     let now = left(inner, &full);
     let wait = answer.is_none();
     let start = answer.and_then(|start| {
-        // A move is harmless: it starts as soon as the judge finds it complete. Anything else only
-        // with the next action begun, in the words the judge saw: it now and then takes one as over
-        // at its last word ("a folder called Invoices", and then "2026").
-        if !start.go && after(&ask.text, &start.said).is_none_or(|rest| !rest.contains(char::is_alphanumeric)) {
+        // Its last word may not be the last: "go back" was "go back to Wisp" 13 times in 15, and "a
+        // folder called Invoices" went on "2026". So the judge must have seen what comes after it.
+        // A move (harmless) also starts once they go quiet there: kept until then, not asked again.
+        let last = after(&ask.text, &start.said).is_none_or(|rest| !has_words(&rest));
+        if last && !start.go {
+            return None;
+        }
+        // An app named in full is settled, unless they already went on with something else ("open
+        // Music videos on YouTube").
+        let next = after(&now, &start.said).and_then(|rest| rest.split_whitespace().next().map(bare));
+        let settled = last && next.is_none_or(|w| matches!(w.as_str(), "and" | "then")) && route::whole_app(inner, &start.said);
+        let last = last && !settled;
+        if last && !ask.quiet && !quiet_on(inner, &ask.text) {
+            inner.update_quiet(|s| {
+                s.head_waits = Some((ask.clone(), start));
+                false
+            });
             return None;
         }
         let past = ask.quiet || start.go;
         let (said, after) = still_said(&now, &ask.text, &start.said, past)?;
         // Everything up to here has been started once this is.
         let upto = if ask.base == 0 { said.clone() } else { before(&full, &after) };
+        // They went on since the judge saw it end there: the words that follow are being asked about.
+        if last && has_words(&after) {
+            return None;
+        }
+        if belongs(&now, &after) {
+            return None;
+        }
         (!takes_back(&after)).then_some((crate::judge::Start { said, go: start.go, next: start.next }, upto))
     });
     // A wait, or a start that holds, is the newest answer; a start refused here outranks nothing
@@ -372,10 +413,14 @@ fn act_on(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::jud
     // A move to an installed app, with Glide doing nothing else: Glide opens it itself, now.
     // Its first word can be lost as the mic opens: "chess.com", a move, is going there.
     let named = || route::app_to_open(inner, &start.said).or_else(|| route::app_to_open(inner, &format!("go to {}", start.said)));
+    // Closing something is never done on words that may go on.
     let app = start.go.then(named).flatten();
+    if glide_core::quick::quick(&start.said) == Some(glide_core::quick::Quick::CloseTab) {
+        return;
+    }
     match app {
         Some(app) if idle => open(inner, start.said, upto, ask.base, app, ms),
-        app => send(inner, start.said, upto, ask.base, ms, app),
+        app => send(inner, start.said, upto, ask.base, ms, app, start.go),
     }
 }
 
@@ -436,6 +481,34 @@ fn takes_back(after: &str) -> bool {
     })
 }
 
+/// What follows still belongs to it: "go back | to", "scroll down | to the comments", "open Safari
+/// | in a new window". The judge at times cuts there. Never a right start: none of the 229 starts
+/// labelled in `judge/` is followed by one of these.
+fn belongs(text: &str, after: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut next = words.len() - after.split_whitespace().count().min(words.len());
+    let stopped = next == 0 || words[next - 1].ends_with(['.', '!', '?', ';', ':']);
+    while words.get(next).is_some_and(|w| hesitation(w)) {
+        next += 1;
+    }
+    !stopped && words.get(next).is_some_and(|w| matches!(bare(w).as_str(), "to" | "into" | "onto" | "in" | "on" | "at" | "from" | "of"))
+}
+
+/// Quiet after "um" is not the end of it.
+fn trails_off(text: &str) -> bool {
+    text.split_whitespace().last().is_some_and(hesitation)
+}
+
+/// "um": said while they think of the next word, which is still to come.
+fn hesitation(w: &str) -> bool {
+    matches!(bare(w).as_str(), "um" | "uh" | "umm" | "uhm" | "hmm" | "er" | "erm" | "ah")
+}
+
+/// Whether anything was said in `rest`.
+fn has_words(rest: &str) -> bool {
+    rest.split_whitespace().any(|w| w.contains(char::is_alphanumeric) && !hesitation(w))
+}
+
 fn so_far(inner: &Inner) -> String {
     let (readings, arrows) = inner.read(|s| (heard(s), s.arrows_in_play(inner.now_ms())));
     voice::corrected(inner, &readings, arrows, false).0
@@ -443,15 +516,17 @@ fn so_far(inner: &Inner) -> String {
 
 /// Starts the next part of the turn (`said`; `upto`: all started with it), if nothing else did
 /// since `after`. Its id.
-fn take(inner: &Arc<Inner>, said: &str, upto: String, after: u64, what: Started, note: String, ms: u64) -> Option<u64> {
+fn take(inner: &Arc<Inner>, said: &str, upto: String, after: u64, what: Started, place: Option<String>, note: String, ms: u64) -> Option<u64> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let taken = inner.update(|s| {
         if !free(s) || base(s) != after {
             return false;
         }
+        // Only a name Glide knows, never their words: a mishearing shows before anything is clicked.
+        s.voice.going_to = place.unwrap_or_default();
         let did = match &what {
-            Started::Opening(app) => format!("opened {app} on “{said}” ({ms} ms to decide)"),
+            Started::Opening(app) => format!("{} on “{said}” ({ms} ms to decide)", crate::prompts::did(app)),
             _ => format!("sent “{said}” to the agent ({ms} ms to decide)"),
         };
         s.head_log = Some(match s.head_log.take() {
@@ -505,7 +580,9 @@ fn settle(inner: &Inner, id: u64, what: Started) {
 }
 
 fn open(inner: &Arc<Inner>, said: String, upto: String, after: u64, app: String, ms: u64) {
-    let Some(id) = take(inner, &said, upto, after, Started::Opening(app.clone()), format!("Opening {app} while you talk."), ms) else { return };
+    let quick = glide_core::quick::quick(&app).is_some();
+    let note = if quick { format!("Doing “{app}” while you talk.") } else { format!("Opening {app} while you talk.") };
+    let Some(id) = take(inner, &said, upto, after, Started::Opening(app.clone()), (!quick).then(|| app.clone()), note, ms) else { return };
     let inner = inner.clone();
     // Off the voice thread: the user is still talking, and their words must keep coming in.
     std::thread::spawn(move || {
@@ -544,8 +621,9 @@ fn open(inner: &Arc<Inner>, said: String, upto: String, after: u64, app: String,
     });
 }
 
-fn send(inner: &Arc<Inner>, said: String, upto: String, after: u64, ms: u64, opens: Option<String>) {
-    let Some(id) = take(inner, &said, upto, after, Started::Sending, format!("Started on “{said}” while you talk."), ms) else { return };
+fn send(inner: &Arc<Inner>, said: String, upto: String, after: u64, ms: u64, opens: Option<String>, go: bool) {
+    let place = go.then(|| crate::places::named_in(inner, &said)).flatten();
+    let Some(id) = take(inner, &said, upto, after, Started::Sending, place, format!("Started on “{said}” while you talk."), ms) else { return };
     let inner = inner.clone();
     std::thread::spawn(move || {
         // A session starting can take a while: if the turn ended meanwhile, its whole request
@@ -940,6 +1018,8 @@ pub fn over(inner: &Inner) {
         s.head_tried.clear();
         s.head_asked.clear();
         s.head_judged.clear();
+        s.head_waits = None;
+        s.voice.going_to.clear();
         s.head_do = false;
         s.ahead.asked = false;
         s.head_asks = 0;
@@ -978,7 +1058,7 @@ mod tests {
 
     /// Listening hands-free, idle, with a session that records what it's sent.
     fn listening() -> (Arc<Inner>, Arc<Recorded>) {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
         inner.update(|s| {
@@ -1046,6 +1126,129 @@ mod tests {
         assert_eq!(got.len(), 1, "one head start a turn: {got:?}");
         assert!(got[0].contains("Go to Basecamp\n") && !got[0].contains("Sarah"), "{got:?}");
         assert!(inner.read(under_way));
+    }
+
+    /// A judge as the real one is on moves: whole as soon as it could be.
+    fn eager_judge(inner: &Inner) -> Arc<std::sync::Mutex<Vec<(String, bool)>>> {
+        let asked: Arc<std::sync::Mutex<Vec<(String, bool)>>> = Default::default();
+        let log = asked.clone();
+        *inner.judge.fake.lock().unwrap() = Some(Box::new(move |a: &crate::judge::Ask| {
+            log.lock().unwrap().push((a.text.clone(), a.quiet));
+            let w: Vec<&str> = a.text.split_whitespace().collect();
+            let n = match w[..] {
+                [_, _, "to"] => return None,
+                [_, _, "to", ..] => 4,
+                _ => 2,
+            };
+            Some(crate::judge::Start { said: w[..n].join(" "), go: true, next: None })
+        }));
+        asked
+    }
+
+    #[test]
+    fn go_back_waits_to_hear_where_to() {
+        let (inner, session) = listening();
+        eager_judge(&inner);
+        for heard in ["Go back", "Go back to", "Go back to Basecamp"] {
+            hear(&inner, heard);
+            assert!(sent(&inner, &session).is_empty(), "started on “{heard}”");
+        }
+        hear(&inner, "Go back to Basecamp and");
+        let got = sent(&inner, &session);
+        assert!(got.len() == 1 && got[0].starts_with("Go back to Basecamp\n"), "{got:?}");
+    }
+
+    #[test]
+    fn a_move_that_goes_on_is_not_past_yet() {
+        // The real judge, asked at "go back to", at times still answers "go back".
+        let (inner, session) = listening();
+        *inner.judge.fake.lock().unwrap() = Some(Box::new(|_: &crate::judge::Ask| Some(crate::judge::Start { said: "Go back".into(), go: true, next: None })));
+        for heard in ["Go back", "Go back um", "Go back um to", "Go back to", "Go back to Basecamp"] {
+            hear(&inner, heard);
+        }
+        assert!(sent(&inner, &session).is_empty());
+        assert!(!belongs("Open Mail. In the inbox find it", "In the inbox find it") && belongs("scroll down to the comments", "to the comments") && !belongs("go back tomorrow", "tomorrow"));
+    }
+
+    #[test]
+    fn a_move_they_stop_at_starts_in_the_quiet_without_asking_again() {
+        let (inner, session) = listening();
+        let asked = eager_judge(&inner);
+        inner.update(|s| s.last_loud_ms = inner.now_ms().max(1));
+        hear(&inner, "Go back");
+        on_quiet(&inner, inner.now_ms());
+        assert!(sent(&inner, &session).is_empty(), "not quiet long enough");
+        std::thread::sleep(Duration::from_millis(OPEN_QUIET_OPEN_MS + 30));
+        on_quiet(&inner, inner.now_ms());
+        ready(&inner);
+        assert_eq!(sent(&inner, &session).len(), 1);
+        assert_eq!(*asked.lock().unwrap(), [("Go back".to_string(), false)], "it had said so already");
+    }
+
+    #[test]
+    fn an_app_named_in_full_starts_at_once() {
+        let desk: Arc<dyn glide_desktop::Desktop> = Arc::new(crate::testing::Apps(&["Calculator", "Google Chrome", "Google Chrome Beta"]));
+        let inner = Inner::new(desk, Default::default(), crate::testing::own_dir());
+        assert!(route::whole_app(&inner, "Open Calculator") && route::whole_app(&inner, "open chrome"));
+        assert!(!route::whole_app(&inner, "go back") && !route::whole_app(&inner, "scroll down"));
+        crate::places::went(&inner, &glide_desktop::Action::OpenApp { name: "Google Chrome Beta".into() });
+        assert!(!route::whole_app(&inner, "open chrome"), "they use the other one: one more word");
+    }
+
+    #[test]
+    fn an_app_whose_name_goes_on_as_something_else_waits() {
+        let (inner, session) = listening();
+        let open = || Some(crate::judge::Start { said: "Open Xcode".into(), go: true, next: None });
+        inner.update(|s| s.transcript.guess("Open Xcode videos on YouTube"));
+        let ask = crate::judge::Ask { text: "Open Xcode".into(), quiet: false, turn: inner.read(|s| s.head_turn), seq: 1, base: 0 };
+        decided(&inner, &ask, open(), 0);
+        assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
+    }
+
+    #[test]
+    fn quiet_after_um_starts_nothing() {
+        let (inner, session) = listening();
+        eager_judge(&inner);
+        inner.update(|s| s.last_loud_ms = 1);
+        std::thread::sleep(Duration::from_millis(OPEN_QUIET_OPEN_MS + 30));
+        hear(&inner, "Go back um");
+        on_quiet(&inner, inner.now_ms());
+        ready(&inner);
+        assert!(sent(&inner, &session).is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_comes_in_the_quiet_starts_at_once() {
+        let (inner, session) = listening();
+        eager_judge(&inner);
+        inner.update(|s| s.last_loud_ms = 1);
+        std::thread::sleep(Duration::from_millis(OPEN_QUIET_OPEN_MS + 30));
+        hear(&inner, "Go back");
+        assert_eq!(sent(&inner, &session).len(), 1);
+    }
+
+    #[test]
+    fn a_quiet_answer_waits_when_they_went_on_meanwhile() {
+        let (inner, session) = listening();
+        inner.update(|s| s.transcript.guess("Go back to"));
+        let ask = crate::judge::Ask { text: "Go back".into(), quiet: true, turn: inner.read(|s| s.head_turn), seq: 1, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go back".into(), go: true, next: None }), 0);
+        assert!(sent(&inner, &session).is_empty());
+    }
+
+    #[test]
+    fn the_panel_names_the_place_it_goes_to_never_their_words() {
+        let (inner, _session) = listening();
+        eager_judge(&inner);
+        hear(&inner, "Go back to Lisp and");
+        assert_eq!(inner.read(|s| s.voice.going_to.clone()), "", "no such place");
+        over(&inner);
+        *inner.places.open.lock().unwrap() = vec![glide_desktop::OpenPlace { app: "Basecamp".into(), titles: vec![] }];
+        inner.update(|s| s.head = None);
+        hear(&inner, "Go back to basecamp and");
+        assert_eq!(inner.read(|s| s.voice.going_to.clone()), "Basecamp");
+        over(&inner);
+        assert_eq!(inner.read(|s| s.voice.going_to.clone()), "", "gone with the turn");
     }
 
     #[test]
@@ -1388,7 +1591,7 @@ mod tests {
     #[test]
     fn a_cancelled_turn_while_its_app_opens_leaves_glide_idle() {
         let desk = Arc::new(SlowApps(Default::default()));
-        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), crate::testing::own_dir()));
         fake_judge(&inner);
         let session = Arc::new(Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
@@ -1434,7 +1637,7 @@ mod tests {
     #[test]
     fn an_open_that_ends_late_leaves_the_agents_driving_alone() {
         let desk = Arc::new(SlowApps(Default::default()));
-        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), crate::testing::own_dir()));
         fake_judge(&inner);
         let session = Arc::new(Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
@@ -2218,7 +2421,7 @@ mod tests {
     /// Listening on a desktop that opens apps, and counts them.
     fn listening_with_apps() -> (Arc<Inner>, Arc<Recorded>, Arc<SlowApps>) {
         let desk = Arc::new(SlowApps(Default::default()));
-        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
         inner.update(|s| (s.phase, s.talk, s.utt) = (Phase::Idle, Talk::HandsFree, Some(1)));
@@ -2338,7 +2541,7 @@ mod tests {
     #[test]
     fn an_installed_app_named_like_a_site_opens_as_the_app() {
         let desk = Arc::new(DrawIo::default());
-        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(desk.clone(), Default::default(), crate::testing::own_dir()));
         crate::tools::open_app_talking(&inner, &route::app_to_open(&inner, "Open draw.io").unwrap()).unwrap();
         let did = desk.0.lock().unwrap().clone();
         assert!(did.iter().any(|a| a.starts_with("OpenApp")), "{did:?}");
@@ -2516,7 +2719,7 @@ mod tests {
         inner.update(|s| s.transcript.guess("Make a folder called Trips then open Xcode"));
         asks_where(&inner);
         agent_turn_ends(&inner);
-        decided(&inner, &asked(&inner, "open Xcode"), Some(crate::judge::Start { said: "open Xcode".into(), go: true, next: None }), 0);
+        decided(&inner, &crate::judge::Ask { quiet: true, ..asked(&inner, "open Xcode") }, Some(crate::judge::Start { said: "open Xcode".into(), go: true, next: None }), 0);
         ready(&inner);
         assert_eq!(opened(&desk), 1, "the setup: Glide opens it");
         turn_over(&inner);
@@ -2660,7 +2863,7 @@ mod tests {
                 vec!["ChatGPT".into()]
             }
         }
-        let inner = Inner::new(Arc::new(Chat), Default::default(), std::env::temp_dir());
+        let inner = Inner::new(Arc::new(Chat), Default::default(), crate::testing::own_dir());
         assert_eq!(route::app_to_open(&inner, "Go to ChatGPT").as_deref(), Some("ChatGPT"));
         // Its name is on screen (a menu, a Dock label): still not the web site.
         inner.update(|s| s.screen_words = ["ChatGPT".to_string()].into_iter().collect());

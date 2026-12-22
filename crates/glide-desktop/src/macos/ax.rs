@@ -24,6 +24,12 @@ impl Ax {
         app
     }
 
+    /// How long this element's own requests may take: the app's limit doesn't carry over to them.
+    pub fn answers_within(&self, seconds: f32) {
+        // SAFETY: a valid element.
+        unsafe { AXUIElementSetMessagingTimeout(self.0.as_ptr(), seconds) };
+    }
+
     pub fn from_cf(c: Cf) -> Option<Self> {
         c.is_ax_element().then_some(Self(c))
     }

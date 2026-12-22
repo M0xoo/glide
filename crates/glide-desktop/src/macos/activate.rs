@@ -91,6 +91,16 @@ pub fn names_of(pid: i32) -> Vec<String> {
 /// (a menu-bar app, a background agent: `activationPolicy` other than regular). Such an app
 /// never comes to the front, so there's nothing to wait for once it runs.
 pub fn runs_in_background(asked: &str) -> bool {
+    pids(|policy| policy != 0).into_iter().any(|p| is_named(asked, &names_of(p)))
+}
+
+/// The apps with a Dock icon that are running (NSApplicationActivationPolicyRegular).
+pub fn regular_pids() -> Vec<i32> {
+    pids(|policy| policy == 0)
+}
+
+/// The running apps whose activation policy passes `wanted` (NSApplicationActivationPolicyRegular = 0).
+fn pids(wanted: impl Fn(isize) -> bool) -> Vec<i32> {
     // SAFETY: objc_msgSend through the exact signatures of the methods named; the array and its
     // apps are autoreleased into the pool around the walk, which copies what it needs out first.
     unsafe {
@@ -102,18 +112,17 @@ pub fn runs_in_background(asked: &str) -> bool {
         let pid: extern "C" fn(Id, Sel) -> i32 = std::mem::transmute(objc_msgSend as *const ());
         let workspace = send(objc_getClass(c"NSWorkspace".as_ptr()), sel_registerName(c"sharedWorkspace".as_ptr()));
         let apps = if workspace.is_null() { std::ptr::null_mut() } else { send(workspace, sel_registerName(c"runningApplications".as_ptr())) };
-        let mut background = Vec::new();
+        let mut found = Vec::new();
         if !apps.is_null() {
             for i in 0..count(apps, sel_registerName(c"count".as_ptr())) {
                 let app = at(apps, sel_registerName(c"objectAtIndex:".as_ptr()), i);
-                // NSApplicationActivationPolicyRegular = 0.
-                if !app.is_null() && policy(app, sel_registerName(c"activationPolicy".as_ptr())) != 0 {
-                    background.push(pid(app, sel_registerName(c"processIdentifier".as_ptr())));
+                if !app.is_null() && wanted(policy(app, sel_registerName(c"activationPolicy".as_ptr()))) {
+                    found.push(pid(app, sel_registerName(c"processIdentifier".as_ptr())));
                 }
             }
         }
         objc_autoreleasePoolPop(pool);
-        background.into_iter().any(|p| is_named(asked, &names_of(p)))
+        found
     }
 }
 

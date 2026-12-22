@@ -61,6 +61,11 @@ pub struct State {
     /// the mic already takes the next.
     pub closing: Transcript,
     pub talk: Talk,
+    /// All said so far in an utterance, as the quicker recognizer hears it: only the head start
+    /// goes by it ([`glide_voice::VoiceEvent::Early`]).
+    pub early: (u64, String),
+    /// …of the turn being settled, until it's sent.
+    pub closing_early: String,
     /// What Glide started on of the turn being said ([`crate::headstart`]).
     pub head: Option<crate::headstart::Head>,
     /// The whole of a request the agent is still on the first part of: it goes with its next tool
@@ -68,11 +73,21 @@ pub struct State {
     pub rest: Option<Rest>,
     /// The words last looked at for a head start in a pause.
     pub head_tried: String,
+    /// …and those last given to the agent to think on in one.
+    pub ahead_tried: String,
+    /// What became of the agent's thinking ahead.
+    pub ahead: crate::headstart::Ahead,
     /// For the voice log: what the head start did this turn (or why it didn't), and when (engine ms).
     pub head_log: Option<(String, u64)>,
     /// The words the judge was last asked about, and how many times it was asked this turn.
     pub head_asked: String,
+    /// A move the judge found whole at the last word heard: it starts if they go quiet there.
+    pub head_waits: Option<(crate::judge::Ask, crate::judge::Start)>,
+    /// The newest of those it has answered.
+    pub head_judged: String,
     pub head_asks: u32,
+    /// What's being said begins with a thing to do, the judge says: it waits for the next one.
+    pub head_do: bool,
     /// Which turn the head start is on (each one's judge answers are its own), and the newest
     /// question answered in it.
     pub head_turn: u64,
@@ -197,6 +212,7 @@ impl State {
     pub fn show_reply(&mut self, text: &str) {
         let id = self.next_id();
         self.reply = Some(Reply { id, text: text.trim().to_string() });
+        self.ahead.shown = self.head.is_some().then_some(id);
     }
 
     /// An arrow key went out a moment ago (a game, a list): a lone "right" is then a move.
@@ -206,6 +222,12 @@ impl State {
 
     pub fn is_paused(&self) -> bool {
         matches!(self.phase, Phase::Paused { .. })
+    }
+
+    /// The agent may do nothing: it's paused, or its task was dropped and the turn that was on
+    /// it hasn't ended yet (a call of it may still be on its way).
+    pub fn is_halted(&self) -> bool {
+        self.is_paused() || self.stopping && self.phase == Phase::Idle
     }
 
     /// The user picked something: the answer to an open request to point, else it waits for
@@ -246,6 +268,10 @@ impl State {
     pub fn take_notices(&mut self) -> Option<String> {
         let mut lines = Vec::from_iter(self.rest.take().map(|r| r.message));
         if let Some(words) = self.gate.take() {
+            if std::mem::take(&mut self.ahead.unheard) {
+                // What was planned along with this call hasn't heard it.
+                self.ahead.refused = Some(std::time::Instant::now());
+            }
             lines.push(format!("⚠ The user said while you worked: “{words}”. Apply it before going on (see “When the user speaks while you work”)."));
         }
         lines.append(&mut self.inbox);
@@ -260,6 +286,12 @@ pub struct Rest {
     pub said: String,
     /// What the agent gets.
     pub message: String,
+    /// With parts of what they're still saying in it: what the agent had before those.
+    pub had: Option<String>,
+    /// It begins with a part that only opens this app or site, in these words.
+    pub opens: Option<(String, String)>,
+    /// What waited before those parts joined it: an earlier request.
+    pub older: Option<Box<Rest>>,
 }
 
 /// What the recognizer made of something said, and what Glide made of that.

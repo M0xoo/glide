@@ -20,6 +20,13 @@ pub use types::*;
 
 use glide_core::{Permissions, Point, Rect};
 
+/// An app that's open, and what's open in it (window titles, browser tabs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpenPlace {
+    pub app: String,
+    pub titles: Vec<String>,
+}
+
 pub trait Desktop: Send + Sync {
     fn permissions(&self) -> Permissions;
     /// Ask the OS for the permissions Glide needs (shows the system prompts / settings).
@@ -79,6 +86,11 @@ pub trait Desktop: Send + Sync {
     fn screen_words(&self) -> Vec<String> {
         vec![]
     }
+    /// What's open, by name: each app with windows, then its windows' titles and its browser tabs.
+    /// Read without bringing anything forward; it may take a few hundred ms.
+    fn open_places(&self) -> Vec<OpenPlace> {
+        vec![]
+    }
     /// Waits until what's in front stops changing (the same for `quiet`), `max` at most;
     /// returns how long it waited. Without a way to tell, it waits `max`.
     fn settle(&self, quiet: std::time::Duration, max: std::time::Duration) -> std::time::Duration {
@@ -93,6 +105,11 @@ pub trait Desktop: Send + Sync {
     }
     /// The app in front and its window's title, cheaply (no tree walk).
     fn front(&self) -> Option<(String, Option<String>)> {
+        None
+    }
+
+    /// Where the window in front is, cheaply.
+    fn front_frame(&self) -> Option<Rect> {
         None
     }
 

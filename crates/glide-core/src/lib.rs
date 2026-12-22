@@ -17,6 +17,8 @@ pub mod review;
 pub mod snapshot;
 pub mod stage;
 pub mod task;
+pub mod places;
+pub mod quick;
 pub mod text;
 pub mod quiet;
 pub mod training;

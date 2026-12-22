@@ -86,7 +86,16 @@ impl Session {
             .name("glide-claude-screen".into())
             .spawn(move || {
                 let (mut buf, mut plain) = ([0u8; 16 * 1024], Plain::default());
+                let (mut terminal, mut shown) = (terminal_emulator(), String::new());
                 while let Ok(n @ 1..) = screen.read(&mut buf) {
+                    terminal.process(&buf[..n]);
+                    let now = in_prompt(terminal.screen());
+                    if now != shown {
+                        shown.clone_from(&now);
+                        if drew.send(Msg::Shows(number, now)).is_err() {
+                            return;
+                        }
+                    }
                     if drew.send(Msg::Drew(number, plain.text(&buf[..n]))).is_err() {
                         return;
                     }
@@ -165,7 +174,7 @@ fn open_fifo(path: &Path) -> Result<File, String> {
 /// A terminal wide enough that a long sentence stays on few lines: our end, and the program's.
 fn open_terminal() -> Result<(File, OwnedFd), String> {
     let (mut ours, mut theirs) = (-1, -1);
-    let mut size = libc::winsize { ws_row: 50, ws_col: 240, ws_xpixel: 0, ws_ypixel: 0 };
+    let mut size = libc::winsize { ws_row: ROWS, ws_col: COLUMNS, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: every pointer is valid for the call (null where one is optional), and the two
     // descriptors it returns are ours alone.
     unsafe {
@@ -179,6 +188,35 @@ fn open_terminal() -> Result<(File, OwnedFd), String> {
         }
         Ok((ours, theirs))
     }
+}
+
+const ROWS: u16 = 50;
+const COLUMNS: u16 = 240;
+
+fn terminal_emulator() -> vt100::Parser {
+    vt100::Parser::new(ROWS.try_into().expect("not zero"), COLUMNS.try_into().expect("not zero"), 0)
+}
+
+/// What's in Claude Code's prompt (the words, as they're heard), without the hint an empty one
+/// shows. The prompt is between the last `❯` and the line under it.
+fn in_prompt(screen: &vt100::Screen) -> String {
+    let at = |r, c| screen.cell(r, c).map_or("", |c| c.contents());
+    let Some(top) = (0..ROWS).rev().find(|r| at(*r, 0) == "❯") else { return String::new() };
+    let mut text = String::new();
+    for r in (top..ROWS).take_while(|r| at(*r, 0) != "─") {
+        for c in 1..COLUMNS {
+            let cell = screen.cell(r, c);
+            // The second half of a wide letter.
+            if cell.is_some_and(|c| c.is_wide_continuation()) {
+                continue;
+            }
+            match cell.filter(|c| !c.dim()).map(|c| c.contents()) {
+                Some(s) if !s.is_empty() => text.push_str(s),
+                _ => text.push(' '),
+            }
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Terminal output without its control sequences (which may be split between reads).
@@ -244,6 +282,30 @@ mod tests {
             let got = p.text(&all[..cut]) + &p.text(&all[cut..]);
             assert_eq!(got, "❯ Open Safari", "cut at {cut}");
         }
+    }
+
+    /// As Claude Code 2.1.354 drew it (a real recording, other words).
+    #[test]
+    fn its_words_are_read_as_it_draws_them() {
+        let mut t = terminal_emulator();
+        let mut see = |d: &str| {
+            t.process(d.as_bytes());
+            in_prompt(t.screen())
+        };
+        let line = "─".repeat(240);
+        assert_eq!(see(&format!("\x1b[46;1H{line}\r\x1b[B\x1b[m❯\u{a0}\x1b[2mTry \"fix typecheck errors\"\r\x1b[B\x1b[0;38;5;244m{line}")), "", "a hint isn't words");
+        assert_eq!(see("\x1b[45;220H\x1b[38;5;211m⏺ \x1b[222GREC \x1b[38;5;248m· \x1b[228Gtap to send\x1b[47;3H\x1b[m\x1b[K\x1b[?25h"), "");
+        assert_eq!(see("\x1b[47;3H\x1b[38;5;248mGood.\x1b[m\x1b[?25h"), "Good.");
+        assert_eq!(see("\x1b[47;9H\x1b[38;5;248mGo\x1b[m\x1b[?25h"), "Good. Go");
+        assert_eq!(see("\x1b[47;12H\x1b[38;5;248mto\x1b[m\x1b[?25h"), "Good. Go to");
+        assert_eq!(see("\x1b[47;3H\x1b[K"), "");
+    }
+
+    #[test]
+    fn wide_letters_arent_words_of_their_own() {
+        let mut t = terminal_emulator();
+        t.process("\x1b[47;1H❯\u{a0}사파리 열어줘".as_bytes());
+        assert_eq!(in_prompt(t.screen()), "사파리 열어줘");
     }
 
     #[test]

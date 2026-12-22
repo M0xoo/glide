@@ -203,21 +203,79 @@ pub fn working_voice(p: &mut Panel) {
     p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, ..Default::default() };
 }
 
+/// Paused mid-watch, the mic on: the most the line ever has to fit.
+pub fn paused_watching(p: &mut Panel) {
+    paused(p);
+    a_watch(p, 134);
+    p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, ..Default::default() };
+}
+
+/// Paused, and saying what's next.
+pub fn paused_talking(p: &mut Panel) {
+    talking(p);
+    p.snap.phase = Phase::Paused { took_over: false };
+}
+
+/// Working beside a watch, the mic on.
+pub fn working_watching(p: &mut Panel) {
+    working_voice(p);
+    a_watch(p, 134);
+}
+
 /// Idle with the mic on.
 pub fn listening(p: &mut Panel) {
     idle(p);
     p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, level: 0.4, ..Default::default() };
 }
 
-/// Just started talking mid-task: sound, no word recognized yet. Shows at once.
+/// A moment of speech, for the wave.
+fn a_voice(p: &mut Panel) {
+    p.wave.pose([0.1, 0.3, 0.12, 0.2, 0.5, 0.7, 0.35, 0.3, 0.8, 0.95, 0.6, 0.7, 0.9]);
+}
+
+/// A made-up voice at time `t` (seconds), for the wave: syllables in phrases, with pauses between.
+pub fn speak(p: &mut Panel, t: f64, _: &mut rune::Tx) -> bool {
+    let level = |t: f64| {
+        let phrase = if t % 2.6 < 1.9 { 1.0 } else { 0.0 };
+        let syllable = (t * 11.0).sin().abs() * (0.55 + 0.45 * (t * 4.3).sin()) + 0.12 * (t * 37.0).sin().abs();
+        (phrase * syllable).clamp(0.0, 1.0) as f32
+    };
+    // As the mic reports it: 20 levels a second, each held until the next.
+    let heard = |t: f64| level((t * 20.0).floor() / 20.0);
+    p.wave.pose_at(t, heard);
+    true
+}
+
+/// Mid-task, a long name: the least room the wave and the place share.
+pub fn talking_going(p: &mut Panel) {
+    talking(p);
+    p.snap.voice.going_to = "System Settings".into();
+}
+
+/// The same with a watch on: the chip and the wave, no place.
+pub fn watching_going(p: &mut Panel) {
+    working_watching(p);
+    a_voice(p);
+    p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, level: 0.6, speaking: true, going_to: "System Settings".into(), ..Default::default() };
+}
+
+/// Talking to Glide, on its way already.
+pub fn speaking_going(p: &mut Panel) {
+    speaking(p);
+    p.snap.voice.going_to = "Wisp".into();
+}
+
+/// Talking to Glide.
 pub fn speaking(p: &mut Panel) {
-    working(p);
+    idle(p);
+    a_voice(p);
     p.snap.voice = glide_core::VoiceView { state: glide_core::VoiceState::Listening, hands_free: true, level: 0.7, speaking: true, ..Default::default() };
 }
 
-/// Talking mid-task: the user's words show while the agent waits for them.
+/// Talking mid-task, while the agent waits for them.
 pub fn talking(p: &mut Panel) {
     working(p);
+    a_voice(p);
     p.snap.voice = glide_core::VoiceView {
         state: glide_core::VoiceState::Listening,
         hands_free: true,

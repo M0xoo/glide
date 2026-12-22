@@ -54,7 +54,10 @@ pub fn restart(inner: &Arc<Inner>) {
 pub(crate) fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
     // Its end won't come any more, and the next session never saw what this one was given.
-    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None));
+    inner.update(|s| {
+        crate::headstart::session_gone(s);
+        (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None);
+    });
     if let Some(old) = old {
         old.session.kill();
         crate::background::drop_experts(inner);
@@ -187,7 +190,12 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
         AgentEvent::TurnEnd { ok, interrupted, text, .. } => {
             let spoken_since = inner.update(|s| {
                 s.turn_on = false;
-                let old = std::mem::take(&mut s.stopping) && s.phase.is_busy();
+                let stopped = std::mem::take(&mut s.stopping);
+                // Dropped as it finished: nobody wants its answer any more.
+                if stopped && s.phase == Phase::Idle {
+                    s.quiet_turn = false;
+                }
+                let old = stopped && s.phase.is_busy();
                 if old {
                     s.last_reply = None;
                     s.last_told = None;
@@ -223,9 +231,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
                 // The first part went to the session that's gone: the next gets the whole.
-                if crate::headstart::under_way(s) {
-                    s.head = None;
-                }
+                crate::headstart::session_gone(s);
                 // Stopped, and now idle: there's no "continue" to wait for, and the user's stop
                 // still holds. The rest of what they said doesn't start a new session on its own.
                 if s.is_paused() && s.rest.take().is_some() {
@@ -244,6 +250,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
     crate::tools::clear_early(inner);
     crate::tools::clear_looks(inner);
+    crate::headstart::recheck(inner);
     let rest = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;
@@ -251,6 +258,7 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         // Words the user said mid-task that arrived as the turn ended are what the agent's
         // next turn starts from: whatever it plans then has heard them.
         s.gate.reset();
+        s.ahead.unheard = false;
         // Waiting for an expert isn't the end: "finish it" still holds for the turn its answer starts.
         if !ok || s.experts.is_empty() {
             s.to_the_end = None;
@@ -266,7 +274,12 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
             s.feed.push(FeedKind::Error, text);
         } else if ok && !interrupted && quiet && !s.is_paused() && !text.trim().is_empty() && !glide_provider::is_waiting(&text) {
             // An answer written as plain text, never shown: it is now.
-            s.show_reply(&text);
+            // Written ahead of the end of what they say: shown then, if that was all of it.
+            if crate::headstart::held(s) {
+                s.ahead.reply = Some(text);
+            } else {
+                s.show_reply(&text);
+            }
         }
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;
@@ -334,7 +347,7 @@ mod tests {
     fn words_said_as_a_turn_ends_are_the_next_turns_start() {
         // Measured (agent e2e): the agent finished typing twelve months, then "actually, only
         // the first three" arrived; its fix, planned after reading that, was refused as stale.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         inner.update(|s| s.gate.note("actually, only the first three months"));
         super::turn_end(&inner, true, false, String::new());
         assert_eq!(inner.update(|s| s.gate.check_action()), Ok(()), "the fix goes ahead");
@@ -344,7 +357,7 @@ mod tests {
     fn a_model_change_mid_task_ends_the_task() {
         // The killed session's turn end never comes: without this the panel stayed on
         // "working", Stop showing, with nothing running.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
         inner.update(|s| {
@@ -360,7 +373,7 @@ mod tests {
 
     #[test]
     fn finished_said_to_the_user_ends_keep_going() {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
         let tell = |t: &str| crate::tools::talk::tell_user(&inner, &serde_json::json!({ "text": t }));
@@ -378,7 +391,7 @@ mod tests {
         // Claude, asked "How much is this one a month?", sometimes just writes "**95**" and ends:
         // the user saw nothing. Only for a turn the user started that showed them nothing else.
         use glide_mcp::ToolHandler;
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session: Arc<dyn glide_provider::Session> = Arc::new(crate::testing::Recorded::default());
         let tools = crate::tools::Tools::new(inner.clone());
         let shown = |calls: &[&str], text: &str, user: bool| {
@@ -406,7 +419,7 @@ mod tests {
     fn words_said_right_after_a_stop_keep_the_panel_busy() {
         // The stopped turn's end comes after the user's next words: it went idle (no Stop
         // button, "open Chrome" taken as a new request) while the new turn ran.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let end = |ok| glide_provider::AgentEvent::TurnEnd { ok, interrupted: !ok, text: String::new(), duration_ms: 0 };
         let working = |s: &mut crate::state::State| (s.phase, s.turn_on) = (glide_core::Phase::Acting, true);
         inner.update(working);
@@ -427,10 +440,52 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_task_is_over() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
+        let session = Arc::new(crate::testing::Recorded::default());
+        *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
+        inner.update(|s| {
+            (s.phase, s.turn_on, s.quiet_turn) = (glide_core::Phase::Acting, true, true);
+            s.stack.set_plan(Some("Book a flight".into()), None, vec![]);
+        });
+        crate::engine::pause(&inner, true);
+        crate::engine::drop_task(&inner);
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle, "nothing waits for a continue");
+        assert!(inner.read(|s| s.stack.current().is_none()));
+        // A call it had on its way does nothing, and its question doesn't open.
+        let act = [glide_desktop::Action::OpenApp { name: "Notes".into() }];
+        assert!(crate::tools::desk::run_checked(&inner, &act).is_err_and(|e| e.contains("Paused by the user")));
+        assert_eq!(crate::tools::talk::go_ahead(&inner, "Pay?", None, glide_core::Risk::Normal), glide_core::Verdict::Denied);
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+        // Its end shows no answer and sets nothing off.
+        super::apply(&inner, glide_provider::AgentEvent::TurnEnd { ok: true, interrupted: false, text: "Booked.".into(), duration_ms: 0 });
+        assert!(inner.read(|s| s.phase == glide_core::Phase::Idle && s.reply.is_none() && !s.is_halted()));
+        assert!(session.0.lock().unwrap().is_empty());
+        // The next request is a new one, and says the old one is off.
+        crate::route::submit(&inner, "What's the weather in Porto?");
+        for _ in 0..200 {
+            if !session.0.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let got = session.0.lock().unwrap().join("\n");
+        assert!(got.contains(crate::prompts::DROPPED) && got.contains("Porto") && !got.contains("You were paused"), "{got}");
+    }
+
+    #[test]
+    fn saying_never_mind_mid_task_drops_it() {
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
+        inner.update(|s| s.phase = glide_core::Phase::Thinking);
+        crate::route::submit(&inner, "Okay, never mind.");
+        assert_eq!(inner.read(|s| s.phase.clone()), glide_core::Phase::Idle);
+    }
+
+    #[test]
     fn a_stop_while_glide_opens_an_app_doesnt_eat_the_next_turns_end() {
         // "Open Chrome" is Glide's own doing: the agent has no turn to end, so the next turn's
         // end is its own. Taken for a stopped one's, it left the panel on "thinking" for good.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
         inner.update(|s| s.phase = glide_core::Phase::Acting); // `open_now`
@@ -443,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_model_change_ends_a_paused_task() {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
         inner.update(|s| s.phase = glide_core::Phase::Paused { took_over: false });
@@ -453,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_model_change_when_idle_says_nothing() {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
         inner.update(|s| s.phase = glide_core::Phase::Idle);
@@ -465,7 +520,7 @@ mod tests {
     fn the_agents_own_text_is_never_shown() {
         // What the user sees is up to the agent (`tell_user`): its text, however much it looks
         // like an answer, stays out of the panel.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         super::apply(&inner, glide_provider::AgentEvent::Text("This is a release announcement from Vercel.".into()));
         super::turn_end(&inner, true, false, String::new());
         assert!(inner.read(|s| s.reply.is_none()));
@@ -473,7 +528,7 @@ mod tests {
 
     #[test]
     fn the_ring_goes_once_the_agent_has_answered_about_it() {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let pick = glide_core::Pick::Area(glide_core::Rect::new(1.0, 2.0, 30.0, 40.0));
         inner.update(|s| s.stage.picked = Some(pick));
         super::turn_end(&inner, true, false, String::new());
@@ -488,7 +543,7 @@ mod tests {
         // A watch whose condition already held hit a second in, while the agent was still
         // writing “I'm watching…”: its result went to the inbox, which only rides along with a
         // tool result, and the turn ended without one.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
         inner.update(|s| {
@@ -510,7 +565,7 @@ mod tests {
     fn finish_it_outlasts_the_wait_for_an_expert() {
         // "Finish it": the agent ends its turn to wait for the expert. Sent straight back to
         // work it would only spend its turns waiting; forgotten, it could stop early after.
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session, generation: 1 });
         inner.update(|s| {
@@ -529,7 +584,7 @@ mod tests {
 
     #[test]
     fn a_note_alone_waits_for_the_user() {
-        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(NoScreen), Default::default(), crate::testing::own_dir()));
         let session = Arc::new(crate::testing::Recorded::default());
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 1 });
         inner.update(|s| {

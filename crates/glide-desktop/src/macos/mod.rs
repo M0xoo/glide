@@ -8,6 +8,7 @@ mod cf;
 mod ffi;
 mod input;
 mod permissions;
+mod places;
 mod settle;
 mod tree;
 mod watch;
@@ -182,6 +183,14 @@ impl Desktop for MacDesktop {
         Some((app.string("AXTitle")?, window.and_then(|w| w.string("AXTitle")).filter(|t| !t.is_empty())))
     }
 
+    fn front_frame(&self) -> Option<Rect> {
+        let pid = apps::frontmost_pid().filter(|p| *p != std::process::id() as i32)?;
+        let app = Ax::application(pid);
+        let window = app.element("AXFocusedWindow").or_else(|| app.element("AXMainWindow"))?;
+        window.answers_within(0.3);
+        window.frame()
+    }
+
     fn observe(&self, opts: &ObserveOptions) -> Result<Observation, DesktopError> {
         let (observation, elements) = self.walk_front(opts)?;
         self.latest.lock().unwrap_or_else(|p| p.into_inner()).replace(elements);
@@ -221,6 +230,13 @@ impl Desktop for MacDesktop {
             Ok((o, _)) => crate::format::names_on_screen(&o),
             Err(_) => vec![],
         }
+    }
+
+    fn open_places(&self) -> Vec<crate::OpenPlace> {
+        if self.require_accessibility().is_err() {
+            return vec![];
+        }
+        places::open(std::process::id() as i32)
     }
 
     fn screenshot(&self, max_width: u32) -> Result<Screenshot, DesktopError> {
@@ -308,7 +324,7 @@ impl Desktop for MacDesktop {
                 input::move_to(self.point_of(*to)?);
                 Ok("moved".into())
             }
-            Action::OpenUrl { url } => apps::open_url(url),
+            Action::OpenUrl { url } => apps::open_url(url, self.front().map(|(app, _)| app).as_deref()),
             Action::OpenApp { name } => {
                 let before = focused_pid();
                 let opened = apps::open_app(name)?;

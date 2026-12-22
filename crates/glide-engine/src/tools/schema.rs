@@ -37,7 +37,8 @@ pub fn all() -> Vec<ToolDef> {
                     "from": {"type": "object", "properties": target.clone()}, "to": {"type": "object", "properties": target.clone()},
                     "id": target["id"], "x": target["x"], "y": target["y"]
                 }}},
-                "observe_after": {"type": "boolean", "description": "Return a fresh observation (default true)"}
+                "observe_after": {"type": "boolean", "description": "Return a fresh observation (default true)"},
+                "last": {"type": "boolean", "description": "true when you stop after this call: Glide may then move on at once"}
             }}),
             read_only: false,
         },

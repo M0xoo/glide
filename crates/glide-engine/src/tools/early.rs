@@ -115,11 +115,19 @@ fn run(inner: &Inner, rx: std::sync::mpsc::Receiver<Value>) -> Done {
             done.held = Some(why);
             continue;
         }
-        inner.update(|s| {
-            s.phase = Phase::Acting;
-            s.stage.driving = true;
+        // Called off since: the panel isn't on this any more.
+        let off = inner.update(|s| {
+            if !s.stopping {
+                s.phase = Phase::Acting;
+                s.stage.driving = true;
+            }
+            s.stopping
         });
-        desk::run_one(inner, &action, done.ran.len(), prev.as_ref(), true, &State::is_paused, pace, &mut done.report);
+        if off {
+            done.held = Some("its turn was called off".into());
+            continue;
+        }
+        desk::run_one(inner, &action, done.ran.len(), prev.as_ref(), true, &State::is_halted, pace, &mut done.report);
         inner.update(|s| {
             if s.phase == Phase::Acting {
                 s.phase = Phase::Thinking;
@@ -141,10 +149,14 @@ fn run(inner: &Inner, rx: std::sync::mpsc::Receiver<Value>) -> Done {
 fn not_now(inner: &Inner, action: &Action, first: bool) -> Option<String> {
     let now = inner.now_ms();
     let busy = inner.read(|s| {
-        if s.is_paused() {
+        if s.is_halted() {
             Some("the user took over")
+        } else if s.stopping {
+            Some("its turn was called off")
         } else if s.gate.has_pending() {
             Some("the user said something")
+        } else if crate::headstart::held(s) {
+            Some("the user may not be done talking")
         } else if crate::voice::user_talking(s, now) && !crate::headstart::under_way(s) {
             Some("the user is talking")
         } else if s.review.is_some() {

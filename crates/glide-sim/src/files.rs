@@ -50,6 +50,11 @@ impl Files {
         self.folders.contains(&Self::full(path))
     }
 
+    /// A folder called `name` (whatever the case), wherever it is.
+    pub fn has_folder(&self, name: &str) -> bool {
+        self.folders.iter().any(|f| f.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+    }
+
     pub fn is_file(&self, path: &str) -> bool {
         self.files.contains(&Self::full(path))
     }

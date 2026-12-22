@@ -3,7 +3,7 @@
 //!
 //! It is the agent provider's fastest model (Haiku with Claude), in a session of its own kept
 //! warm: starting one takes seconds, a question to a warm one about half a second. Questions
-//! come with every partial transcript. Two sessions take them, so a new one never waits behind
+//! come with every partial transcript. Three sessions take them, so a new one never waits behind
 //! the answer to an older one; only the newest waits (the words before it have moved on). The
 //! answer goes to [`crate::headstart`], which acts on it.
 
@@ -30,6 +30,17 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 pub struct Start {
     pub said: String,
     pub go: bool,
+    /// For a thing to do: the verb of the next action, whose start says this one is over.
+    pub next: Option<String>,
+}
+
+impl Start {
+    /// A move, or a thing to do with the next one begun after it in `asked`, as it says: asked to
+    /// name it, the model no longer takes "…called Trips in" for the start of something else.
+    fn follows(&self, asked: &str) -> bool {
+        let Some(rest) = crate::headstart::after(asked, &self.said).filter(|_| !self.go) else { return self.go };
+        self.next.as_deref().is_some_and(|next| !next.trim().is_empty() && !crate::headstart::same_words(next, "and") && crate::headstart::after(&rest, next).is_some())
+    }
 }
 
 /// The question: what was said so far (`text`), and whether the user has gone `quiet` after it;
@@ -41,10 +52,14 @@ pub struct Ask {
     pub quiet: bool,
     pub turn: u64,
     pub seq: u64,
+    /// The head start its words come after (0: none): once another part has started, an answer
+    /// about the ones before is no use.
+    pub base: u64,
 }
 
-/// Sessions kept warm: a question never waits behind the answer to an older one.
-const SESSIONS: usize = 2;
+/// Sessions kept warm: a question never waits behind the answer to an older one. The words change
+/// about four times a second and an answer takes 0.5–1 s, so two were often both busy.
+const SESSIONS: usize = 3;
 
 /// What the sessions are asked next.
 #[derive(Default)]
@@ -184,7 +199,10 @@ fn run(inner: &Weak<Inner>) {
                 if let Some(t) = &inner.trace {
                     t.voice("judge", Some(&format!("{} → {}", ask.text, text.trim())), Some(ms));
                 }
-                crate::headstart::decided(&inner, &ask, parse(&text), ms)
+                let start = parse(&text).filter(|a| a.follows(&ask.text));
+                let a_do = start.is_none() && begins_with_a_do(&text);
+                crate::headstart::decided(&inner, &ask, start, ms);
+                crate::headstart::waits(&inner, &ask, a_do);
             }
             // A failed answer ends the session: its late events would read as the next answer.
             Err(e) => {
@@ -214,7 +232,7 @@ fn ensure(inner: &Inner, open: &mut Option<Open>) -> Result<(), String> {
     let (session, events) = provider.start(spec)?;
     let mut o = Open { session, events, on, asked: 0 };
     // Its first answer is the slow one (the instructions are read in): not a real question's.
-    question(&mut o, &Ask { text: "Open".into(), quiet: false, turn: 0, seq: 0 }, PRIME_MAX)?;
+    question(&mut o, &Ask { text: "Open".into(), quiet: false, turn: 0, seq: 0, base: 0 }, PRIME_MAX)?;
     *open = Some(o);
     Ok(())
 }
@@ -239,12 +257,23 @@ fn question(open: &mut Open, ask: &Ask, max: Duration) -> Result<String, String>
     }
 }
 
-/// `{"start": "Go to Gmail", "as": "go"}` or `{"start": null}`, maybe with words around it.
+/// `{"start": "Go to Gmail", "as": "go"}` or `{"start": null}`, maybe with words around it. When it
+/// thinks again ("Wait, …") and answers twice, the last answer counts.
 pub fn parse(text: &str) -> Option<Start> {
-    let (from, to) = (text.find('{')?, text.rfind('}')?);
-    let v: serde_json::Value = serde_json::from_str(text.get(from..=to)?).ok()?;
+    let v = last_answer(text)?;
     let said = v.get("start")?.as_str()?.trim().to_string();
-    (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go") })
+    let next = v.get("next").and_then(|n| n.as_str()).map(str::to_string);
+    (!said.is_empty()).then(|| Start { said, go: v.get("as").and_then(|a| a.as_str()) == Some("go"), next })
+}
+
+/// Whether it says the first action is a thing to do, started or not.
+fn begins_with_a_do(text: &str) -> bool {
+    last_answer(text).is_some_and(|v| v.get("as").and_then(|a| a.as_str()) == Some("do"))
+}
+
+fn last_answer(text: &str) -> Option<serde_json::Value> {
+    let answers = text.match_indices('{').filter_map(|(at, _)| serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>().next()?.ok());
+    answers.fold(None, |last, v| if v.get("start").is_some() { Some(v) } else { last })
 }
 
 #[cfg(test)]
@@ -258,10 +287,34 @@ mod tests {
 
     #[test]
     fn reads_its_answers() {
-        assert_eq!(parse(r#"{"start": "Go to Gmail", "as": "go"}"#), Some(Start { said: "Go to Gmail".into(), go: true }));
-        assert_eq!(parse("```json\n{\"start\": \"Search for flights\", \"as\": \"do\"}\n```"), Some(Start { said: "Search for flights".into(), go: false }));
+        assert_eq!(parse(r#"{"start": "Go to Basecamp", "as": "go"}"#), Some(Start { said: "Go to Basecamp".into(), go: true, next: None }));
+        assert_eq!(parse("```json\n{\"start\": \"Search for flights\", \"as\": \"do\"}\n```"), Some(Start { said: "Search for flights".into(), go: false, next: None }));
         assert_eq!(parse(r#"{"start": null}"#), None);
         assert_eq!(parse(r#"{"start": ""}"#), None);
         assert_eq!(parse("I think so"), None);
+    }
+
+    #[test]
+    fn it_says_when_what_waits_is_a_thing_to_do() {
+        assert!(begins_with_a_do(r#"{"start": null, "as": "do"}"#) && parse(r#"{"start": null, "as": "do"}"#).is_none());
+        assert!(!begins_with_a_do(r#"{"start": null}"#));
+    }
+
+    #[test]
+    fn an_answer_it_thinks_again_about_is_still_read() {
+        let once = "{\"start\": \"open Notes\", \"as\": \"go\"}\n\nWait, the {rule} says so.";
+        assert_eq!(parse(once).unwrap().said, "open Notes");
+        assert!(parse(&format!("{once}\n{{\"start\": null}}")).is_none());
+    }
+
+    #[test]
+    fn a_thing_to_do_needs_the_next_ones_verb_in_what_was_said() {
+        let start = |a: &str| parse(a).unwrap();
+        let folder = r#"{"start": "Make a folder called Trips", "as": "do", "next": "open"}"#;
+        assert!(start(folder).follows("Make a folder called Trips and then open"));
+        assert!(!start(folder).follows("Make a folder called Trips in"));
+        assert!(!start(r#"{"start": "Make a folder called Trips", "as": "do", "next": "and"}"#).follows("Make a folder called Trips and"));
+        assert!(!start(r#"{"start": "Make a folder called Trips", "as": "do"}"#).follows("Make a folder called Trips in"));
+        assert!(start(r#"{"start": "Open Notes", "as": "go"}"#).follows("Open Notes"));
     }
 }

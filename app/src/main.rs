@@ -156,7 +156,7 @@ fn main() {
     }
     rune::run_windows_with(RunOptions { accessory: true }, move |_| {
         let mut app =
-            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).global_shortcut("Alt+Shift+Space", toggle_pick).on_reopen(on_reopen);
+            App::new(AppSpec::new("Glide", (1.0, 1.0), Hub::default, hub_view)).windowless().global_shortcut("Alt+Space", toggle_panel).global_shortcut("Alt+Shift+Space", toggle_pick).on_reopen(on_reopen).prewarm_shaders([panel::wave::shader()]);
         // In the Dock (and ⌘Tab) while it runs, with its own icon; launched as an accessory so
         // no window opens, then shown.
         app.handle().set_dock_icon(true);

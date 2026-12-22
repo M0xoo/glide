@@ -1,7 +1,7 @@
 //! Glide's MCP tools: the agent's hands, voice and notebook.
 
 mod action_stream;
-mod desk;
+pub(crate) mod desk;
 mod early;
 mod eyes;
 mod guard;
@@ -14,6 +14,7 @@ mod watch;
 pub(crate) use watch::stop as stop_watch;
 
 pub use desk::{open_app_now, open_app_talking, picture_of, press_keys, screen_now};
+pub(crate) use desk::scroll_at;
 pub use look::{clear as clear_looks, start as look_for_expert, take as seen_for_expert, Looks, Seen};
 pub use early::{clear as clear_early, more as early_more, start as early_start, Early};
 
@@ -24,6 +25,12 @@ use std::sync::Arc;
 
 /// Tools that only look or take notes: a turn of these alone has shown the user nothing.
 const QUIET: [&str; 4] = ["observe", "screenshot", "plan", "remember"];
+
+/// Tools that change nothing and tell the user nothing.
+const LOOKS: &[&str] = &["observe", "screenshot", "watch_frames"];
+
+/// Tools that put a question to the user.
+const ASKS: &[&str] = &["ask_user", "ask_user_to_point"];
 
 pub struct Tools {
     inner: Arc<Inner>,
@@ -46,6 +53,16 @@ impl ToolHandler for Tools {
 
     fn call(&self, name: &str, args: &Value) -> ToolOutput {
         let inner = &self.inner;
+        // Thinking ahead of the end of what the user says: only looking goes on before it.
+        if !LOOKS.contains(&name) {
+            // A question would stand in the way of all they say next, which may well answer it.
+            if ASKS.contains(&name) && crate::headstart::not_yet(inner) {
+                return ToolOutput::error(crate::prompts::ASK_LATER);
+            }
+            if let Err(why) = crate::headstart::hold(inner) {
+                return ToolOutput::error(why);
+            }
+        }
         let started = std::time::Instant::now();
         let out = match name {
             "observe" => desk::observe(inner, args),
@@ -77,9 +94,16 @@ impl ToolHandler for Tools {
         if !QUIET.contains(&name) {
             inner.update(|s| s.quiet_turn = false);
         }
+        // Done with what it was on, it says: what waits behind it can start. Anything less, and an
+        // app would come up over a folder half made.
+        if name == "act" && !out.is_error && args["last"].as_bool() == Some(true) {
+            crate::headstart::open_next(inner);
+        } else {
+            crate::headstart::recheck(inner);
+        }
         // Whatever the user said, and finished background work, rides along with any result. Not
         // once the user stopped it: that result goes to a turn cut off, and the notes with it.
-        let out = match inner.update(|s| if s.is_paused() { None } else { s.take_notices() }) {
+        let out = match inner.update(|s| if s.is_halted() { None } else { s.take_notices() }) {
             Some(notices) => out.prepend_text(notices),
             None => out,
         };

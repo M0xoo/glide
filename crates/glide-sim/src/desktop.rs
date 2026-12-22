@@ -442,11 +442,31 @@ impl Desktop for SimDesktop {
                 Ok("moved".into())
             }),
             Action::OpenUrl { url } => {
+                // As on a Mac: a folder's address opens in Finder.
+                if let Some(path) = url.strip_prefix("file://") {
+                    self.open("Finder");
+                    self.with(|w| {
+                        let finder = Finder::at(path, &w.files);
+                        w.apps.retain(|a| a.name() != "Finder");
+                        w.apps.push(Box::new(finder));
+                        w.front = Some(w.apps.len() - 1);
+                    });
+                    return Ok(format!("opened {url}"));
+                }
                 self.open("Google Chrome");
                 if ["mail.google", "gmail"].iter().any(|s| url.contains(s)) {
                     self.with(|w| {
                         w.apps.retain(|a| a.name() != "Google Chrome");
                         w.apps.push(Box::new(crate::apps::webmail::Webmail::load()));
+                        w.front = Some(w.apps.len() - 1);
+                    });
+                } else if !url.contains("localhost") {
+                    self.with(|w| {
+                        let been: Vec<String> = w.apps.iter().filter(|a| a.name() == "Google Chrome" && a.title().contains('.')).map(|a| a.state()).collect();
+                        let mut page = crate::apps::page::Page::at(url);
+                        page.been.splice(0..0, been);
+                        w.apps.retain(|a| a.name() != "Google Chrome");
+                        w.apps.push(Box::new(page));
                         w.front = Some(w.apps.len() - 1);
                     });
                 }
@@ -482,6 +502,11 @@ impl Desktop for SimDesktop {
         Ok(())
     }
 
+    fn open_places(&self) -> Vec<glide_desktop::OpenPlace> {
+        std::thread::sleep(self.latency.observe * 3);
+        self.with(|w| w.apps.iter().map(|a| a.name().to_string()).collect::<Vec<_>>()).into_iter().map(|app| glide_desktop::OpenPlace { app, titles: vec![] }).collect()
+    }
+
     fn screen_words(&self) -> Vec<String> {
         self.with(|w| w.widgets().into_iter().map(|w| w.label).filter(|l| !l.is_empty()).collect())
     }
@@ -494,6 +519,10 @@ impl Desktop for SimDesktop {
 
     fn front(&self) -> Option<(String, Option<String>)> {
         self.with(|w| w.front.map(|i| (w.apps[i].name().to_string(), Some(w.apps[i].title()))))
+    }
+
+    fn front_frame(&self) -> Option<Rect> {
+        Some(SCREEN)
     }
 
     /// The apps it can open, as on a Mac that has them installed.

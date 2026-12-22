@@ -45,7 +45,7 @@ const MAX_HOLD: Duration = Duration::from_secs(8);
 
 /// Short words people say to Glide that a recognizer tends to turn into something else
 /// ("down arrow" → "Down, Hero"): given as hints so it hears them.
-const SAID_TO_GLIDE: &[&str] = &["up", "down", "left", "right", "up arrow", "down arrow", "left arrow", "right arrow", "keep going", "finish it", "stop", "continue", "remove", "delete"];
+pub(crate) const SAID_TO_GLIDE: &[&str] = &["up", "down", "left", "right", "up arrow", "down arrow", "left arrow", "right arrow", "keep going", "finish it", "stop", "continue", "remove", "delete"];
 
 /// Start the recognizer (in the background; it reports when ready).
 pub fn start(inner: &Arc<Inner>) {
@@ -270,6 +270,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
     if let Some(t) = &inner.trace {
         match &ev {
             VoiceEvent::Partial { text, .. } => t.voice("partial", Some(text), None),
+            VoiceEvent::Early { text, .. } => t.voice("early", Some(text), None),
             VoiceEvent::Final { text, alts, .. } => t.voice("final", Some(&[text.as_str()].into_iter().chain(alts.iter().map(String::as_str)).collect::<Vec<_>>().join(" | ")), None),
             VoiceEvent::Ended { finalize_ms, .. } => t.voice("ended", None, Some(*finalize_ms)),
             VoiceEvent::Ready { .. } => t.voice("ready", None, None),
@@ -280,16 +281,14 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
     }
     match ev {
         VoiceEvent::Ready { .. } => {
-            // App names are what people say that a recognizer gets wrong ("text edit").
-            if let Some(rec) = inner.voice.get() {
-                let apps = glide_desktop::apps::app_names();
-                // "Chrome" too, not only "Google Chrome": the name people say.
-                let short: Vec<String> = apps.iter().filter_map(|a| glide_core::vocab::short_name(a)).map(str::to_string).collect();
-                let mut words = apps;
-                words.extend(short);
-                words.extend(SAID_TO_GLIDE.iter().map(|w| w.to_string()));
-                rec.set_context(&words);
-            }
+            // App names are what people say that a recognizer gets wrong ("text edit"); what's open
+            // and on screen follows as it's read.
+            crate::places::hint(inner);
+            inner.update_quiet(|s| {
+                s.reading_screen = true;
+                false
+            });
+            read_screen(inner);
             inner.update(|s| {
                 if matches!(s.voice.state, VoiceState::Unavailable(_)) {
                     s.voice.state = VoiceState::Off;
@@ -312,6 +311,13 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             let before = word_count(&s.transcript.text());
             words(s, u, &text, false);
             still_talking(s, u, before, now);
+            });
+            headstart::on_words(inner);
+        }
+        VoiceEvent::Early { u, text } => {
+            inner.update_quiet(|s| {
+                s.early = (u, text);
+                false
             });
             headstart::on_words(inner);
         }
@@ -487,7 +493,7 @@ fn words_after_pause(s: &mut State) {
     s.pacing = s.pauses.pacing();
 }
 
-fn word_count(text: &str) -> usize {
+pub(crate) fn word_count(text: &str) -> usize {
     text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
@@ -518,7 +524,7 @@ const TURN_SHORT_MS: u64 = 400;
 
 /// Words that don't trail off ("open Chrome", "remove this note."): the only pauses the
 /// end-of-turn model may shorten. "Open Safari and…" waits as long as it always did.
-fn may_end_early(text: &str, arrows: bool) -> bool {
+pub(crate) fn may_end_early(text: &str, arrows: bool) -> bool {
     matches!(glide_core::pause_kind(text, arrows), glide_core::Pause::Learned(glide_core::PauseKind::Sentence | glide_core::PauseKind::Open))
 }
 
@@ -541,11 +547,17 @@ fn sounds_finished(s: &State, text: &str, now_ms: u64) -> bool {
     matches!(s.turn_judged, Some((at, Some(p))) if at == s.last_loud_ms && p >= TURN_DONE) && may_end_early(text, s.arrows_in_play(now_ms))
 }
 
+/// The live utterance as the quicker recognizer has it.
+fn early_words(s: &State) -> String {
+    if s.utt == Some(s.early.0) { s.early.1.clone() } else { String::new() }
+}
+
 /// End the turn: its words settle aside (and go once settled) while the mic takes the next.
 fn close_turn(s: &mut State) {
     // A pause held for words that didn't come before the turn ended: not one they went on after.
     s.pause = None;
     s.closing = std::mem::take(&mut s.transcript);
+    s.closing_early = early_words(s);
     s.utt = None;
     s.voice.text.clear();
 }
@@ -571,6 +583,7 @@ fn finished(inner: &Arc<Inner>) {
     // Words go to the router while the voice still reads as Finishing, so an action held for
     // the speaker only resumes once the words are noted (and the revision gate catches it).
     let readings = inner.update(|s| {
+        s.closing_early = early_words(s);
         s.utt = None;
         std::mem::take(&mut s.transcript).readings()
     });
@@ -600,7 +613,11 @@ fn finished(inner: &Arc<Inner>) {
 /// others that is ("Dow now" → "Down.").
 fn understood(inner: &Inner, readings: &[String], arrows_in_play: bool) -> String {
     let (text, heard) = corrected(inner, readings, arrows_in_play, true);
+    let early = inner.update(|s| std::mem::take(&mut s.closing_early));
     if let Some(mut heard) = heard {
+        if let Some(other) = crate::places::heard_a_place(inner, &early, readings) {
+            heard.alts.insert(0, other);
+        }
         // Which recognizer had the last word: for this request only, not the words said next.
         inner.update_quiet(|s| {
             heard.by = s.heard_by.take();
@@ -696,6 +713,7 @@ fn read_screen(inner: &Arc<Inner>) {
             s.screen_words_ms = Some(at);
             false
         });
+        crate::places::read(&reading.0);
     });
 }
 
@@ -811,6 +829,7 @@ fn endpoint(inner: &Arc<Inner>) {
             crate::learning::save_pauses(inner.support_dir.clone(), text);
         }
         headstart::on_quiet(inner, now);
+        headstart::think_ahead(inner, now);
         let cut = heard;
         if let Some((text, quiet_ms)) = cut {
             if let Some(t) = &inner.trace {
@@ -956,7 +975,7 @@ mod tests {
 
     #[test]
     fn a_failed_screen_read_lets_the_next_one_start() {
-        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), std::env::temp_dir()));
+        let inner = Arc::new(Inner::new(Arc::new(Broken), Default::default(), crate::testing::own_dir()));
         inner.update_quiet(|s| {
             s.reading_screen = true;
             false
@@ -1160,6 +1179,31 @@ mod tests {
         s.last_loud_ms = 10_000;
         assert!(user_talking(&s, 10_300), "talking, no words yet");
         assert!(!user_talking(&s, 11_000), "quiet again");
+    }
+
+    #[test]
+    fn the_mic_turns_off_and_on_whatever_the_agent_is_doing() {
+        struct Deaf;
+        impl Recognizer for Deaf {
+            fn start(&self) {}
+            fn next(&self) {}
+            fn stop(&self) {}
+            fn cancel(&self) {}
+            fn set_context(&self, _: &[String]) {}
+        }
+        use glide_core::Phase;
+        for phase in [Phase::Thinking, Phase::Acting, Phase::Waiting, Phase::Paused { took_over: false }, Phase::Offline { reason: String::new() }] {
+            let dir = std::env::temp_dir().join(format!("glide-mic-{}", std::process::id()));
+            let inner = Arc::new(Inner::new(Arc::new(crate::testing::NoScreen), Default::default(), dir));
+            let _ = inner.voice.set(Arc::new(Deaf));
+            inner.update(|s| s.phase = phase.clone());
+            set_hands_free(&inner, true);
+            assert!(inner.read(|s| s.voice.is_listening()), "{phase:?}");
+            toggle_hands_free(&inner);
+            assert!(inner.read(|s| !s.voice.is_listening() && !s.voice.hands_free && s.phase == phase), "{phase:?}");
+            toggle_hands_free(&inner);
+            assert!(inner.read(|s| s.voice.is_listening() && s.phase == phase), "{phase:?}");
+        }
     }
 
     #[test]

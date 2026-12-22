@@ -1,7 +1,6 @@
-//! The status dot and the few buttons the line ever shows: Stop while working, Continue when
-//! paused, the answers to an open question, Grant during setup, Set up when the agent can't run,
-//! Send when there's text, else
-//! the mic (hands-free voice; holding Right ⌥ talks without it).
+//! The status dot and the few buttons the line ever shows: Stop while working, Done and Continue
+//! when paused, Grant during setup, Set up when the agent can't run, Send when there's text; and
+//! always the mic (hands-free voice; holding Right ⌥ talks without it).
 
 use super::widgets::{button, dot};
 use super::{composer, Panel};
@@ -9,12 +8,13 @@ use crate::theme::{self, font};
 use glide_core::{Phase, VoiceState};
 use rune::{col, el, row, text, Color, El};
 
-/// The dot left of the input; it is also where you grab the panel to move it. While the user
-/// talks it is the level meter.
+/// The dot left of the input; it is also where you grab the panel to move it. Listening, it
+/// stirs with the room's sound until there's a voice, and the wave takes over.
 pub fn status_dot(s: &Panel) -> El {
     let v = &s.snap.voice;
     if s.shows_listening() {
-        let d = 8.0 + 8.0 * v.level;
+        // The wave beside it moves with the voice; two things doing so would fight.
+        let d = if s.shows_wave() { 10.0 } else { 8.0 + 8.0 * v.level };
         let meter = el().size(d, d).radius(d / 2.0).fill(theme::accent()).motion(theme::SNAPPY);
         let meter = if v.state == VoiceState::Finishing { meter.looping(rune::LoopSpec::opacity(0.8, 0.0, 0.4, 1.0)) } else { meter };
         return el().key("status").size(16.0, 30.0).center().child(meter);
@@ -32,53 +32,69 @@ pub fn status_dot(s: &Panel) -> El {
 }
 
 pub fn view(s: &Panel) -> Vec<El> {
-    if !s.snap.permissions.all_granted() {
-        return vec![button("grant", "Grant", true, |s: &mut Panel| s.with_engine(|e| e.request_permissions()))];
-    }
-    let mut out = main_button(s);
-    // Pointing Glide at something: only when there's nothing else to answer first.
-    if s.snap.review.is_none() && !matches!(s.snap.phase, Phase::Paused { .. }) {
-        out.insert(0, pick(s));
-    }
+    let mut out = main_buttons(s);
+    // Always last, whatever Glide is doing: turning the mic off is never more than a click away.
+    out.extend(mic(s));
     out
 }
 
-fn main_button(s: &Panel) -> Vec<El> {
+fn main_buttons(s: &Panel) -> Vec<El> {
+    if !s.snap.permissions.all_granted() {
+        return vec![button("grant", "Grant", true, |s: &mut Panel| s.with_engine(|e| e.request_permissions()))];
+    }
     let typed = !s.draft.text.trim().is_empty();
-    let voice = &s.snap.voice;
-    let has_voice = !matches!(voice.state, VoiceState::Unavailable(_));
+    let has_voice = !matches!(s.snap.voice.state, VoiceState::Unavailable(_));
     match &s.snap.phase {
-        Phase::Paused { .. } => vec![button("continue", "Continue", true, |s: &mut Panel| s.with_engine(|e| e.resume()))],
-        // The agent can't run (signed out, no key, Ollama not running): the Model sheet fixes it.
-        Phase::Offline { .. } if !typed => vec![button("set-up", "Set up", true, |_: &mut Panel| crate::settings::show())],
+        // Typing something new: that's what comes next, not the task it was on.
+        _ if typed && s.snap.review.is_some() => vec![send(s)],
+        _ if typed => vec![pick(s), send(s)],
+        // On with it, or done with it.
+        Phase::Paused { .. } => vec![
+            button("drop", "Done", false, |s: &mut Panel| s.with_engine(|e| e.drop_task())),
+            button("continue", "Continue", true, |s: &mut Panel| s.with_engine(|e| e.resume())),
+        ],
         // Waiting on the user's answer: the card has the buttons; the line is for typing or talking.
-        p if p.is_busy() && !typed && s.snap.review.is_none() => vec![button("stop", "Stop", false, |s: &mut Panel| s.with_engine(|e| e.stop()))],
-        _ if typed || !has_voice => vec![send(s)],
-        _ => vec![mic(s)],
+        _ if s.snap.review.is_some() && has_voice => vec![],
+        _ if s.snap.review.is_some() => vec![send(s)],
+        // The agent can't run (signed out, no key, Ollama not running): the Model sheet fixes it.
+        Phase::Offline { .. } => vec![pick(s), button("set-up", "Set up", true, |_: &mut Panel| crate::settings::show())],
+        // Beside a chip there's no room to point (⌥⇧Space still does).
+        p if p.is_busy() => {
+            let stop = button("stop", "Stop", false, |s: &mut Panel| s.with_engine(|e| e.stop()));
+            if s.shows_side_chip() { vec![stop] } else { vec![pick(s), stop] }
+        }
+        // Pointing Glide at something: only when there's nothing else to answer first.
+        _ if has_voice => vec![pick(s)],
+        _ => vec![pick(s), send(s)],
     }
 }
 
 /// Hands-free voice on/off. Accent while on; dimmed when macOS refused the mic (a press opens
-/// the setting).
-fn mic(s: &Panel) -> El {
+/// the setting). `None` only where voice can't work at all.
+fn mic(s: &Panel) -> Option<El> {
     let v = &s.snap.voice;
+    if matches!(v.state, VoiceState::Unavailable(_)) {
+        return None;
+    }
     let (fill, ink) = if v.hands_free { (theme::accent(), theme::BLACK.alpha(0.86)) } else { (theme::INK.alpha(0.08), theme::text_dim()) };
     let ink = if v.mic_blocked { theme::text_faint() } else { ink };
     let capsule = el().size(7.0, 11.0).radius(3.5).fill(ink);
     let stand = el().size(9.0, 1.6).radius(0.8).fill(ink);
     let glyph = col().gap(2.0).items_center().child(capsule).child(stand);
-    row()
-        .key("mic")
-        .role("button")
-        .label(if v.hands_free { "Stop listening" } else { "Talk to Glide (or hold right ⌥)" })
-        .size(30.0, 30.0)
-        .center()
-        .radius(15.0)
-        .fill(fill)
-        .press_scale(0.92)
-        .no_window_drag()
-        .child(glyph)
-        .on_press(|s: &mut Panel| s.with_engine(|e| e.toggle_voice()))
+    Some(
+        row()
+            .key("mic")
+            .role("button")
+            .label(if v.hands_free { "Stop listening" } else { "Talk to Glide (or hold right ⌥)" })
+            .size(30.0, 30.0)
+            .center()
+            .radius(15.0)
+            .fill(fill)
+            .press_scale(0.92)
+            .no_window_drag()
+            .child(glyph)
+            .on_press(|s: &mut Panel| s.with_engine(|e| e.toggle_voice())),
+    )
 }
 
 /// Pick something on screen to ask about (⌥⇧Space): a dashed corner frame, faint until used.

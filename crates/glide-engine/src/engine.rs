@@ -1,5 +1,6 @@
 use crate::foreground;
 use crate::inner::Inner;
+use crate::prompts;
 use crate::route;
 use crate::voice;
 use crate::publisher::Publisher;
@@ -186,17 +187,15 @@ impl Engine {
         self.inner.update(|s| s.show_reply(text));
     }
 
-    /// Forget the current and parked tasks (after a stop, "never mind").
     /// Close the answer shown in the panel.
     pub fn dismiss_reply(&self) {
         self.inner.update(|s| s.reply = None);
     }
 
-    pub fn clear_tasks(&self) {
-        self.inner.update(|s| {
-            s.stack.clear();
-            s.feed.push(FeedKind::Route, "Cleared the task list.");
-        });
+    /// The user is done with the task (Done, "never mind"): stopped if it's running, and not
+    /// waiting for "continue" any more.
+    pub fn drop_task(&self) {
+        drop_task(&self.inner);
     }
 
     pub fn request_permissions(&self) {
@@ -343,6 +342,31 @@ pub(crate) fn pause(inner: &Arc<Inner>, took_over: bool) {
             session.interrupt();
         }
     }
+}
+
+/// Stop the task for good: back to idle, ready for a new one. The agent hears of it with the
+/// next request.
+pub(crate) fn drop_task(inner: &Arc<Inner>) {
+    pause(inner, false);
+    inner.update(|s| {
+        if !s.is_paused() {
+            return;
+        }
+        s.phase = Phase::Idle;
+        s.stack.clear();
+        s.requests.clear();
+        (s.rest, s.to_the_end) = (None, None);
+        // What it pointed at, on screen, goes with it.
+        (s.stage.target, s.stage.caption) = (None, None);
+        s.stage.annotations.clear();
+        if std::mem::take(&mut s.pick_sent) {
+            s.stage.picked = None;
+        }
+        // An expert's answer to it would set the agent off again.
+        s.inbox.retain(|n| !n.starts_with(prompts::EXPERT_NOTICE) && n != prompts::DROPPED);
+        s.inbox.push(prompts::DROPPED.into());
+        s.feed.push(FeedKind::Route, "Dropped the task. Ready for a new one.");
+    });
 }
 
 /// Expires on-screen marks and captions on time (nothing else would trigger a refresh).

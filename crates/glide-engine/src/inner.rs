@@ -29,6 +29,8 @@ pub struct Inner {
     pub learned: Mutex<glide_core::learn::Learned>,
     /// How names the recognizer doesn't know come out of it (`heard-names.tsv`).
     pub heard_names: Mutex<glide_core::soundalike::Heard>,
+    /// What's open and where the user goes (`crate::places`).
+    pub places: crate::places::Known,
     /// An `act` call being run as the model writes it.
     pub early: Mutex<Option<crate::tools::Early>>,
     /// The screen as it was when the agent began asking an expert (see `tools::look`).
@@ -91,6 +93,7 @@ impl Inner {
     pub fn new(desktop: Arc<dyn Desktop>, settings: Settings, support_dir: PathBuf) -> Self {
         let learned = crate::learning::load(&support_dir);
         let heard_names = crate::soundalikes::load(&support_dir);
+        let places = crate::places::load(&support_dir);
         let mut pauses = crate::learning::load_pauses(&support_dir);
         let state = State { pacing: pauses.pacing(), pauses, ..State::default() };
         Self {
@@ -107,6 +110,7 @@ impl Inner {
             outbox: Mutex::new(None),
             learned: Mutex::new(learned),
             heard_names: Mutex::new(heard_names),
+            places,
             early: Mutex::default(),
             looks: Mutex::default(),
             seen_front: Mutex::default(),

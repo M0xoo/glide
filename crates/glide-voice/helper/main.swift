@@ -12,6 +12,8 @@
 //     {"type":"listening","u":3}                   utterance 3 is taking the audio
 //     {"type":"level","rms":0.12}                  input level, ~20 a second
 //     {"type":"partial","u":3,"text":"…","loud":…}  volatile text: replaces the previous partial
+//     {"type":"early","u":3,"text":"…"}            all said so far as a quicker, rougher
+//                                                  recognizer hears it (EarlyEar)
 //     {"type":"final","u":3,"text":"…","loud":0.4,"peak":0.12,"alts":["…"],"words":[["Open ",0.06],…]}
 //                                                  alts: the recognizer's other readings; words:
 //                                                  the text in pieces, each with its own peak
@@ -61,18 +63,88 @@ func fail(_ message: String, permission: Bool = false) {
     emit(f)
 }
 
+// MARK: - The early ear
+
+/// A second recognizer on the same audio, for the words as soon as they're said: Apple's
+/// dictation model reports about every 240 ms, SpeechTranscriber once every 960. Its words are
+/// rougher, so they only tell Glide what it may start on; what was said stays the main one's.
+/// An analyzer of its own: sharing one, the end of a turn would wait for both.
+final class EarlyEar {
+    /// Off with `GLIDE_VOICE_EARLY=0`, and when the main recognizer is the dictation one. Only
+    /// with a model already on this Mac: never a download for it.
+    static func locale(for l: Locale) async -> Locale? {
+        guard ProcessInfo.processInfo.environment["GLIDE_VOICE_EARLY"] != "0", !Utterance.dictation,
+              let l = await DictationTranscriber.supportedLocale(equivalentTo: l) else { return nil }
+        let id = l.identifier(.bcp47)
+        return await DictationTranscriber.installedLocales.contains { $0.identifier(.bcp47) == id } ? l : nil
+    }
+
+    private let analyzer: SpeechAnalyzer
+    private let transcriber: DictationTranscriber
+    private let stream: AsyncStream<AnalyzerInput>
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private var results: Task<Void, Never>?
+
+    /// `nil` when it can't take the main recognizer's audio as it is.
+    init?(locale: Locale, format: AVAudioFormat?, context: AnalysisContext) async {
+        transcriber = DictationTranscriber(
+            locale: locale,
+            contentHints: [.shortForm],
+            transcriptionOptions: [.punctuation],
+            reportingOptions: [.volatileResults, .frequentFinalization],
+            attributeOptions: []
+        )
+        analyzer = SpeechAnalyzer(modules: [transcriber])
+        (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
+        guard let format, await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) == format else { return nil }
+        do {
+            try await analyzer.setContext(context)
+            try await analyzer.prepareToAnalyze(in: format)
+        } catch { return nil }
+    }
+
+    /// Reports all it has heard of utterance `u` each time it changes. It's a help, not the ear:
+    /// if it fails, it goes quiet and the main one carries on.
+    func begin(_ u: Int) async {
+        let transcriber = self.transcriber
+        results = Task {
+            var settled = ""
+            do {
+                for try await r in transcriber.results {
+                    let text = settled + String(r.text.characters)
+                    if r.isFinal { settled = text }
+                    emit(["type": "early", "u": u, "text": text])
+                }
+            } catch {}
+        }
+        try? await analyzer.start(inputSequence: stream)
+    }
+
+    func take(_ chunk: AnalyzerInput) { input.yield(chunk) }
+
+    /// The turn is over: what it would still say is of no use.
+    func end() {
+        input.finish()
+        results?.cancel()
+        let analyzer = self.analyzer
+        Task.detached { await analyzer.cancelAndFinishNow() }
+    }
+}
+
 // MARK: - One utterance
 
 /// An analyzer fed from an async stream. Built ahead of time (warm) so `start` only has to open
 /// the mic.
 final class Utterance {
-    nonisolated(unsafe) static var count = 0
+    nonisolated(unsafe) private static var count = 0
+    private static let countLock = NSLock()
     let id: Int
     let analyzer: SpeechAnalyzer
     let transcriber: any SpeechModule
     let input: AsyncStream<AnalyzerInput>.Continuation
     private let stream: AsyncStream<AnalyzerInput>
     private var results: Task<Void, Never>?
+    private var early: EarlyEar?
     /// How loud each chunk of this utterance's audio was: (frame the chunk ends at, its level).
     /// Lets each final segment say how loud the audio behind its words was, so Glide can tell
     /// someone at the mic from a voice across the room.
@@ -82,8 +154,10 @@ final class Utterance {
     private let levelLock = NSLock()
 
     init(locale: Locale, context: [String]) async throws {
-        Utterance.count += 1
-        id = Utterance.count
+        id = Utterance.countLock.withLock {
+            Utterance.count += 1
+            return Utterance.count
+        }
         transcriber = Utterance.makeTranscriber(locale: locale)
         let ctx = AnalysisContext()
         if !context.isEmpty { ctx.contextualStrings[.general] = context }
@@ -93,6 +167,7 @@ final class Utterance {
         let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         if let format { rate = format.sampleRate }
         try await analyzer.prepareToAnalyze(in: format)
+        if let l = await EarlyEar.locale(for: locale) { early = await EarlyEar(locale: l, format: format, context: ctx) }
     }
 
     /// Which of Apple's on-device recognizers: `GLIDE_VOICE_MODEL=dictation` for
@@ -126,6 +201,7 @@ final class Utterance {
         frames += chunk.frames
         levelLock.unlock()
         input.yield(chunk.input)
+        early?.take(chunk.input)
     }
 
     /// How loud the speech in `range` (seconds into this utterance) was: the share of it above
@@ -198,6 +274,8 @@ final class Utterance {
             results = pump(t.results) { ($0.text, $0.range, $0.isFinal, $0.alternatives) }
         }
         try await analyzer.start(inputSequence: stream)
+        // Not waited for: the main recognizer never hangs on this one (its audio is kept meanwhile).
+        if let early { Task { [id] in await early.begin(id) } }
     }
 
     /// Reports each result as it comes: its words, and how loud the audio behind them was.
@@ -234,12 +312,14 @@ final class Utterance {
 
     /// No more audio: deliver everything said so far.
     func finish() async {
+        early?.end()
         input.finish()
         do { try await analyzer.finalizeAndFinishThroughEndOfInput() } catch { fail("Couldn't finish: \(error.localizedDescription)") }
         await results?.value
     }
 
     func cancel() async {
+        early?.end()
         input.finish()
         await analyzer.cancelAndFinishNow()
         results?.cancel()
@@ -554,7 +634,7 @@ final class VirtualMic: @unchecked Sendable {
         lock.lock(); generation += 1; let mine = generation; lock.unlock()
         let feeder = Feeder(target: target)
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false) else { return }
-        Thread {
+        let mic = Thread {
             let t0 = Date()
             var sent = 0
             while self.current(mine) {
@@ -569,7 +649,10 @@ final class VirtualMic: @unchecked Sendable {
                 feeder.feed(buf, into: sink)
                 sent += 512
             }
-        }.start()
+        }
+        // As the real mic's audio thread: on a busy Mac it must not fall behind real time.
+        mic.qualityOfService = .userInteractive
+        mic.start()
     }
 
     func stop() { lock.lock(); generation += 1; lock.unlock() }
@@ -592,11 +675,39 @@ actor Voice {
         self.format = format
     }
 
-    func setContext(_ words: [String]) { context = words; warm = nil }
+    /// Names to expect, from the next utterance on. The one ready with the old names is replaced
+    /// once another is built: a turn that ends meanwhile still has one waiting.
+    func setContext(_ words: [String]) {
+        guard words != context else { return }
+        context = words
+        guard renewal == nil else { return }
+        renewal = Task {
+            // One at a time, until the one waiting has the newest names.
+            var built: [String]?
+            while built != context {
+                let want = context
+                guard let u = try? await Utterance(locale: locale, context: want) else {
+                    // Tried again with the next one (`prewarm`).
+                    break
+                }
+                built = want
+                let old = want == context ? warm : u
+                if want == context { (warm, named) = (u, true) }
+                if let old { Task.detached { await old.cancel() } }
+            }
+            renewal = nil
+        }
+    }
+
+    private var renewal: Task<Void, Never>?
+    /// An utterance with names has been built.
+    private var named = false
 
     /// Build the next utterance ahead of time.
     func prewarm() async {
-        if warm == nil { warm = try? await Utterance(locale: locale, context: context) }
+        guard warm == nil, let u = try? await Utterance(locale: locale, context: context) else { return }
+        // One with newer names came in meanwhile.
+        if warm == nil { warm = u } else { await u.cancel() }
     }
 
     private let sink = Sink()
@@ -613,6 +724,8 @@ actor Voice {
         TurnAudio.shared.newTurn()
         do {
             try openMic()
+            // The first thing said has the names too; the audio is kept meanwhile (`Sink`).
+            if !named { await renewal?.value }
             try await attachNext()
         } catch {
             closeMic()
@@ -659,9 +772,11 @@ actor Voice {
 
     /// Hand the audio to the warm utterance (or a new one), then warm the one after.
     private func attachNext() async throws {
-        let u: Utterance
-        if let w = warm { u = w } else { u = try await Utterance(locale: locale, context: context) }
+        // Taken before anything waits: one swapped in meanwhile is the next one's.
+        let ready = warm
         warm = nil
+        let u: Utterance
+        if let ready { u = ready } else { u = try await Utterance(locale: locale, context: context) }
         try await u.begin()
         live = u
         emit(["type": "listening", "u": u.id])
@@ -913,7 +1028,6 @@ Task {
             case "context":
                 let words = parts.count > 1 ? parts[1].split(separator: "\t").map(String.init) : []
                 await voice.setContext(words)
-                await voice.prewarm()
             case "turn": Task.detached { emit(TurnAudio.shared.judge()) }
             case "audio": OpusTap.shared.turn(on: parts.count > 1 && parts[1] == "on")
             case "quit": exit(0)

@@ -25,6 +25,15 @@ impl Finder {
         f
     }
 
+    /// Showing `path`, in whoever's home the agent says it is.
+    pub fn at(path: &str, files: &Files) -> Self {
+        let mut f = Self::new(files);
+        let path = &path.replace("%20", " ");
+        let inside = path.trim_end_matches('/').strip_prefix("/Users/").map(|p| p.split_once('/').map_or("", |(_, p)| p));
+        f.go(&inside.map_or_else(|| path.to_string(), |p| format!("{HOME}/{p}")), files);
+        f
+    }
+
     fn open_dir(&mut self, dir: &str, files: &Files) {
         self.dir = Files::full(dir);
         self.items = files.list(&self.dir);
@@ -261,5 +270,10 @@ mod tests {
         assert_eq!(f.selected.as_deref(), Some("old.txt"));
         f.key("cmd+delete", &mut files);
         assert!(!files.is_file("~/Documents/Drafts/old.txt"));
+    }
+
+    #[test]
+    fn a_folders_address_shows_that_folder() {
+        assert_eq!(Finder::at("/Users/someone/Desktop/", &Files::new()).title(), "Desktop");
     }
 }

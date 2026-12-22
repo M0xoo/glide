@@ -300,6 +300,24 @@ fn pauses_on_takeover_then_continues() {
 
 #[test]
 #[ignore = "uses the real agent (your Claude subscription)"]
+fn a_dropped_task_makes_way_for_a_new_one() {
+    let run = Run::start("dropped", SimDesktop::default());
+    run.engine.submit("Open TextEdit and write: first line. Then open Calculator and work out 12 times 12.");
+    run.until(Duration::from_secs(30), |s| s.phase == Phase::Acting).expect("never acted");
+    run.engine.stop();
+    let stopped = run.engine.snapshot().phase;
+    run.engine.submit("Okay, I'm done with this task, I don't care, stop.");
+    let dropped = run.engine.snapshot().phase;
+    run.engine.submit("Open Calculator and work out 7 times 8.");
+    run.finish(no);
+    let (text, display) = (run.desk.state_of("TextEdit").unwrap_or_default(), run.desk.state_of("Calculator").unwrap_or_default());
+    let passed = stopped == (Phase::Paused { took_over: false }) && dropped == Phase::Idle && display == "56" && !text.contains("first line");
+    run.record(passed, json!({ "stopped": format!("{stopped:?}"), "dropped": format!("{dropped:?}"), "text": text, "display": display }));
+    assert!(passed, "stopped {stopped:?}, dropped {dropped:?}, text {text:?}, display {display:?}");
+}
+
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
 fn plays_2048_from_keep_going() {
     let desk = SimDesktop::default();
     desk.open_game(2048);

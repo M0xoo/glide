@@ -104,7 +104,7 @@ pub fn ask_user_to_point(inner: &Inner, args: &Value) -> ToolOutput {
     let Verdict::Picked { pick, .. } = &verdict else {
         return ToolOutput::text(match verdict {
             // Stopped or took over: not a no to pointing.
-            Verdict::Denied if inner.read(|s| s.is_paused()) => "Paused by the user. Don't continue; wait for their next message.".into(),
+            Verdict::Denied if inner.read(|s| s.is_halted()) => "Paused by the user. Don't continue; wait for their next message.".into(),
             Verdict::Denied => "The user let go without pointing at anything. Don't ask them to point again; ask in words if you must, or go on without it.".into(),
             other => other.for_agent(),
         });
@@ -138,6 +138,10 @@ fn wait_for_user(
         ReviewKind::Confirm { risk, .. } => Some(*risk),
         ReviewKind::Ask { .. } | ReviewKind::Point => None,
     };
+    // Asked by a turn the user has stopped, on its way when they did: it doesn't reopen anything.
+    if inner.read(|s| s.is_halted()) {
+        return Verdict::Denied;
+    }
     let (tx, rx) = channel();
     let point = kind == ReviewKind::Point;
     let id = inner.update(|s| {

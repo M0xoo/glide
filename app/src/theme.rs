@@ -32,6 +32,16 @@ pub fn well_hover() -> Color {
 pub fn accent() -> Color {
     oklch(0.74, 0.14, 268.0)
 }
+/// The voice wave's ribbons beside the accent: nearly white in front, then cooler and deeper.
+pub fn wave_front() -> Color {
+    oklch(0.93, 0.05, 262.0)
+}
+pub fn wave_cool() -> Color {
+    oklch(0.8, 0.12, 228.0)
+}
+pub fn wave_deep() -> Color {
+    oklch(0.64, 0.2, 290.0)
+}
 /// The accent deep enough to hold up on white pages as well as dark ones (Glide's pointer).
 pub fn accent_deep() -> Color {
     oklch(0.6, 0.2, 268.0)

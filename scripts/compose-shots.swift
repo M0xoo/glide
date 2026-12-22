@@ -45,7 +45,7 @@ for (i, (title, scene)) in shots.enumerated() {
 save(hero, "docs/hero.png")
 
 // States.
-let states = [("Idle", "idle"), ("Listening", "listening"), ("Hearing you", "speaking"), ("Your words, live", "talking"), ("Working", "working"), ("Typing", "typing"), ("You took over", "paused"), ("First run", "setup")]
+let states = [("Idle", "idle"), ("Listening", "listening"), ("Hearing you", "speaking"), ("Working", "working"), ("Talking mid-task", "talking"), ("Typing", "typing"), ("You took over", "paused"), ("First run", "setup")]
 let rowH = 300, labelW = 360
 let sheet = canvas(labelW + sceneW, states.count * rowH)
 for (i, (title, scene)) in states.enumerated() {

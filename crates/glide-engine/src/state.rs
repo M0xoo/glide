@@ -217,6 +217,12 @@ impl State {
         matches!(self.phase, Phase::Paused { .. })
     }
 
+    /// The agent may do nothing: it's paused, or its task was dropped and the turn that was on
+    /// it hasn't ended yet (a call of it may still be on its way).
+    pub fn is_halted(&self) -> bool {
+        self.is_paused() || self.stopping && self.phase == Phase::Idle
+    }
+
     /// The user picked something: the answer to an open request to point, else it waits for
     /// their next message.
     /// Returns whether it answered the agent.

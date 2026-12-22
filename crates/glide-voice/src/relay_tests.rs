@@ -352,3 +352,273 @@ fn an_error_while_settling_keeps_apples_words() {
     d.extend(r.time(20_000));
     assert_eq!(sent(&d), (vec!["Close all the tabs.".into()], true));
 }
+
+/// What Apple and Claude had, as they had it, for "Open chess.com, then start a new game": the first
+/// word is Apple's, the rest Claude's.
+#[test]
+fn the_words_so_far_are_claudes_with_its_clipped_start_back() {
+    let mut r = ready();
+    assert_eq!(keys(&r.heard_by_apple(VoiceEvent::Level(0.03), 10_000)), TAP);
+    r.drew("● REC · tap to send", 10_100);
+    let guess = |d: Vec<Do>| d.into_iter().rev().find_map(|d| if let Do::Emit(VoiceEvent::Partial { text, .. }) = d { Some(text) } else { None });
+    assert_eq!(guess(r.heard_by_apple(partial(1, "Open"), 10_930)).as_deref(), Some("Open"));
+    assert_eq!(guess(r.heard_by_apple(partial(1, "Open che.com"), 11_820)).as_deref(), Some("Open che.com"));
+    let d = r.shows("chess.com.", 12_140);
+    assert!(d.contains(&Do::Emit(VoiceEvent::Early { u: 1, text: String::new() })), "the quicker ear's guess goes: {d:?}");
+    assert_eq!(guess(d).as_deref(), Some("Open chess.com"));
+    assert!(r.heard_by_apple(VoiceEvent::Early { u: 1, text: "Open chef.com then".into() }, 12_200).is_empty());
+    assert_eq!(guess(r.shows("chess.com. Then", 13_230)).as_deref(), Some("Open chess.com. Then"));
+    r.heard_by_apple(partial(1, "Open che.com then start a new game"), 14_730);
+    assert_eq!(guess(r.shows("chess.com. Then start a new game.", 15_040)).as_deref(), Some("Open chess.com. Then start a new game"));
+}
+
+#[test]
+fn a_video_claude_hears_is_not_what_the_user_says() {
+    let mut r = ready();
+    r.heard_by_apple(VoiceEvent::Level(0.03), 10_000);
+    r.drew("● REC · tap to send", 10_100);
+    assert!(r.shows("welcome back everyone, open the box", 11_000).iter().all(|d| !matches!(d, Do::Emit(VoiceEvent::Partial { .. }))), "they said nothing");
+    let d = r.heard_by_apple(partial(1, "Open Notes"), 11_500);
+    assert!(d.contains(&Do::Emit(partial(1, "Open Notes"))), "{d:?}");
+}
+
+#[test]
+fn when_claude_stops_keeping_up_apples_words_go_on() {
+    let mut r = ready();
+    r.heard_by_apple(VoiceEvent::Level(0.03), 10_000);
+    r.drew("● REC · tap to send", 10_100);
+    r.heard_by_apple(partial(1, "Go to"), 10_500);
+    r.shows("Go to X", 11_000);
+    let d = r.heard_by_apple(partial(1, "Go to X and then make a new folder"), 13_000);
+    assert!(d.contains(&Do::Emit(partial(1, "Go to X and then make a new folder"))), "{d:?}");
+}
+
+/// Utterance 1, Claude recording it (or not yet: `rec`).
+fn talking(rec: bool) -> Relay {
+    let mut r = ready();
+    r.heard_by_apple(VoiceEvent::Level(0.03), 10_000);
+    if rec {
+        r.drew("● REC · tap to send", 10_100);
+    }
+    r
+}
+/// The words so far that went out last.
+fn live(d: &[Do]) -> Option<&str> {
+    d.iter().rev().find_map(|d| if let Do::Emit(VoiceEvent::Partial { text, .. }) = d { Some(text.as_str()) } else { None })
+}
+
+#[test]
+fn text_left_in_the_prompt_is_not_what_they_say_now() {
+    // The words of the turn before are still there, so it isn't recording.
+    let mut r = talking(false);
+    r.shows("Close all the tabs", 10_200);
+    assert_eq!(live(&r.heard_by_apple(partial(1, "Open Notes"), 10_900)), Some("Open Notes"));
+}
+
+#[test]
+fn a_few_words_of_a_video_dont_replace_the_users() {
+    let mut r = talking(true);
+    r.shows("Go to Netflix", 10_900);
+    assert_eq!(live(&r.heard_by_apple(partial(1, "What time is it"), 11_000)), Some("What time is it"));
+}
+
+#[test]
+fn a_compound_apple_splits_doesnt_double_the_last_word() {
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Open base camp and write hello"), 11_000);
+    let d = r.shows("Open Basecamp and write hello", 11_100);
+    assert_eq!(live(&d), Some("Open Basecamp and write hello"));
+    r.soon(11_500);
+    // Nothing more was said: Apple settles the same words.
+    let d = r.heard_by_apple(fin(1, "Open base camp and write hello"), 11_600);
+    assert_eq!(live(&d), Some("Open Basecamp and write hello"));
+}
+
+#[test]
+fn apples_tail_doesnt_repeat_words_claude_has() {
+    let mut r = talking(true);
+    r.shows("Go to chess.com then", 11_000);
+    let d = r.heard_by_apple(partial(1, "Go to chess dot com then start a new game now"), 13_000);
+    assert_eq!(live(&d), Some("Go to chess.com then start a new game now"));
+}
+
+#[test]
+fn the_words_dont_go_back_while_apple_catches_up() {
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Open"), 10_900);
+    assert_eq!(live(&r.shows("Open chess.com and go", 11_500)), Some("Open chess.com and go"));
+    let d = r.shows("Open chess.com and go to", 11_700);
+    assert!(live(&d).is_none_or(|t| t.starts_with("Open chess.com and go")), "one word more, and it's {:?}", live(&d));
+}
+
+#[test]
+fn a_clipped_dont_isnt_lost_when_claude_mishears_the_next_word() {
+    let mut r = talking(true);
+    r.shows("Goto my inbox and", 11_000);
+    let d = r.heard_by_apple(partial(1, "Don't go to my inbox and"), 11_100);
+    assert!(live(&d).is_some_and(|t| t.starts_with("Don't")), "{:?}", live(&d));
+}
+
+#[test]
+fn a_video_doesnt_silence_the_quicker_ear() {
+    let mut r = talking(true);
+    r.shows("welcome back everyone, open the box", 10_500);
+    r.heard_by_apple(partial(1, "Open"), 10_900);
+    let early = VoiceEvent::Early { u: 1, text: "Open Notes and".into() };
+    assert!(r.heard_by_apple(early, 11_000).iter().any(|d| matches!(d, Do::Emit(VoiceEvent::Early { .. }))), "Claude's words aren't used, and the early ones are dropped for them");
+}
+
+// ---- Review of the fixes: each fails on the working tree over acc633f. ----
+
+#[test]
+fn a_last_word_apple_misheard_isnt_added_again() {
+    for (claude, apple) in [("Go to X", "Go to ex"), ("Open Notes and write bye", "Open Notes and write goodbye"), ("How much is 5 + 90", "How much is five plus ninety")] {
+        let mut r = talking(true);
+        r.heard_by_apple(partial(1, apple), 11_000);
+        assert_eq!(live(&r.shows(claude, 11_100)), Some(claude));
+        r.soon(11_500);
+        // Nothing more was said: Apple settles the same words.
+        assert_eq!(live(&r.heard_by_apple(fin(1, apple), 11_600)), Some(claude));
+    }
+}
+
+#[test]
+fn one_word_of_claudes_doesnt_lose_the_two_before_it() {
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Don't open Slack"), 11_000);
+    let d = r.shows("Slack", 11_100);
+    assert!(live(&d).is_none_or(|t| t.starts_with("Don't open")), "{:?}", live(&d));
+}
+
+#[test]
+fn a_few_words_of_a_video_dont_start_a_longer_sentence() {
+    for (video, said) in [("Go to Reddit", "What time is it"), ("Go to Netflix", "How do I get to the airport from here")] {
+        let mut r = talking(true);
+        r.shows(video, 10_900);
+        assert_eq!(live(&r.heard_by_apple(partial(1, said), 11_000)), Some(said));
+    }
+}
+
+#[test]
+fn claudes_words_dont_go_as_either_side_grows() {
+    // As the two had it (docs/chunking.md): "open chess.com and go to my Gmail".
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "You and"), 10_900);
+    assert_eq!(live(&r.shows("Open chess.com and go to", 11_500)), Some("Open chess.com and go to"));
+    let d = r.shows("Open chess.com and go to my", 11_700);
+    assert!(live(&d).is_none_or(|t| t.starts_with("Open chess.com and go to")), "one word more of Claude's, and it's {:?}", live(&d));
+}
+
+#[test]
+fn a_long_dictation_is_quick() {
+    let all: Vec<String> = (0..500).map(|i| ["please", "write", "about", "seven", "folders"][i % 5].to_string() + &(i * 7919 % 1000).to_string()).collect();
+    let time = |apple: &str, claude: &str| {
+        let mut r = talking(true);
+        r.shows(&all[..3].join(" "), 10_500);
+        r.heard_by_apple(partial(1, apple), 11_000);
+        let began = std::time::Instant::now();
+        r.shows(claude, 11_100);
+        began.elapsed().as_millis()
+    };
+    let (even, ahead, video) = (time(&all.join(" "), &all.join(" ")), time(&all[..350].join(" "), &all.join(" ")), time(&all[350..].join(" "), &all[..340].join(" ")));
+    println!("one redraw, 500 words: even {even} ms, Claude ahead {ahead} ms, something else {video} ms");
+    assert!(even.max(ahead).max(video) < 400, "even {even} ms, Claude ahead {ahead} ms, something else {video} ms");
+}
+
+#[test]
+fn apples_misheard_site_doesnt_come_back() {
+    // As the two really differ.
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Open che.com then"), 11_000);
+    assert_eq!(live(&r.shows("chess.com. Then", 11_100)), Some("Open chess.com. Then"));
+    assert_eq!(live(&r.shows("chess.com. Then start", 11_300)), Some("Open chess.com. Then start"));
+}
+
+// ---- Last review of the live words: each fails on the working tree over acc633f. ----
+
+#[test]
+fn a_name_alone_isnt_all_they_said() {
+    let got: Vec<_> = [("Can you close Slack", "Slack"), ("Okay so please don't open Slack", "Slack")]
+        .into_iter()
+        .filter_map(|(apple, claude)| {
+            let mut r = talking(true);
+            r.heard_by_apple(partial(1, apple), 11_000);
+            let d = r.shows(claude, 11_100);
+            live(&d).filter(|t| !t.starts_with(&apple[..7])).map(|t| format!("{apple:?} became {t:?}"))
+        })
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+}
+
+#[test]
+fn a_video_with_the_same_small_words_isnt_the_user() {
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Go to my calendar and add a meeting"), 11_000);
+    let d = r.shows("Now go to Netflix and subscribe", 11_100);
+    assert!(live(&d).is_none_or(|t| t.starts_with("Go to my calendar")), "{:?}", live(&d));
+}
+
+#[test]
+fn what_they_add_isnt_lost_when_claude_writes_more_words() {
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Login to my email and setup a call"), 11_000);
+    r.shows("Log in to my e-mail and set up a call", 11_100);
+    r.soon(11_500);
+    // They go on after Claude's recording ended.
+    let d = r.heard_by_apple(partial(1, "Login to my email and setup a call with Tom"), 12_400);
+    assert!(live(&d).is_some_and(|t| t.ends_with("with Tom")), "{:?}", live(&d));
+}
+
+#[test]
+fn an_address_or_a_sum_isnt_said_twice() {
+    let got: Vec<_> = [("Go to X.com", "Go to ex dot com"), ("How much is 5+90", "How much is five plus ninety")]
+        .into_iter()
+        .filter_map(|(claude, apple)| {
+            let mut r = talking(true);
+            r.heard_by_apple(partial(1, apple), 11_000);
+            r.shows(claude, 11_100);
+            r.soon(11_500);
+            // Nothing more was said.
+            let d = r.heard_by_apple(fin(1, apple), 11_600);
+            live(&d).filter(|t| *t != claude).map(|t| format!("{claude:?} became {t:?}"))
+        })
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+}
+
+#[test]
+fn a_misheard_name_doesnt_go_back_and_forth() {
+    // As the two really differ.
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "Go back to Slack"), 11_000);
+    assert_eq!(live(&r.shows("back to Slick", 11_100)), Some("Go back to Slick"));
+    assert_eq!(live(&r.shows("back to Slick and", 11_300)), Some("Go back to Slick and"));
+}
+
+#[test]
+fn what_they_add_after_a_misheard_name_isnt_lost() {
+    let got: Vec<_> = [("Go to my Gmail", "Go to my Chimney", "and reply"), ("Open Notes and text Sean", "Open Notes and text Shawn", "right now")]
+        .into_iter()
+        .filter_map(|(claude, apple, more)| {
+            let mut r = talking(true);
+            r.heard_by_apple(partial(1, apple), 11_000);
+            assert_eq!(live(&r.shows(claude, 11_100)), Some(claude));
+            r.soon(11_500);
+            // They go on after Claude's recording ended.
+            let d = r.heard_by_apple(partial(1, &format!("{apple} {more}")), 12_400);
+            live(&d).filter(|t| !t.ends_with(more)).map(|t| format!("{more:?} isn't in {t:?}"))
+        })
+        .collect();
+    assert!(got.is_empty(), "{got:#?}");
+}
+
+#[test]
+fn the_accent_example_keeps_claudes_words() {
+    // docs/chunking.md, three words before its end.
+    let mut r = talking(true);
+    r.heard_by_apple(partial(1, "You and"), 10_500);
+    r.shows("Open chess.com", 10_600);
+    r.shows("Open chess.com and go", 11_000);
+    let d = r.heard_by_apple(partial(1, "You and us, at jess dot com and go"), 11_100);
+    assert!(live(&d).is_some_and(|t| t.starts_with("Open chess.com and go")), "{:?}", live(&d));
+}

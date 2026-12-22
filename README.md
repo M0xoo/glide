@@ -144,11 +144,12 @@ your system language, or English.
 
 ### Who hears you
 
-Apple's speech recognition on your Mac always listens: it shows your words as you say them and
-tells when you're done. What happens to the final words depends on the model Glide runs on:
+Apple's speech recognition on your Mac always listens: it tells when you're done, and shows your
+words as you say them. Who else writes them down depends on the model Glide runs on:
 
 - **Claude:** Claude Code's own [voice dictation](https://code.claude.com/docs/en/voice-dictation)
-  writes them down, because it gets names and technical words right more often. The sound goes to
+  writes them down, as you say them and at the end, because it gets names, accents and technical
+  words right more often. What Glide starts while you talk goes by its words. The sound goes to
   Anthropic, only from when you start talking until you pause (another loud sound can open it
   for a second or two); a quiet room isn't sent. It needs the claude.ai sign-in you already use, doesn't count against your usage, and isn't kept
   in your Claude Code history. Glide runs a second, hidden `claude` for it (about 250 MB of

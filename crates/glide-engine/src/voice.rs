@@ -270,6 +270,7 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
     if let Some(t) = &inner.trace {
         match &ev {
             VoiceEvent::Partial { text, .. } => t.voice("partial", Some(text), None),
+            VoiceEvent::Early { text, .. } => t.voice("early", Some(text), None),
             VoiceEvent::Final { text, alts, .. } => t.voice("final", Some(&[text.as_str()].into_iter().chain(alts.iter().map(String::as_str)).collect::<Vec<_>>().join(" | ")), None),
             VoiceEvent::Ended { finalize_ms, .. } => t.voice("ended", None, Some(*finalize_ms)),
             VoiceEvent::Ready { .. } => t.voice("ready", None, None),
@@ -312,6 +313,13 @@ fn on_event(inner: &Arc<Inner>, ev: VoiceEvent) {
             let before = word_count(&s.transcript.text());
             words(s, u, &text, false);
             still_talking(s, u, before, now);
+            });
+            headstart::on_words(inner);
+        }
+        VoiceEvent::Early { u, text } => {
+            inner.update_quiet(|s| {
+                s.early = (u, text);
+                false
             });
             headstart::on_words(inner);
         }
@@ -487,7 +495,7 @@ fn words_after_pause(s: &mut State) {
     s.pacing = s.pauses.pacing();
 }
 
-fn word_count(text: &str) -> usize {
+pub(crate) fn word_count(text: &str) -> usize {
     text.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
@@ -518,7 +526,7 @@ const TURN_SHORT_MS: u64 = 400;
 
 /// Words that don't trail off ("open Chrome", "remove this note."): the only pauses the
 /// end-of-turn model may shorten. "Open Safari and…" waits as long as it always did.
-fn may_end_early(text: &str, arrows: bool) -> bool {
+pub(crate) fn may_end_early(text: &str, arrows: bool) -> bool {
     matches!(glide_core::pause_kind(text, arrows), glide_core::Pause::Learned(glide_core::PauseKind::Sentence | glide_core::PauseKind::Open))
 }
 
@@ -811,6 +819,7 @@ fn endpoint(inner: &Arc<Inner>) {
             crate::learning::save_pauses(inner.support_dir.clone(), text);
         }
         headstart::on_quiet(inner, now);
+        headstart::think_ahead(inner, now);
         let cut = heard;
         if let Some((text, quiet_ms)) = cut {
             if let Some(t) = &inner.trace {

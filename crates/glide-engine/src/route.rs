@@ -25,7 +25,7 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
     // "No, I said Figma": learned before anything else, so the next utterance has it.
     let learned = crate::learning::learn_from(inner, text);
     // With an expert at work there's something to stop, though the agent itself is idle.
-    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() || !s.experts.is_empty() });
+    let ctx = inner.read(|s| IntentContext { review_open: s.review.is_some(), paused: s.is_paused(), busy: s.phase.is_busy() && !thinking_on(s, text) || !s.experts.is_empty() });
     match classify(text, ctx) {
         Command::Stop => pause(inner, false),
         Command::Resume => {
@@ -38,6 +38,11 @@ pub fn submit(inner: &Arc<Inner>, text: &str) {
         Command::Deny => answer(inner, Verdict::Denied),
         Command::Message(t) => message(inner, &t, learned),
     }
+}
+
+/// The agent is thinking on just these words, ahead of their end: they don't come in mid-task.
+fn thinking_on(s: &crate::state::State, text: &str) -> bool {
+    crate::headstart::held(s) && s.head.as_ref().is_some_and(|h| crate::headstart::same_words(&h.said, text))
 }
 
 fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
@@ -63,8 +68,10 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     // and the text goes to the agent as new instructions.
     let answered = inner.update(|s| {
         s.feed.push(FeedKind::User, text);
-        // The user has moved on: the last answer makes way.
-        s.reply = None;
+        // The user has moved on: the last answer makes way, unless it's about this request.
+        if s.ahead.shown.take().is_none_or(|id| s.reply.as_ref().is_some_and(|r| r.id != id)) {
+            s.reply = None;
+        }
         match s.review.as_ref().map(|r| &r.review.kind) {
             Some(ReviewKind::Ask { .. }) => {
                 s.close_review(Verdict::Answer(with_also(text.into(), &also)));
@@ -95,9 +102,17 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         // Stopped, anything said replaces a request that waited for "continue". Not otherwise:
         // the rest of a request split at a pause comes after it.
         if !s.phase.is_busy() {
-            s.rest = None;
+            // A part that never got to the agent: it doesn't have what it's thought to.
+            if let Some(had) = s.rest.take().and_then(|r| r.had) {
+                if let Some(h) = s.head.as_mut().filter(|h| h.what == Started::Sent) {
+                    (h.what, h.done) = (Started::Failed, Some(had));
+                }
+            }
         }
-        let head = s.head.take();
+        // Thinking on this with its actions held: they're let go only once it has these words, or
+        // has them already.
+        let went_on = s.head.as_ref().is_some_and(|h| h.held && h.what == Started::Sent && !crate::headstart::same_words(&h.said, text));
+        let head = if went_on { s.head.clone() } else { s.head.take() };
         // An app still opening for this request is Glide's own doing, not a task the words
         // interrupt; its worker leaves the phase alone from here.
         if matches!(head, Some(crate::headstart::Head { what: Started::Opening(_), .. })) && s.phase == Phase::Acting {
@@ -109,6 +124,45 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         return;
     }
     let was = inner.read(|s| s.phase.clone());
+    // It had a question while they talked, and was told to wait with it.
+    let asked = inner.update(|s| {
+        let asked = std::mem::take(&mut s.ahead.asked);
+        s.inbox.extend(asked.then(|| prompts::ASK_NOW.to_string()));
+        asked
+    });
+    if let Some(h) = head.as_ref().filter(|h| h.what == Started::Sent) {
+        // It has every word of this: nothing to add but the recognizer's other readings.
+        if crate::headstart::same_words(&h.said, text) {
+            // It was told more would follow, and that was all: it hears so, unless it has answered.
+            let unsure = inner.update(|s| {
+                let answer = s.ahead.reply.take().filter(|_| h.held && !asked);
+                let unsure = asked || h.held && h.more && answer.is_none();
+                if h.held {
+                    s.ahead.let_go = h.id;
+                }
+                if let Some(answer) = answer {
+                    s.show_reply(&answer);
+                }
+                s.requests.push(text.to_string());
+                let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
+                s.requests.drain(..old);
+                if !unsure && s.phase.is_busy() {
+                    s.inbox.extend(also.clone().filter(|a| !a.is_empty()));
+                }
+                unsure
+            });
+            if unsure {
+                to_agent_or_rest(inner, text, prompts::thats_all(text), was, also);
+            }
+            return;
+        }
+        if h.held {
+            inner.update(|s| s.ahead.unheard = s.phase.is_busy());
+            to_agent_as(inner, text, &prompts::went_on(text, &h.said, h.done.as_deref()), was, also);
+            inner.update(|s| s.head = None);
+            return;
+        }
+    }
     match head.as_ref().map(|h| (&h.what, &h.said)) {
         // The agent has the start of this: now the whole of it.
         // Still on its way (typed before it went): it won't go now, and this goes as it is.
@@ -126,8 +180,8 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
                     let message = with_also(whole.clone(), &also);
                     // One still waiting (the last request's) goes first, not overwritten.
                     s.rest = Some(match s.rest.take() {
-                        Some(old) => crate::state::Rest { said: format!("{}\n\n{text}", old.said), message: format!("{}\n\n{message}", old.message) },
-                        None => crate::state::Rest { said: text.to_string(), message },
+                        Some(old) => crate::state::Rest { said: if old.said.is_empty() { text.to_string() } else { format!("{}\n\n{text}", old.said) }, message: format!("{}\n\n{message}", old.message), had: None, opens: None, older: None },
+                        None => crate::state::Rest { said: text.to_string(), message, had: None, opens: None, older: None },
                     });
                 }
                 on_it
@@ -140,10 +194,37 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
         // The app is up already. Only that asked for: done. More: the agent goes on from there.
         Some((Started::Opened(app), said)) => {
             let all = app_to_open(inner, text).as_ref() == Some(app);
-            inner.update(|s| s.inbox.push(if all { prompts::opened_for_user(text, app) } else { prompts::opened_as_they_spoke(app, said) }));
+            let h = head.as_ref().expect("matched");
+            // Several things, all of them started: the agent has its own, and hears of this one.
+            if !all && crate::headstart::same_words(said, text) {
+                inner.update(|s| s.inbox.extend(h.apps().iter().map(|(app, part)| prompts::opened_for_user(part, app))));
+                if asked {
+                    to_agent_or_rest(inner, text, prompts::thats_all(text), was, also);
+                }
+                return;
+            }
+            inner.update(|s| {
+                if all {
+                    s.inbox.push(prompts::opened_for_user(text, app));
+                } else {
+                    s.inbox.extend(h.apps().iter().map(|(app, part)| prompts::opened_as_they_spoke(app, part)));
+                }
+            });
             if all {
                 return;
             }
+            if let Some(done) = &h.done {
+                to_agent_as(inner, text, &prompts::whole_request(text, done), was, also);
+                return;
+            }
+        }
+        // This part didn't start, but the ones before it did.
+        Some((Started::Failed, _)) if head.as_ref().is_some_and(|h| h.done.is_some() || !h.opened.is_empty()) => {
+            let h = head.as_ref().expect("matched");
+            inner.update(|s| s.inbox.extend(h.opened.iter().map(|(app, part)| prompts::opened_as_they_spoke(app, part))));
+            let message = h.done.as_ref().map_or_else(|| text.to_string(), |done| prompts::whole_request(text, done));
+            to_agent_as(inner, text, &message, was, also);
+            return;
         }
         _ => {}
     }
@@ -165,8 +246,45 @@ fn message(inner: &Arc<Inner>, text: &str, learned: Option<(String, String)>) {
     to_agent(inner, text, was, also);
 }
 
-/// The installed app a plain "open …" names, if any.
+/// `message` for `text`: with the agent's next result if it's on something, else now.
+/// Not once they've stopped it: nothing here is new to it.
+fn to_agent_or_rest(inner: &Arc<Inner>, text: &str, message: String, was: Phase, also: Option<String>) {
+    if inner.read(crate::state::State::is_paused) {
+        return;
+    }
+    let waits = inner.update(|s| {
+        let busy = s.phase.is_busy();
+        if busy {
+            let (mut all, mut words) = (with_also(message.clone(), &also), text.to_string());
+            if let Some(old) = s.rest.take() {
+                all = format!("{}\n\n{all}", old.message);
+                if !old.said.is_empty() {
+                    words = format!("{}\n\n{words}", old.said);
+                }
+            }
+            s.rest = Some(crate::state::Rest { said: words, message: all, had: None, opens: None, older: None });
+        }
+        busy
+    });
+    if !waits {
+        to_agent_as(inner, text, &message, was, also);
+    }
+}
+
+/// What a plain "open …" or "go to …" names that Glide can open itself: an installed app, or a
+/// web address said as one ("chess.com").
 pub(crate) fn app_to_open(inner: &Inner, text: &str) -> Option<String> {
+    installed_app(inner, text).or_else(|| {
+        // "Go to GitHub" with that name on screen (a tab, a channel) or an app called that: not the site.
+        let taken = |name: &str| {
+            let is = |w: &String| w.trim().eq_ignore_ascii_case(name);
+            glide_core::open_app::go_request(text).is_some() && (inner.read(|s| s.screen_words.iter().any(is)) || inner.desktop.app_names().iter().any(is))
+        };
+        glide_core::open_app::site(text).filter(|_| !glide_core::open_app::site_by_name(text).is_some_and(taken))
+    })
+}
+
+fn installed_app(inner: &Inner, text: &str) -> Option<String> {
     let phrase = match glide_core::open_app::open_request(text) {
         Some(p) => p,
         // "Go to Notes" is the app, unless something on screen has that name (a "Notes" tab).
@@ -266,7 +384,7 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         // Only once it goes: a head start that's refused leaves the request's own alone.
         s.to_the_end = to_the_end.then_some(prompts::TO_THE_END_TURNS);
         // What the user asked, for an expert: as they said it, once (a head start's part is in the whole).
-        if head.is_none() {
+        if head.is_none() && !said.is_empty() && s.requests.last().is_none_or(|last| last != said) {
             s.requests.push(said.to_string());
             let old = s.requests.len().saturating_sub(REQUESTS_KEPT);
             s.requests.drain(..old);
@@ -281,14 +399,19 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         }
         Phase::Paused { .. } => {
             s.gate.reset();
+            s.ahead.unheard = false;
             s.phase = Phase::Thinking;
             let notes = std::mem::take(&mut s.inbox);
             Outgoing::AfterPause(with_also(with_notes(notes, text), &also))
         }
         _ => {
             s.gate.reset();
+            s.ahead.unheard = false;
             s.phase = Phase::Thinking;
             let mut notes = std::mem::take(&mut s.inbox);
+            if let Some(id) = head {
+                s.ahead.notes = Some((id, notes.clone()));
+            }
             notes.extend(front.as_ref().map(|(app, window)| prompts::in_front(app, window.as_deref())));
             Outgoing::Request(with_also(with_notes(notes, text), &also))
         }
@@ -309,11 +432,11 @@ fn to_agent_guarded(inner: &Arc<Inner>, said: &str, text: &str, was: Phase, also
         }
         // The screen goes with it, so the model can act on what's there without looking first
         // (a step, ~1.4 s; reading it takes tens of ms).
-        Outgoing::Request(message) => send_with_screen(inner, session, pick, move |screen| match screen {
+        Outgoing::Request(message) => send_with_screen(inner, session, pick, head, move |screen| match screen {
             Some(screen) => prompts::request_seen(&message, &screen),
             None => message,
         }),
-        Outgoing::AfterPause(text) => send_with_screen(inner, session, pick, move |screen| match screen {
+        Outgoing::AfterPause(text) => send_with_screen(inner, session, pick, head, move |screen| match screen {
             Some(screen) => prompts::after_pause_seen(&text, &screen),
             None => format!("{text}\n\n(You were paused; the screen may have changed. Observe before acting.)"),
         }),
@@ -333,7 +456,8 @@ pub(crate) fn send_rest(inner: &Arc<Inner>) -> bool {
 /// The session the agent had the first part of a request in is gone: the next one gets the
 /// request as the user said it.
 pub(crate) fn send_rest_afresh(inner: &Arc<Inner>) {
-    if let Some(rest) = inner.update(|s| if s.is_paused() { None } else { s.rest.take() }) {
+    // Only a part of what they're still saying: the whole of it is on its way.
+    if let Some(rest) = inner.update(|s| if s.is_paused() { None } else { s.rest.take() }).filter(|r| !r.said.is_empty()) {
         to_agent(inner, &rest.said, Phase::Idle, None);
     }
 }
@@ -401,6 +525,7 @@ fn send_with_screen(
     inner: &Arc<Inner>,
     session: Arc<dyn glide_provider::Session>,
     pick: Option<(glide_core::Pick, bool)>,
+    head: Option<u64>,
     message: impl FnOnce(Option<String>) -> String + Send + 'static,
 ) {
     let reader = inner.clone();
@@ -416,6 +541,10 @@ fn send_with_screen(
         });
         let text = message(screen_within(&reader, SCREEN_BUDGET, pick.map(|(p, _)| p)));
         let picture = picture.and_then(|rx| rx.recv().ok().flatten());
+        // Thought ahead on a turn that was dropped while this waited here.
+        if head.is_some_and(|id| !reader.update(|s| crate::headstart::leaves(s, id))) {
+            return;
+        }
         send_picked(&session_for_user(&reader, session), text, pick, picture);
     });
 }
@@ -439,7 +568,8 @@ fn start_turn(inner: &Inner, queued_for: Arc<dyn glide_provider::Session>, user:
     let session = inner.session().unwrap_or(queued_for);
     inner.update(|s| {
         if user {
-            s.quiet_turn = !s.turn_on;
+            // One that's stopping doesn't count: its end goes by before this one's.
+            s.quiet_turn = !s.turn_on || s.stopping;
         }
         s.turn_on = true;
     });
@@ -530,7 +660,7 @@ pub fn resume(inner: &Arc<Inner>) {
                 }
                 (s.to_the_end.is_some() && !rest.as_ref().is_some_and(|r| r.message.contains(prompts::TO_THE_END)), rest, std::mem::take(&mut s.inbox))
             });
-            send_with_screen(inner, session, None, move |screen| {
+            send_with_screen(inner, session, None, None, move |screen| {
                 let resume = with_notes(notes, &screen.map_or_else(|| prompts::RESUME.to_string(), |screen| prompts::resume_seen(&screen)));
                 let resume = match rest {
                     Some(rest) => format!("{resume}\n\n{}", rest.message),
@@ -661,7 +791,7 @@ mod tests {
     fn a_request_carries_the_picks_elements_and_picture() {
         let inner = inner(0);
         let session = Arc::new(Sent::default());
-        send_with_screen(&inner, session.clone(), Some((AREA, false)), |screen| prompts::request_seen("what's this?", &screen.unwrap()));
+        send_with_screen(&inner, session.clone(), Some((AREA, false)), None, |screen| prompts::request_seen("what's this?", &screen.unwrap()));
         let sent = sent_after(&inner, &session);
         let (text, picture) = &sent[0];
         assert!(text.contains("Picked elements: [1]\n"), "{text}");
@@ -674,7 +804,7 @@ mod tests {
     fn a_message_without_a_pick_goes_as_it_was() {
         let inner = inner(0);
         let session = Arc::new(Sent::default());
-        send_with_screen(&inner, session.clone(), None, |screen| prompts::request_seen("open mail", &screen.unwrap()));
+        send_with_screen(&inner, session.clone(), None, None, |screen| prompts::request_seen("open mail", &screen.unwrap()));
         let (text, picture) = &sent_after(&inner, &session)[0];
         assert!(!text.contains("Picked"), "{text}");
         assert_eq!(picture, &None);

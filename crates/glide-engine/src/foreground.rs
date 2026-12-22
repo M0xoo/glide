@@ -54,7 +54,10 @@ pub fn restart(inner: &Arc<Inner>) {
 pub(crate) fn end_session(inner: &Arc<Inner>) {
     let old = inner.foreground.lock().unwrap_or_else(|p| p.into_inner()).take();
     // Its end won't come any more, and the next session never saw what this one was given.
-    inner.update(|s| (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None));
+    inner.update(|s| {
+        crate::headstart::session_gone(s);
+        (s.stopping, s.turn_on, s.rest, s.head) = (false, false, None, None);
+    });
     if let Some(old) = old {
         old.session.kill();
         crate::background::drop_experts(inner);
@@ -223,9 +226,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
             inner.update(|s| {
                 (s.stopping, s.turn_on) = (false, false);
                 // The first part went to the session that's gone: the next gets the whole.
-                if crate::headstart::under_way(s) {
-                    s.head = None;
-                }
+                crate::headstart::session_gone(s);
                 // Stopped, and now idle: there's no "continue" to wait for, and the user's stop
                 // still holds. The rest of what they said doesn't start a new session on its own.
                 if s.is_paused() && s.rest.take().is_some() {
@@ -244,6 +245,7 @@ pub(crate) fn apply(inner: &Arc<Inner>, ev: AgentEvent) {
 fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
     crate::tools::clear_early(inner);
     crate::tools::clear_looks(inner);
+    crate::headstart::recheck(inner);
     let rest = inner.update(|s| {
         s.narration.clear();
         s.last_reply = None;
@@ -251,6 +253,7 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
         // Words the user said mid-task that arrived as the turn ended are what the agent's
         // next turn starts from: whatever it plans then has heard them.
         s.gate.reset();
+        s.ahead.unheard = false;
         // Waiting for an expert isn't the end: "finish it" still holds for the turn its answer starts.
         if !ok || s.experts.is_empty() {
             s.to_the_end = None;
@@ -266,7 +269,12 @@ fn turn_end(inner: &Arc<Inner>, ok: bool, interrupted: bool, text: String) {
             s.feed.push(FeedKind::Error, text);
         } else if ok && !interrupted && quiet && !s.is_paused() && !text.trim().is_empty() && !glide_provider::is_waiting(&text) {
             // An answer written as plain text, never shown: it is now.
-            s.show_reply(&text);
+            // Written ahead of the end of what they say: shown then, if that was all of it.
+            if crate::headstart::held(s) {
+                s.ahead.reply = Some(text);
+            } else {
+                s.show_reply(&text);
+            }
         }
         if !s.is_paused() && !matches!(s.phase, Phase::Offline { .. }) {
             s.phase = Phase::Idle;

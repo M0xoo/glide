@@ -4,6 +4,7 @@ pub mod calculator;
 pub mod composer;
 pub mod finder;
 pub mod game;
+pub mod page;
 pub mod safari;
 pub mod textedit;
 pub mod webmail;

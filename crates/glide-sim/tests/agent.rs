@@ -504,7 +504,10 @@ fn spoken_until(case: &str, desk: SimDesktop, busy: Option<&str>, words: &str, f
     let up = std::sync::Mutex::new(None);
     let (mut phase, mut done) = (Phase::Idle, 0);
     std::thread::scope(|sc| {
-        let talk = sc.spawn(|| speaker.say(words));
+        let talk = sc.spawn(|| match words.strip_prefix("heard/") {
+            Some(_) => speaker.replay(include_str!("heard/room.jsonl"), &[(2_300, 3_500), (5_800, 6_500), (8_900, 60_000)]),
+            None => speaker.say(words),
+        });
         if let Some(first) = first {
             while started.elapsed() < TASK_MAX {
                 if first(&run) {
@@ -574,6 +577,68 @@ fn spoken_go_to_a_site_then_read() {
     spoken("say-gmail", SimDesktop::default(), words, Some("Google Chrome"), |r| {
         let (reply, open) = (r.reply(), r.desk.state_of("Google Chrome").unwrap_or_default());
         (reply.contains("12:45") && open.contains("Lunch"), json!({ "reply": reply, "open": open }))
+    });
+}
+
+/// Each thing is done as it's said, not only the first: the third is up before the talking ends.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_one_thing_after_another() {
+    let words = "Open Calculator and then make a new folder called Trips in my Documents folder and then open TextEdit and write packing list for Lisbon and then tell me when it is done";
+    let up = |r: &Run| r.desk.state_of("TextEdit").is_some() && r.desk.files().is_folder("~/Documents/Trips");
+    spoken_until("say-chain", SimDesktop::default(), None, words, Some(&up), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase();
+        let ok = r.desk.files().is_folder("~/Documents/Trips") && t.matches("packing list for lisbon").count() == 1;
+        (ok, json!({ "text": t }))
+    });
+}
+
+/// The same, as the real recognizers heard it in a room: words that change after they were acted
+/// on, two recognizers that disagree ("go to" came out "Delta" in the quicker one), pauses, an "uh".
+/// "Open Chrome and go to chess.com. Then make a new folder called Trips, uh, and then open
+/// TextEdit and write hello."
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_in_a_room() {
+    let made = |r: &Run| r.desk.files().has_folder("Trips");
+    spoken_until("say-room", SimDesktop::default(), None, "heard/room", Some(&made), |r| {
+        let t = r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase();
+        let ok = made(r) && t.matches("hello").count() == 1 && r.desk.state_of("Google Chrome").as_deref() == Some("chess.com");
+        (ok, json!({ "text": t, "chrome": r.desk.state_of("Google Chrome") }))
+    });
+}
+
+/// Typing and clicking start as they're said too: the note is written before the talking ends.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_typing_and_clicking() {
+    let words = "Open TextEdit and write buy oat milk and then open Calculator and click on seven and then click on plus and then click on five and then click on equals";
+    let written = |r: &Run| r.desk.state_of("TextEdit").is_some_and(|t| t.to_lowercase().contains("buy oat milk"));
+    spoken_until("say-type-click", SimDesktop::default(), None, words, Some(&written), |r| {
+        let (note, sum) = (r.desk.state_of("TextEdit").unwrap_or_default().to_lowercase(), r.desk.state_of("Calculator").unwrap_or_default());
+        (note.matches("buy oat milk").count() == 1 && !note.contains("calculator") && sum.contains("12"), json!({ "note": note, "sum": sum }))
+    });
+}
+
+/// Nothing in it can start before its end: the agent thinks in the pause that ends the turn.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_one_thing_to_do() {
+    let made = |r: &Run| r.desk.files().is_folder("~/Documents/Invoices 2026");
+    spoken_until("say-do-only", SimDesktop::default(), None, "Make a new folder called Invoices 2026 in my Documents folder", Some(&made), |r| {
+        let made = r.desk.files().is_folder("~/Documents/Invoices 2026");
+        (made, json!({ "made": made }))
+    });
+}
+
+/// A pause after words that sound finished, and then more: nothing is done on the first half.
+#[test]
+#[ignore = "uses the real agent (your Claude subscription)"]
+fn spoken_a_pause_that_was_not_the_end() {
+    spoken("say-went-on", SimDesktop::default(), "Make a new folder called Trips … in my Documents folder please", None, |r| {
+        let files = r.desk.files();
+        let (right, wrong) = (files.is_folder("~/Documents/Trips"), files.is_folder("~/Desktop/Trips"));
+        (right && !wrong, json!({ "right": right, "wrong": wrong }))
     });
 }
 

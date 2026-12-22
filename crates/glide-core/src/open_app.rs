@@ -16,6 +16,60 @@ pub fn go_request(text: &str) -> Option<String> {
     request(text, GO)
 }
 
+/// The address in a message that only asks to go to it: "go to chess.com", "open gmail dot com".
+/// Not a file ("open notes.md"): only the endings people say for sites. Nor "go back to chess.com",
+/// "switch to gmail.com": that's a page they have open.
+pub fn site(text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase().replace(" dot ", ".");
+    let mut words: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric())).filter(|w| !w.is_empty()).collect();
+    while words.last().is_some_and(|w| TAIL.contains(w)) {
+        words.pop();
+    }
+    if words.last() == Some(&"also") {
+        words.pop();
+    }
+    let last = words.pop()?;
+    let known = SITES.iter().find(|(name, _)| *name == last).map(|(_, at)| *at);
+    let address = known.or(Some(last).filter(|w| is_site(w)))?;
+    if known.is_some() && words.last() == Some(&"my") {
+        words.pop();
+    }
+    let from = words.iter().position(|w| !LEAD.contains(w))?;
+    let verb = words[from..].join(" ");
+    ["open", "open up", "go to", "go over to", "visit", "bring up", "show me"].contains(&verb.as_str()).then(|| address.to_string())
+}
+
+/// The site `text` goes to by its name ("gmail" in "go to my Gmail"), not by an address.
+pub fn site_by_name(text: &str) -> Option<&'static str> {
+    let to = site(text)?;
+    let text = text.to_lowercase();
+    SITES.iter().find(|(name, at)| *at == to && text.split(|c: char| !(c.is_alphanumeric() || c == '.')).any(|w| w.trim_end_matches('.') == *name)).map(|(name, _)| *name)
+}
+
+/// Sites people go to by name. An installed app of that name comes first (the caller checks).
+const SITES: &[(&str, &str)] = &[
+    ("gmail", "mail.google.com"),
+    ("x", "x.com"),
+    ("twitter", "x.com"),
+    ("facebook", "facebook.com"),
+    ("instagram", "instagram.com"),
+    ("linkedin", "linkedin.com"),
+    ("youtube", "youtube.com"),
+    ("reddit", "reddit.com"),
+    ("github", "github.com"),
+    ("chatgpt", "chatgpt.com"),
+    ("wikipedia", "wikipedia.org"),
+    ("netflix", "netflix.com"),
+];
+
+/// "chess.com", "docs.google.com".
+pub fn is_site(name: &str) -> bool {
+    // None that another begins with ("chess.co", "web.de"): the recognizer spells "chess.com" out.
+    const ENDINGS: &[&str] = &["com", "org", "net", "io", "dev", "ai", "tv", "edu", "gov", "uk", "eu", "fr", "es", "it", "ma"];
+    let parts: Vec<&str> = name.split('.').collect();
+    parts.len() > 1 && parts.last().is_some_and(|e| ENDINGS.contains(e)) && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
 fn request(text: &str, verbs: &[&str]) -> Option<String> {
     let lower = text.trim().to_lowercase();
     let words: Vec<&str> =
@@ -102,7 +156,7 @@ fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-const LEAD: &[&str] = &["hey", "ok", "okay", "please", "can", "could", "would", "will", "you", "just", "glide", "now", "so", "and"];
+const LEAD: &[&str] = &["then", "hey", "ok", "okay", "please", "can", "could", "would", "will", "you", "just", "glide", "now", "so", "and"];
 const VERBS: &[&str] = &["open up", "open", "launch", "start up", "start", "fire up", "bring up", "switch to", "go to the app", "show me"];
 const GO: &[&str] = &["go back to", "go to", "go over to", "switch back to", "back to", "jump to"];
 const ARTICLES: &[&str] = &["the", "my", "a", "app", "application"];
@@ -127,6 +181,24 @@ mod tests {
 
     fn open(text: &str) -> Option<String> {
         resolve(&open_request(text)?, &apps(), &[("the box".into(), "cmux".into(), true)])
+    }
+
+    #[test]
+    fn a_web_address_said_as_one_is_a_site() {
+        for (said, to) in [("Go to chess.com.", "chess.com"), ("okay, go to gmail dot com", "gmail.com"), ("open docs.google.com please", "docs.google.com"), ("visit chess.com", "chess.com"), ("go to my Gmail also", "mail.google.com"), ("Open X", "x.com"), ("then go to Facebook.", "facebook.com"), ("show me YouTube", "youtube.com")] {
+            assert_eq!(site(said).as_deref(), Some(to), "{said}");
+        }
+        for not in ["open notes.md", "open Chrome and go to chess.com", "go to chess", "chess.com", "go to my email on gmail.com", "open a tab with chess.com", "open main.rs", "close chess.com", "go back to Gmail", "open the YouTube tab", "search for X", "open the X", "check my Gmail"] {
+            assert_eq!(site(not), None, "{not}");
+        }
+    }
+
+    /// It's open already: a new tab isn't going back to it (a game under way, a draft).
+    #[test]
+    fn going_back_to_a_site_is_not_opening_it_again() {
+        for text in ["go back to chess.com", "switch back to gmail.com", "switch to gmail.com"] {
+            assert_eq!(site(text), None, "{text}");
+        }
     }
 
     #[test]

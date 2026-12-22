@@ -4,6 +4,8 @@
 //! This is only the decisions, as a state machine without clocks, threads or processes:
 //! [`Relay`] takes what happened and answers with what to do ([`Do`]). `claude.rs` runs it.
 //!
+//! - While the user talks, the words are Claude's too, as it shows them ([`Relay::shows`]): it hears
+//!   what Apple doesn't ("chess.com", where Apple had "che.com"), about as soon.
 //! - Claude's mic opens at the first sound and closes when the turn ends, or when the sound
 //!   turns out to have no words in it. A quiet room is never sent anywhere.
 //! - A turn's final words wait for Claude's, a moment at most. If they don't come, or don't
@@ -48,6 +50,9 @@ const STILL_MS: u64 = 600;
 const BOOT_MS: u64 = 20_000;
 /// The first recording has to show up on screen within this long.
 const PROBE_MS: u64 = 2_500;
+
+/// Claude's words this many behind Apple's: it isn't keeping up.
+const STALLED: usize = 5;
 
 /// Claude Code's key to start a recording, and to end it and send.
 pub const TAP: &str = " ";
@@ -98,6 +103,14 @@ struct Turn {
     settled: String,
     guess: String,
     any_words: bool,
+    /// Claude's words so far, as it shows them, and whether it's still recording.
+    claude: String,
+    claude_hears: bool,
+    /// They were used as the words so far (and the quicker ear's are gone).
+    used: bool,
+    /// What went out last as the words so far, and how loud they were.
+    shown: String,
+    loudness: Option<crate::Loudness>,
     ask: Ask,
     /// Claude's recording ended `.0` words into it: more than that said, and it's missing some.
     asked_at: Option<(usize, u64)>,
@@ -118,6 +131,30 @@ enum Ask {
 impl Turn {
     fn text(&self) -> String {
         [self.settled.trim(), self.guess.trim()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The words so far: Claude's, unless it hears something else than the user (a video), and
+    /// Apple's for what it doesn't have.
+    fn so_far(&self) -> String {
+        let apple = self.text();
+        if !hears_the_same(&apple, &self.claude, self.used) {
+            return apple;
+        }
+        let mut said = from_the_start(&apple, &self.claude);
+        // It ends a sentence after every few words, and takes it back when they go on: a pause
+        // after a full stop is a short one.
+        if !apple.ends_with(['.', '!', '?']) {
+            said.truncate(said.trim_end_matches(['.', '!', '?']).len());
+        }
+        let (rest, sure) = after(&said, &apple);
+        // Stuck, or its recording ended and they said more.
+        // A misheard last word ("Gmail", "Gemma") is only counted; "5+90" is three words to Apple.
+        let sum = said.split_whitespace().last().is_some_and(|w| w.chars().any(|c| c.is_ascii_digit()));
+        let sure = sure || words(&apple) >= words(&said) + if sum { 3 } else { 1 };
+        if rest.len() >= STALLED || !self.claude_hears && sure && !rest.is_empty() {
+            said = format!("{said} {}", rest.join(" "));
+        }
+        said
     }
 }
 
@@ -208,9 +245,12 @@ impl Relay {
                     self.last_loud = now;
                 }
             }
+            // Rougher still than Apple's other words: nothing to add once Claude's are there.
+            VoiceEvent::Early { u, .. } if self.turn(u).is_some_and(|t| t.held && hears_the_same(&t.text(), &t.claude, t.used)) => {}
             VoiceEvent::Partial { u, ref text, loudness } => match self.turn(u) {
                 Some(t) => {
                     t.guess = text.clone();
+                    t.loudness = loudness.or(t.loudness);
                     t.any_words |= words(text) > 0;
                     if !t.held {
                         self.emit(ev);
@@ -269,6 +309,23 @@ impl Relay {
                 self.emit(ev);
             }
             other => self.emit(other),
+        }
+        self.time(now)
+    }
+
+    /// What's in Claude Code's prompt now: while it records, the words so far.
+    pub fn shows(&mut self, text: &str, now: u64) -> Vec<Do> {
+        // Not recording, it shows something said before.
+        if matches!(self.rec, Rec::Recording { on: true, .. }) && !text.is_empty() {
+            if let Some(t) = self.live.as_mut().filter(|t| t.held) {
+                t.claude = text.to_string();
+                t.claude_hears = true;
+                let loudness = t.loudness;
+                self.end_quicker();
+                if self.live.as_ref().is_some_and(|t| t.any_words && t.so_far() != t.shown) {
+                    self.show(loudness);
+                }
+            }
         }
         self.time(now)
     }
@@ -534,9 +591,21 @@ impl Relay {
 
     /// The held live turn's words so far, as one guess.
     fn show(&mut self, loudness: Option<crate::Loudness>) {
-        if let Some((u, text)) = self.live.as_ref().map(|t| (t.u, t.text())) {
-            self.emit(VoiceEvent::Partial { u, text, loudness });
-        }
+        self.end_quicker();
+        let recording = matches!(self.rec, Rec::Recording { .. });
+        let Some(t) = &mut self.live else { return };
+        t.claude_hears &= recording;
+        t.shown = t.so_far();
+        let (u, text) = (t.u, t.shown.clone());
+        self.emit(VoiceEvent::Partial { u, text, loudness });
+    }
+
+    /// The quicker ear's words were for until Claude's came.
+    fn end_quicker(&mut self) {
+        let Some(t) = self.live.as_mut().filter(|t| !t.used && hears_the_same(&t.text(), &t.claude, false)) else { return };
+        t.used = true;
+        let u = t.u;
+        self.emit(VoiceEvent::Early { u, text: String::new() });
     }
 
     fn is_live(&self, u: u64) -> bool {
@@ -581,6 +650,151 @@ pub(crate) fn same_sentence(apple: &str, claude: &str) -> bool {
     }
     let room = (a.len() * 35 / 100).max(2);
     a.len().abs_diff(c.len()) <= room && in_common(&a, &c) * 3 >= a.len().min(c.len())
+}
+
+fn bare(w: &str) -> String {
+    w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Letters only: "chess dot com" and "chess.com", "base camp" and "Basecamp" are the same.
+fn letters(words: &[&str]) -> Vec<char> {
+    words.iter().filter(|w| !is_dot(w)).flat_map(|w| bare(w).chars().collect::<Vec<_>>()).collect()
+}
+
+fn is_dot(w: &str) -> bool {
+    w.eq_ignore_ascii_case("dot")
+}
+
+/// How `said` best reads as the start of `other` (or, with `anywhere`, any stretch of it): the
+/// letters that differ, and where in `other` it ends.
+fn fit(said: &[char], other: &[char], anywhere: bool) -> (usize, usize) {
+    let mut row: Vec<usize> = (0..=other.len()).map(|j| if anywhere { 0 } else { j }).collect();
+    for (i, x) in said.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in other.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (diagonal + usize::from(x != y)).min(above + 1).min(row[j] + 1);
+            diagonal = above;
+        }
+    }
+    row.into_iter().enumerate().map(|(j, d)| (d, j)).min_by_key(|&(d, j)| (d, std::cmp::Reverse(j))).unwrap_or((said.len(), 0))
+}
+
+/// While they talk: Claude hears the user, as far as anyone can tell yet. Not when it has much more
+/// than Apple (what the Mac plays; Apple's has that taken out), nor when hardly anything is the
+/// same. `so_far`: its words were already used in this turn, so being a little ahead is fine.
+fn hears_the_same(apple: &str, claude: &str, so_far: bool) -> bool {
+    /// The first words tell.
+    const TELL: usize = 60;
+    /// How far ahead of Apple's words Claude's get.
+    const AHEAD: usize = 8;
+    let norm = |t: &str| t.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect::<Vec<_>>();
+    let (mut a, mut c) = (norm(apple), norm(claude));
+    if a.is_empty() || c.is_empty() {
+        return false;
+    }
+    let (more, room) = (c.len().saturating_sub(a.len()), (a.len() * 35 / 100).max(3));
+    if more > room.max(AHEAD) || a.iter().take(3).any(|w| NOT.contains(&w.as_str())) && !with_a_not(&a, &c) {
+        return false;
+    }
+    a.truncate(TELL);
+    c.truncate(TELL);
+    let chars = |w: &[String]| w.concat().chars().collect::<Vec<char>>();
+    // All Apple has is how Claude's begins (less a word or two it missed).
+    let begins = |claude: &[char]| {
+        (0..a.len().min(3)).any(|k| {
+            let apple = chars(&a[k..]);
+            apple.len() >= 3 && fit(&apple, claude, false).0 * 3 <= apple.len()
+        })
+    };
+    // A name alone, and Apple has a whole sentence ("Can you close Slack"): not until it's clear where in it.
+    if c.len() == 1 && a.len() >= 4 && from_the_start(&a.join(" "), &c[0]) == c[0] && !begins(&chars(&c)) {
+        return false;
+    }
+    if more > room {
+        if begins(&chars(&c)) || so_far && a.len() <= 2 {
+            return true;
+        }
+        if !so_far {
+            return false;
+        }
+    }
+    match a.len().min(c.len()) {
+        // Small words ("go to", "and") are in anyone's: with only those the same, most must be.
+        few @ 4.. => {
+            let long = |w: &[String]| w.iter().filter(|w| w.chars().count() > 4).cloned().collect::<Vec<_>>();
+            let same = in_common(&a, &c);
+            same * 4 >= few && (same * 2 > few || so_far && same * 2 == few || in_common(&long(&a), &long(&c)) > 0 || begins(&chars(&c)))
+        }
+        // Two words of Apple's tell nothing yet; with more, most of the letters are the same.
+        _ if a.len() <= 2 => true,
+        _ => {
+            let (apple, claude) = (chars(&a), chars(&c));
+            if begins(&claude) {
+                return true;
+            }
+            let (short, long) = if claude.len() <= apple.len() { (claude, apple) } else { (apple, claude) };
+            fit(&short, &long, true).0 * 3 <= short.len()
+        }
+    }
+}
+
+const NOT: &[&str] = &["dont", "not", "never"];
+
+/// Apple heard a "don't" as they began: Claude has it too, or missed the words up to it and goes on
+/// as Apple does (they're put back). Else Apple's words stand: without it, they'd say the opposite.
+fn with_a_not(a: &[String], c: &[String]) -> bool {
+    let not = |w: &String| NOT.contains(&w.as_str());
+    let (apple, claude) = (a.join(" "), c.join(" "));
+    c.iter().any(not) || from_the_start(&apple, &claude).split_whitespace().any(|w| NOT.contains(&w))
+}
+
+/// Claude's words so far, with the first one or two back when its mic opened just after them:
+/// Apple has those, and then Claude's first ("Open che.com" / "chess.com", "Don't go to" / "Goto").
+fn from_the_start(apple: &str, claude: &str) -> String {
+    let a: Vec<&str> = apple.split_whitespace().collect();
+    let c: Vec<&str> = claude.split_whitespace().filter(|w| !bare(w).is_empty()).collect();
+    if c.is_empty() {
+        return claude.to_string();
+    }
+    let begins = letters(&c[..c.len().min(3)]);
+    let alike = |x: &str, y: &str| x == y || x.len() >= 4 && y.len() >= 4 && x.chars().zip(y.chars()).take_while(|(x, y)| x == y).count() >= 3;
+    let missing = (0..=2usize)
+        .filter(|&k| k < a.len() && (k < 2 || c.len() > 1 || begins.len() >= 4 || bare(a[k]) == bare(c[0])))
+        .map(|k| (fit(&begins, &letters(&a[k..]), false).0, k))
+        .min()
+        .filter(|(d, _)| d * 3 <= begins.len())
+        .map(|(_, k)| k)
+        // The rest differs, but the word itself is there.
+        .or_else(|| (0..=1).find(|&k| a.get(k).is_some_and(|x| alike(&bare(x), &bare(c[0])))))
+        // It missed more than that: only when Apple has the very same.
+        .or_else(|| (3..a.len().min(12)).find(|&k| fit(&begins, &letters(&a[k..]), false).0 == 0));
+    match missing {
+        Some(k @ 1..) => format!("{} {claude}", a[..k].join(" ")),
+        _ => claude.to_string(),
+    }
+}
+
+/// What Apple has after the words in `said`: by their letters, as the two split words differently.
+/// And whether that's sure: `said`'s last word is right before it.
+fn after<'a>(said: &str, apple: &'a str) -> (Vec<&'a str>, bool) {
+    // A long dictation: its last words are enough to find the place.
+    const WORDS: usize = 40;
+    let (s, a): (Vec<&str>, Vec<&str>) = (said.split_whitespace().collect(), apple.split_whitespace().collect());
+    let skip = s.len().min(a.len()).saturating_sub(WORDS);
+    let (s, a) = (&s[skip.min(s.len())..], &a[skip..]);
+    let all = letters(a);
+    let (_, end) = fit(&letters(s), &all, skip > 0);
+    let sure = s.last().is_some_and(|w| all[..end].ends_with(&letters(&[*w])));
+    let mut at = 0;
+    let from = a.iter().position(|w| {
+        let n = letters(&[*w]).len();
+        at += n;
+        // A word mostly taken by `said` is part of it.
+        n > 0 && at > end && (at - end) * 2 > n
+    });
+    (from.map_or(Vec::new(), |k| a[k..].to_vec()), sure)
 }
 
 /// Claude's words, with the first word back if its mic opened just after it: Apple's second and

@@ -9,6 +9,8 @@ A MOVE ("go") is harmless and the person's whole sentence still follows, so star
    "Open Calculator" → "Open Calculator"
    "Okay go to Airbnb" → "go to Airbnb"
    "Open TextEdit and write" → "Open TextEdit"
+   "go to X and check my" → "go to X" (X is a site, a whole name)
+   "Open Gmail also" → "Open Gmail"
    But a name that may well go on is not complete yet, wait for the next word or for them to go quiet: "Open Google" (Chrome? Docs?), "go to chess" (chess.com?), "open Visual Studio" (Code?), "open the settings" (of what?). After "the", a name alone is usually still missing its noun: "go to the Downloads" (folder), "switch to the Slack" (tab, window, app?).
 A THING TO DO ("do": click, close, make, move, save, add, play, pause, read, search, show, type, delete…) is different. However complete it sounds, and even if they went quiet, it WAITS until a SECOND action has begun: its verb is heard (it can be unfinished), or the "then" that announces it. "and" alone announces nothing (a name or a list may go on): {"start": null, "as": "do"}. Examples:
    "Search for flights to Lisbon and sort" → "Search for flights to Lisbon", next "sort"

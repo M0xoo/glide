@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 serde_json = { workspace = true }
 libc = "0.2"
+# What Claude Code draws, read as a terminal shows it: its words while the user talks.
+vt100 = "0.18"
 # Codex's live voice is a WebRTC call.
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 

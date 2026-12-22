@@ -370,3 +370,65 @@ fn claude_codes_dictation_has_the_last_word() {
     }
     assert!(wers[0] <= wers[1], "Claude Code's dictation heard worse than Apple's: {wers:?}");
 }
+
+/// Claude Code's dictation as Glide sees it: a prompt that shows the words while they're said (at
+/// `ms` after its mic opens), and hands them over when it's told to.
+const STAND_IN: &str = r#"#!/usr/bin/python3
+import json, os, re, select, sys, time, tty
+WORDS = json.load(open(os.environ["GLIDE_STAND_IN_WORDS"]))
+hook = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+fifo = re.search(r"cat > '([^']+)'", hook)[1]
+tty.setraw(0)
+draw = lambda s: (sys.stdout.write(s), sys.stdout.flush())
+prompt = lambda s: draw("\x1b[47;3H\x1b[K\x1b[38;5;248m" + s + "\x1b[m")
+line = "\u2500" * 240
+draw("\x1b[2J\x1b[46;1H" + line + "\r\x1b[B\x1b[m\u276f\xa0\x1b[2mTry this\x1b[m\r\x1b[B" + line)
+since, shown = None, 0
+while True:
+    if select.select([0], [], [], 0.02)[0]:
+        k = os.read(0, 64).decode()
+        if k == " " and since is None:
+            since, shown = time.time(), 0
+            draw("\x1b[45;220HREC"); prompt("")
+        elif k == " " and shown:
+            open(fifo, "w").write(json.dumps({"prompt": WORDS[shown - 1][1]}))
+            since = None; draw("\x1b[45;220H   \x1b[8;1Hoperation blocked"); prompt("")
+        elif k in ("\x1b", "\x15"):
+            since = None; draw("\x1b[45;220H   "); prompt("")
+    while since and shown < len(WORDS) and (time.time() - since) * 1000 >= WORDS[shown][0]:
+        prompt(WORDS[shown][1]); shown += 1
+"#;
+
+/// Apple hears one thing, Claude another: what starts while they talk is what Claude hears.
+#[test]
+#[ignore = "runs the real Glide.app on this Mac: scripts/e2e.sh"]
+fn what_starts_early_goes_by_claudes_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = glide_e2e::out_dir().join("stand-in");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (bin, words) = (dir.join("claude"), dir.join("words.json"));
+    std::fs::write(&bin, STAND_IN).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A recording of your own, and what Claude Code drew for it: GLIDE_HEARD_CLIP, GLIDE_HEARD_WORDS.
+    let own = std::env::var("GLIDE_HEARD_CLIP").ok();
+    let clip = own.clone().unwrap_or_else(|| glide_e2e::fixtures::speech("stand-in", "Samantha", "Open chef.com, then start a new game with a friend.").display().to_string());
+    std::fs::write(&words, std::env::var("GLIDE_HEARD_WORDS").map(|f| std::fs::read_to_string(f).unwrap()).unwrap_or_else(|_| {
+        json!([[900, "Open"], [1500, "Open chess.com."], [2100, "Open chess.com. Then"], [2400, "Open chess.com. Then start a"], [2900, "Open chess.com. Then start a new game"], [3600, "Open chess.com, then start a new game with a friend."]]).to_string()
+    })).unwrap();
+    std::env::set_var("GLIDE_STAND_IN_WORDS", &words);
+    let g = GlideApp::launch("stand-in", &[("GLIDE_VOICE_INJECT", format!("{clip}@10.0")), ("GLIDE_VOICE_INJECT_SOLO", "1".into()), ("GLIDE_AGENT_VOICE", bin.display().to_string())]);
+    let done = wait_for(Duration::from_secs(60), || g.voice_events().iter().any(|e| e.kind() == "injected").then_some(()));
+    assert!(done.is_some(), "the recording never finished playing");
+    std::thread::sleep(Duration::from_secs(4));
+    let at = |k: &str| g.voice_events().iter().find(|e| e.kind() == k).map_or(0, |e| e.t());
+    let (start, end) = (at("injecting"), at("injected"));
+    let trace: Vec<serde_json::Value> =
+        std::fs::read_to_string(g.dir().join("trace.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    for e in trace.iter().filter(|e| e["kind"] == "submit" || e["kind"] == "action" || e["kind"] == "voice" && ["partial", "head", "ahead"].contains(&e["event"].as_str().unwrap_or(""))) {
+        println!("{:6} {} {}", e["t"].as_i64().unwrap_or(0) - start as i64, e["event"].as_str().or(e["kind"].as_str()).unwrap_or(""), e["text"].as_str().or(e["what"].as_str()).unwrap_or(""));
+    }
+    let opened: Vec<(i64, String)> = trace.iter().filter(|e| e["kind"] == "action").map(|e| (e["t"].as_i64().unwrap_or(0) - start as i64, e["what"].to_string())).collect();
+    let ok = opened.first().is_some_and(|(t, what)| what.contains("chess.com") && *t < end as i64 - start as i64);
+    record("app: what starts early goes by Claude's words", ok, json!({ "opened": opened, "said_ms": end - start }));
+    assert!(ok || own.is_some(), "said in {} ms, opened {opened:?}", end - start);
+}

@@ -274,7 +274,14 @@ fn to_agent_or_rest(inner: &Arc<Inner>, text: &str, message: String, was: Phase,
 /// What a plain "open …" or "go to …" names that Glide can open itself: an installed app, or a
 /// web address said as one ("chess.com").
 pub(crate) fn app_to_open(inner: &Inner, text: &str) -> Option<String> {
-    installed_app(inner, text).or_else(|| glide_core::open_app::site(text))
+    installed_app(inner, text).or_else(|| {
+        // "Go to GitHub" with that name on screen (a tab, a channel) or an app called that: not the site.
+        let taken = |name: &str| {
+            let is = |w: &String| w.trim().eq_ignore_ascii_case(name);
+            glide_core::open_app::go_request(text).is_some() && (inner.read(|s| s.screen_words.iter().any(is)) || inner.desktop.app_names().iter().any(is))
+        };
+        glide_core::open_app::site(text).filter(|_| !glide_core::open_app::site_by_name(text).is_some_and(taken))
+    })
 }
 
 fn installed_app(inner: &Inner, text: &str) -> Option<String> {

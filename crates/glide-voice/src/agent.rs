@@ -35,6 +35,8 @@ pub(crate) enum Msg {
     /// From Claude Code's session number `.0`: what it drew, the words it was about to send, its
     /// end.
     Drew(u64, String),
+    /// What its prompt shows now: the words so far, as it hears them.
+    Shows(u64, String),
     Heard(u64, String),
     Gone(u64),
     /// From Codex's session number `.0`.
@@ -212,13 +214,14 @@ impl Worker {
                 return self.either(|r| r.heard_by_apple(ev, now), |l| l.heard_by_apple(again, now));
             }
             Msg::Drew(n, text) if n == self.number => return self.relay(|r| r.drew(&text, now)),
+            Msg::Shows(n, text) if n == self.number => return self.relay(|r| r.shows(&text, now)),
             Msg::Heard(n, text) if n == self.number => return self.relay(|r| r.heard_by_claude(&text, now)),
             Msg::Gone(n) if n == self.number => {
                 self.claude = None;
                 return self.relay(|r| r.gone(now));
             }
             Msg::Codex(n, said) if n == self.number => return self.codex_said(said, now),
-            Msg::Drew(..) | Msg::Heard(..) | Msg::Gone(_) | Msg::Codex(..) => {}
+            Msg::Drew(..) | Msg::Shows(..) | Msg::Heard(..) | Msg::Gone(_) | Msg::Codex(..) => {}
         }
         true
     }
@@ -304,13 +307,14 @@ impl Worker {
         let _ = self.out.send(VoiceEvent::Status(text));
     }
 
-    /// Start the agent's ear if it's wanted and isn't there: once the mic is first used, and
-    /// again a while after it stopped working.
+    /// Start the agent's ear if it's wanted and isn't there: Claude's at launch, so it hears the
+    /// first sentence too (its mic opens only with Glide's), Codex's once the mic is first used.
+    /// And again a while after it stopped working.
     fn bring_up(&mut self) {
         let due = self.tried.is_none_or(|t| t.elapsed() > AGAIN);
         let Some(language) = self.language.clone().filter(|_| due) else { return };
         match &self.with {
-            Some(Ear::Claude(with)) if self.claude.is_none() && self.relay.is_off() && self.relay.listening() && claude::LANGUAGES.contains(&language.as_str()) => {
+            Some(Ear::Claude(with)) if self.claude.is_none() && self.relay.is_off() && claude::LANGUAGES.contains(&language.as_str()) => {
                 self.tried = Some(Instant::now());
                 self.number += 1;
                 match claude::Session::start(with, &language, self.number, &self.tx) {

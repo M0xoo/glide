@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn reads_its_answers() {
-        assert_eq!(parse(r#"{"start": "Go to Gmail", "as": "go"}"#), Some(Start { said: "Go to Gmail".into(), go: true, next: None }));
+        assert_eq!(parse(r#"{"start": "Go to Basecamp", "as": "go"}"#), Some(Start { said: "Go to Basecamp".into(), go: true, next: None }));
         assert_eq!(parse("```json\n{\"start\": \"Search for flights\", \"as\": \"do\"}\n```"), Some(Start { said: "Search for flights".into(), go: false, next: None }));
         assert_eq!(parse(r#"{"start": null}"#), None);
         assert_eq!(parse(r#"{"start": ""}"#), None);

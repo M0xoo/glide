@@ -25,11 +25,42 @@ pub fn site(text: &str) -> Option<String> {
     while words.last().is_some_and(|w| TAIL.contains(w)) {
         words.pop();
     }
-    let address = words.pop().filter(|w| is_site(w))?;
+    if words.last() == Some(&"also") {
+        words.pop();
+    }
+    let last = words.pop()?;
+    let known = SITES.iter().find(|(name, _)| *name == last).map(|(_, at)| *at);
+    let address = known.or(Some(last).filter(|w| is_site(w)))?;
+    if known.is_some() && words.last() == Some(&"my") {
+        words.pop();
+    }
     let from = words.iter().position(|w| !LEAD.contains(w))?;
     let verb = words[from..].join(" ");
     ["open", "open up", "go to", "go over to", "visit", "bring up", "show me"].contains(&verb.as_str()).then(|| address.to_string())
 }
+
+/// The site `text` goes to by its name ("gmail" in "go to my Gmail"), not by an address.
+pub fn site_by_name(text: &str) -> Option<&'static str> {
+    let to = site(text)?;
+    let text = text.to_lowercase();
+    SITES.iter().find(|(name, at)| *at == to && text.split(|c: char| !(c.is_alphanumeric() || c == '.')).any(|w| w.trim_end_matches('.') == *name)).map(|(name, _)| *name)
+}
+
+/// Sites people go to by name. An installed app of that name comes first (the caller checks).
+const SITES: &[(&str, &str)] = &[
+    ("gmail", "mail.google.com"),
+    ("x", "x.com"),
+    ("twitter", "x.com"),
+    ("facebook", "facebook.com"),
+    ("instagram", "instagram.com"),
+    ("linkedin", "linkedin.com"),
+    ("youtube", "youtube.com"),
+    ("reddit", "reddit.com"),
+    ("github", "github.com"),
+    ("chatgpt", "chatgpt.com"),
+    ("wikipedia", "wikipedia.org"),
+    ("netflix", "netflix.com"),
+];
 
 /// "chess.com", "docs.google.com".
 pub fn is_site(name: &str) -> bool {
@@ -125,7 +156,7 @@ fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-const LEAD: &[&str] = &["hey", "ok", "okay", "please", "can", "could", "would", "will", "you", "just", "glide", "now", "so", "and"];
+const LEAD: &[&str] = &["then", "hey", "ok", "okay", "please", "can", "could", "would", "will", "you", "just", "glide", "now", "so", "and"];
 const VERBS: &[&str] = &["open up", "open", "launch", "start up", "start", "fire up", "bring up", "switch to", "go to the app", "show me"];
 const GO: &[&str] = &["go back to", "go to", "go over to", "switch back to", "back to", "jump to"];
 const ARTICLES: &[&str] = &["the", "my", "a", "app", "application"];
@@ -154,10 +185,10 @@ mod tests {
 
     #[test]
     fn a_web_address_said_as_one_is_a_site() {
-        for (said, to) in [("Go to chess.com.", "chess.com"), ("okay, go to gmail dot com", "gmail.com"), ("open docs.google.com please", "docs.google.com"), ("visit chess.com", "chess.com")] {
+        for (said, to) in [("Go to chess.com.", "chess.com"), ("okay, go to gmail dot com", "gmail.com"), ("open docs.google.com please", "docs.google.com"), ("visit chess.com", "chess.com"), ("go to my Gmail also", "mail.google.com"), ("Open X", "x.com"), ("then go to Facebook.", "facebook.com"), ("show me YouTube", "youtube.com")] {
             assert_eq!(site(said).as_deref(), Some(to), "{said}");
         }
-        for not in ["open notes.md", "open Chrome and go to chess.com", "go to chess", "chess.com", "go to my email on gmail.com", "open a tab with chess.com", "open main.rs", "close chess.com"] {
+        for not in ["open notes.md", "open Chrome and go to chess.com", "go to chess", "chess.com", "go to my email on gmail.com", "open a tab with chess.com", "open main.rs", "close chess.com", "go back to Gmail", "open the YouTube tab", "search for X", "open the X", "check my Gmail"] {
             assert_eq!(site(not), None, "{not}");
         }
     }

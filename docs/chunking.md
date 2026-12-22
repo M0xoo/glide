@@ -51,7 +51,15 @@ opening it any earlier put the new app over a folder half made.
 adds what comes after: where both have heard it, the main one is right more often. When words
 change after they were acted on, Glide finds its place again by the words around it.
 
-Glide then opens an installed app, or a web address said as one ("chess.com"), itself, when that's all the move is and Glide is free.
+**With Claude, the words are Claude's.** Apple's recognizers can be far off for an accent: "open
+chess.com and go to my Gmail" came out "You and us, at jess dot com and go to my Chimney", and
+"che.com" was opened for "chess.com". Claude Code's dictation, which already had the last word on what's
+sent, also draws its words in its prompt as they're said, about as soon as Apple's. Glide reads them off
+that hidden terminal (`claude.rs in_prompt`), puts back a first word clipped as its mic opened, and
+goes by them for all of the above (`relay.rs Turn::so_far`). Apple's are used where Claude has none,
+falls behind, or hears something else than the user (a video).
+
+Glide then opens an installed app, a web address said as one ("chess.com"), or a well-known site by name (Gmail, X, YouTube…), itself, when that's all the move is and Glide is free.
 Otherwise the agent gets that part: as a new request, or, while it works on something, as words
 said while it works. When the user's turn ends, the agent gets the whole request, once, with a
 note of what it already has.
@@ -126,8 +134,8 @@ How the agent is told matters: "true when these actions complete all you've been
 "write packing list for Lisbon" into a list of its own in 13 of 14 runs. As it's worded now, 1 of 12
 (3 of 12 before).
 
-**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 625
-starts right, 48 missed, 19 wrong. Of those, 17 are moves, mostly begun a word early ("go to the
+**The judge alone**, on the held-out set (1,205 questions, now also a word before the end): 634
+starts right, 38 missed, 26 wrong. Of those, 24 are moves, mostly begun a word early ("go to the
 GitHub notifications", then more), and 2 are things to do started at "…, then", right words, where
 the labels wait for the verb.
 

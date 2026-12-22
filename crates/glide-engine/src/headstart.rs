@@ -370,7 +370,9 @@ fn act_on(inner: &Arc<Inner>, ask: &crate::judge::Ask, answer: Option<crate::jud
     }
     let idle = inner.read(|s| free(s) && matches!(s.phase, Phase::Idle | Phase::Starting));
     // A move to an installed app, with Glide doing nothing else: Glide opens it itself, now.
-    let app = start.go.then(|| route::app_to_open(inner, &start.said)).flatten();
+    // Its first word can be lost as the mic opens: "chess.com", a move, is going there.
+    let named = || route::app_to_open(inner, &start.said).or_else(|| route::app_to_open(inner, &format!("go to {}", start.said)));
+    let app = start.go.then(named).flatten();
     match app {
         Some(app) if idle => open(inner, start.said, upto, ask.base, app, ms),
         app => send(inner, start.said, upto, ask.base, ms, app),
@@ -1031,25 +1033,25 @@ mod tests {
         crate::foreground::apply(inner, AgentEvent::TurnEnd { ok: true, interrupted: false, text: String::new(), duration_ms: 0 });
     }
 
-    const WHOLE: &str = "Go to Gmail and reply to Sarah saying I'm late";
+    const WHOLE: &str = "Go to Basecamp and reply to Sarah saying I'm late";
 
     #[test]
     fn the_agent_starts_on_the_first_part_once_the_next_has_begun() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail.");
+        hear(&inner, "Go to Basecamp.");
         assert!(sent(&inner, &session).is_empty(), "a full stop isn't the user going on");
-        hear(&inner, "Go to Gmail and reply to");
-        hear(&inner, "Go to Gmail and reply to Sarah and open Notes");
+        hear(&inner, "Go to Basecamp and reply to");
+        hear(&inner, "Go to Basecamp and reply to Sarah and open Notes");
         let got = sent(&inner, &session);
         assert_eq!(got.len(), 1, "one head start a turn: {got:?}");
-        assert!(got[0].contains("Go to Gmail\n") && !got[0].contains("Sarah"), "{got:?}");
+        assert!(got[0].contains("Go to Basecamp\n") && !got[0].contains("Sarah"), "{got:?}");
         assert!(inner.read(under_way));
     }
 
     #[test]
     fn the_whole_request_goes_with_the_agents_next_result() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         inner.update(|s| s.transcript.guess(WHOLE));
         turn_over(&inner);
         assert_eq!(sent(&inner, &session).len(), 1, "not as a message: it's on the first part");
@@ -1064,7 +1066,7 @@ mod tests {
     fn the_whole_request_goes_next_if_the_turn_ends_first() {
         for ends_before_the_user in [false, true] {
             let (inner, session) = listening();
-            hear(&inner, "Go to Gmail and reply to");
+            hear(&inner, "Go to Basecamp and reply to");
             inner.update(|s| s.transcript.guess(WHOLE));
             if ends_before_the_user {
                 agent_turn_ends(&inner);
@@ -1083,7 +1085,7 @@ mod tests {
     #[test]
     fn after_a_stop_continue_brings_the_rest() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         inner.update(|s| s.transcript.guess(WHOLE));
         turn_over(&inner);
         crate::engine::pause(&inner, false);
@@ -1098,7 +1100,7 @@ mod tests {
     #[test]
     fn after_a_stop_something_new_replaces_the_rest() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         inner.update(|s| s.transcript.guess(WHOLE));
         turn_over(&inner);
         crate::engine::pause(&inner, false);
@@ -1113,7 +1115,7 @@ mod tests {
     fn the_wording_around_a_head_start_neither_points_nor_keeps_going() {
         // "Do just this part", "go by these": not the user asking about what's under the pointer.
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         inner.update(|s| s.transcript.guess(WHOLE));
         turn_over(&inner);
         agent_turn_ends(&inner);
@@ -1125,7 +1127,7 @@ mod tests {
     #[test]
     fn a_stale_head_start_never_reaches_the_next_request() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         crate::foreground::end_session(&inner);
         assert!(inner.read(|s| s.head.is_none()), "the new session never saw it");
         *inner.foreground.lock().unwrap() = Some(crate::inner::Foreground { session: session.clone(), generation: 2 });
@@ -1137,13 +1139,13 @@ mod tests {
     #[test]
     fn a_request_split_at_a_pause_keeps_its_first_half() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
-        inner.update(|s| s.transcript.guess("Go to Gmail and reply to Sarah"));
+        hear(&inner, "Go to Basecamp and reply to");
+        inner.update(|s| s.transcript.guess("Go to Basecamp and reply to Sarah"));
         turn_over(&inner);
         // The turn ended on a pause; the user goes on.
         route::submit(&inner, "saying I'm late");
         let notice = inner.update(|s| s.take_notices()).expect("with the next result");
-        assert!(notice.contains("Go to Gmail and reply to Sarah") && notice.contains("saying I'm late"), "{notice}");
+        assert!(notice.contains("Go to Basecamp and reply to Sarah") && notice.contains("saying I'm late"), "{notice}");
         assert!(notice.find("reply to Sarah") < notice.find("saying I'm late"), "in the order said: {notice}");
         let _ = session;
     }
@@ -1151,15 +1153,15 @@ mod tests {
     #[test]
     fn keep_going_survives_the_hand_over() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
-        inner.update(|s| s.transcript.guess("Go to Gmail and reply to every email until it's done"));
+        hear(&inner, "Go to Basecamp and reply to");
+        inner.update(|s| s.transcript.guess("Go to Basecamp and reply to every email until it's done"));
         turn_over(&inner);
         let notice = inner.update(|s| s.take_notices()).unwrap();
         assert!(notice.contains(prompts::TO_THE_END), "{notice}");
         // Stopped before it went, then "continue".
         let (inner, session2) = (listening().0, session);
-        hear(&inner, "Go to Gmail and reply to");
-        inner.update(|s| s.transcript.guess("Go to Gmail and reply to every email until it's done"));
+        hear(&inner, "Go to Basecamp and reply to");
+        inner.update(|s| s.transcript.guess("Go to Basecamp and reply to every email until it's done"));
         turn_over(&inner);
         crate::engine::pause(&inner, false);
         route::submit(&inner, "continue");
@@ -1170,7 +1172,7 @@ mod tests {
     #[test]
     fn a_new_session_gets_the_request_as_said() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         inner.update(|s| s.transcript.guess(WHOLE));
         turn_over(&inner);
         crate::foreground::apply(&inner, AgentEvent::Exited(None));
@@ -1183,12 +1185,12 @@ mod tests {
     #[test]
     fn typed_while_the_first_part_is_on_its_way_goes_as_typed() {
         let (inner, session) = listening();
-        inner.update(|s| s.head = Some(head(3, "Go to Gmail", Started::Sending)));
+        inner.update(|s| s.head = Some(head(3, "Go to Basecamp", Started::Sending)));
         route::submit(&inner, WHOLE);
         let got = sent(&inner, &session);
         assert_eq!(got.len(), 1);
         assert!(!got[0].contains("You already have"), "{got:#?}");
-        assert!(!route::head_to_agent(&inner, "Go to Gmail", "Go to Gmail", 3), "the turn took it: the part doesn't go after");
+        assert!(!route::head_to_agent(&inner, "Go to Basecamp", "Go to Basecamp", 3), "the turn took it: the part doesn't go after");
     }
 
     #[test]
@@ -1244,10 +1246,10 @@ mod tests {
 
     #[test]
     fn what_starts_must_still_be_what_is_said() {
-        assert_eq!(after("Go to Gmail and reply to Sarah", "Go to Gmail").as_deref(), Some("and reply to Sarah"));
-        assert_eq!(after("Okay, go to Gmail, and reply", "go to gmail").as_deref(), Some("and reply"));
-        assert_eq!(after("Go to Outlook and reply", "Go to Gmail"), None);
-        assert_eq!(after("Go to Gmail", ""), None);
+        assert_eq!(after("Go to Basecamp and reply to Sarah", "Go to Basecamp").as_deref(), Some("and reply to Sarah"));
+        assert_eq!(after("Okay, go to Basecamp, and reply", "go to basecamp").as_deref(), Some("and reply"));
+        assert_eq!(after("Go to Outlook and reply", "Go to Basecamp"), None);
+        assert_eq!(after("Go to Basecamp", ""), None);
     }
 
     #[test]
@@ -1272,10 +1274,10 @@ mod tests {
     fn mid_task_the_agent_hears_it_as_said_while_it_works() {
         let (inner, session) = listening();
         inner.update(|s| s.phase = Phase::Acting);
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         let got = sent(&inner, &session);
         assert_eq!(got.len(), 1, "{got:?}");
-        assert!(got[0].starts_with("[Said while you were working] Go to Gmail") && got[0].contains("alongside what you're doing"), "{got:?}");
+        assert!(got[0].starts_with("[Said while you were working] Go to Basecamp") && got[0].contains("alongside what you're doing"), "{got:?}");
         // What the agent is reminded the user said is their words, not Glide's around them.
         let noted = inner.read(|s| s.gate.clone());
         assert!(!format!("{noted:?}").contains("still talking"), "{noted:?}");
@@ -1284,26 +1286,26 @@ mod tests {
     #[test]
     fn the_judges_words_must_still_be_heard_and_not_taken_back() {
         let (inner, session) = listening();
-        inner.update(|s| s.transcript.guess("Go to Gmail, no, Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 500);
+        inner.update(|s| s.transcript.guess("Go to Basecamp, no, Outlook and reply"));
+        decided(&inner, &crate::judge::Ask { text: "Go to Basecamp and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Basecamp".into(), go: true, next: None }), 500);
         inner.update(|s| s.transcript = Default::default());
         inner.update(|s| s.transcript.guess("Go to Outlook and reply"));
-        decided(&inner, &crate::judge::Ask { text: "Go to Gmail and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 500);
+        decided(&inner, &crate::judge::Ask { text: "Go to Basecamp and".into(), quiet: false, turn: 0, seq: u64::MAX, base: 0 }, Some(crate::judge::Start { said: "Go to Basecamp".into(), go: true, next: None }), 500);
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none()));
     }
 
     /// The first part sent and taken up: the agent is on it.
     fn head_sent(inner: &Arc<Inner>) {
-        hear(inner, "Go to Gmail and reply to");
+        hear(inner, "Go to Basecamp and reply to");
         assert!(inner.read(under_way));
         inner.update(|s| s.phase = Phase::Thinking);
     }
 
-    const TO_THE_END_SAID: &str = "Go to Gmail and reply to every unread email, keep going until it's done";
+    const TO_THE_END_SAID: &str = "Go to Basecamp and reply to every unread email, keep going until it's done";
 
     #[test]
     fn a_held_rest_is_not_drowned_in_keep_going() {
-        for reply in ["", "Finished: Gmail is open."] {
+        for reply in ["", "Finished: Basecamp is open."] {
             let (inner, session) = listening();
             head_sent(&inner);
             route::submit(&inner, TO_THE_END_SAID);
@@ -1327,7 +1329,7 @@ mod tests {
             s.to_the_end = Some(prompts::TO_THE_END_TURNS);
             s.phase = Phase::Thinking;
         });
-        assert!(!route::head_to_agent(&inner, "Go to Gmail", &prompts::head_start("Go to Gmail"), 12345));
+        assert!(!route::head_to_agent(&inner, "Go to Basecamp", &prompts::head_start("Go to Basecamp"), 12345));
         assert!(inner.read(|s| s.to_the_end.is_some()), "a refused head start cleared to_the_end");
         assert!(inner.seen_front.lock().unwrap().is_none());
     }
@@ -1506,7 +1508,7 @@ mod tests {
     fn no_judge_on_a_model_that_runs_on_this_mac() {
         let (inner, session) = listening();
         inner.settings.write().unwrap().provider = "ollama".into();
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         assert!(sent(&inner, &session).is_empty() && inner.read(|s| s.head.is_none() && s.head_asks == 0));
     }
 
@@ -1519,13 +1521,13 @@ mod tests {
     #[test]
     fn a_quiet_answer_is_not_lost_to_the_final_of_the_same_words() {
         let (inner, _session) = listening();
-        inner.update(|s| s.transcript.guess("Go to Gmail."));
+        inner.update(|s| s.transcript.guess("Go to Basecamp."));
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq, base: 0 };
         // The Final's question (newer, not quiet) is answered first: the judge goes by the full stop.
-        decided(&inner, &ask("Go to Gmail.", false, 21), Some(crate::judge::Start { said: "Go to Gmail.".into(), go: true, next: None }), 500);
+        decided(&inner, &ask("Go to Basecamp.", false, 21), Some(crate::judge::Start { said: "Go to Basecamp.".into(), go: true, next: None }), 500);
         // The quiet question (older) comes in after it.
-        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 600);
+        decided(&inner, &ask("Go to Basecamp", true, 20), Some(crate::judge::Start { said: "Go to Basecamp".into(), go: true, next: None }), 600);
         // (Alone, or in the other order, the quiet answer starts it.)
         assert!(inner.read(|s| s.head.is_some()), "the quiet answer was passed over for a refused newer one");
     }
@@ -1552,12 +1554,12 @@ mod tests {
     #[test]
     fn a_refused_newer_start_leaves_the_older_quiet_answer() {
         let (inner, _session) = listening();
-        inner.update(|s| s.transcript.guess("Go to Gmail"));
+        inner.update(|s| s.transcript.guess("Go to Basecamp"));
         let turn = inner.read(|s| s.head_turn);
         let ask = |text: &str, quiet, seq| crate::judge::Ask { text: text.into(), quiet, turn, seq, base: 0 };
         decided(&inner, &ask("Go to Figma", false, 21), Some(crate::judge::Start { said: "Go to Figma".into(), go: true, next: None }), 500);
         assert!(inner.read(|s| s.head.is_none()), "refused: not what is said");
-        decided(&inner, &ask("Go to Gmail", true, 20), Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 600);
+        decided(&inner, &ask("Go to Basecamp", true, 20), Some(crate::judge::Start { said: "Go to Basecamp".into(), go: true, next: None }), 600);
         assert!(inner.read(|s| s.head.is_some()), "the older quiet answer was passed over");
     }
 
@@ -1565,9 +1567,9 @@ mod tests {
     fn the_voice_log_says_what_started_early() {
         let (inner, _session) = listening();
         hear(&inner, "Go to");
-        hear(&inner, "Go to Gmail and reply to");
+        hear(&inner, "Go to Basecamp and reply to");
         let (did, _) = inner.read(|s| s.head_log.clone()).unwrap();
-        assert_eq!(did, "sent “Go to Gmail” to the agent (0 ms to decide)");
+        assert_eq!(did, "sent “Go to Basecamp” to the agent (0 ms to decide)");
         assert_eq!(inner.read(|s| s.head_asks), 3, "and about what came after it");
         over(&inner);
         assert!(inner.read(|s| s.head_log.is_none() && s.head_asks == 0), "each turn its own");
@@ -1661,11 +1663,11 @@ mod tests {
     #[test]
     fn a_move_the_judge_clears_goes_ahead_without_the_wait() {
         let (inner, session) = listening();
-        pause_after(&inner, "Go to my Gmail");
+        pause_after(&inner, "Go to my Basecamp");
         assert!(inner.read(held));
         let turn = inner.read(|s| s.head_turn);
-        let ask = crate::judge::Ask { text: "Go to my Gmail".into(), quiet: true, turn, seq: 99, base: 0 };
-        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to my Gmail".into(), go: true, next: None }), 500);
+        let ask = crate::judge::Ask { text: "Go to my Basecamp".into(), quiet: true, turn, seq: 99, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to my Basecamp".into(), go: true, next: None }), 500);
         assert!(inner.read(under_way));
         assert_eq!(hold(&inner), Ok(()));
         turn_over(&inner);
@@ -1677,11 +1679,11 @@ mod tests {
         let (inner, session) = listening();
         inner.update(|s| {
             s.transcript.guess("Go to");
-            s.early = (1, "Go to Gmail and reply".into());
+            s.early = (1, "Go to Basecamp and reply".into());
         });
         on_words(&inner);
         ready(&inner);
-        assert!(sent(&inner, &session)[0].contains("Go to Gmail\n"));
+        assert!(sent(&inner, &session)[0].contains("Go to Basecamp\n"));
         // Another utterance's early words are nothing to this one.
         inner.update(|s| s.early.0 = 7);
         assert_eq!(so_far(&inner), "Go to");
@@ -1714,58 +1716,58 @@ mod tests {
         inner.update(|s| s.ahead_tried.clear());
         pause_after(&inner, WHOLE);
         let all = sent(&inner, &session);
-        assert!(all.len() == 2 && all[1].contains("You already have its first part, “Go to Gmail”"), "{all:?}");
-        inner.update(|s| s.transcript.guess("Go to Gmail and reply to Sarah saying I'm late tonight"));
+        assert!(all.len() == 2 && all[1].contains("You already have its first part, “Go to Basecamp”"), "{all:?}");
+        inner.update(|s| s.transcript.guess("Go to Basecamp and reply to Sarah saying I'm late tonight"));
         let got = held_until(&inner, || turn_over(&inner)).unwrap_err();
         assert!(got.contains("tonight"), "{got}");
         let all = sent(&inner, &session);
-        assert!(all.len() == 3 && all[2].contains("“Go to Gmail” is done"), "{all:?}");
+        assert!(all.len() == 3 && all[2].contains("“Go to Basecamp” is done"), "{all:?}");
     }
 
     #[test]
     fn each_part_starts_as_soon_as_it_is_said() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and open");
+        hear(&inner, "Go to Basecamp and open");
         assert_eq!(sent(&inner, &session).len(), 1);
         // Still on the first part: the second goes with its next result, not as a correction.
-        hear(&inner, "Go to Gmail and open the first email and reply");
+        hear(&inner, "Go to Basecamp and open the first email and reply");
         let next = inner.update(|s| s.take_notices()).unwrap();
         assert!(next.contains("[They go on] open the first email\n"), "{next}");
         assert!(!next.contains("Apply it before going on"), "{next}");
         assert_eq!(sent(&inner, &session).len(), 1);
         // Done with those: the next is a message of its own.
         agent_turn_ends(&inner);
-        hear(&inner, "Go to Gmail and open the first email and reply saying yes then search");
+        hear(&inner, "Go to Basecamp and open the first email and reply saying yes then search");
         let all = sent(&inner, &session);
         assert!(all.len() == 2 && all[1].contains("reply saying yes\n"), "{all:?}");
         agent_turn_ends(&inner);
-        inner.update(|s| s.transcript.guess("Go to Gmail and open the first email and reply saying yes then search for flights"));
+        inner.update(|s| s.transcript.guess("Go to Basecamp and open the first email and reply saying yes then search for flights"));
         turn_over(&inner);
         let all = sent(&inner, &session);
-        assert!(all.len() == 3 && all[2].contains("“Go to Gmail and open the first email and reply saying yes”"), "{all:?}");
+        assert!(all.len() == 3 && all[2].contains("“Go to Basecamp and open the first email and reply saying yes”"), "{all:?}");
     }
 
     #[test]
     fn a_next_part_that_never_got_to_the_agent_isnt_said_to_be_done() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and open");
-        hear(&inner, "Go to Gmail and open the first email and reply");
+        hear(&inner, "Go to Basecamp and open");
+        hear(&inner, "Go to Basecamp and open the first email and reply");
         assert!(inner.read(|s| s.rest.is_some()));
         inner.update(|s| s.phase = Phase::Idle);
-        inner.update(|s| s.transcript.guess("Go to Gmail and open the first email and reply saying yes"));
+        inner.update(|s| s.transcript.guess("Go to Basecamp and open the first email and reply saying yes"));
         turn_over(&inner);
         let last = sent(&inner, &session).pop().unwrap();
-        assert!(last.contains("“Go to Gmail”") && !last.contains("part, “Go to Gmail and open"), "{last}");
+        assert!(last.contains("“Go to Basecamp”") && !last.contains("part, “Go to Basecamp and open"), "{last}");
     }
 
     #[test]
     fn a_late_answer_about_a_part_already_started_starts_nothing() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and open");
+        hear(&inner, "Go to Basecamp and open");
         let turn = inner.read(|s| s.head_turn);
-        inner.update(|s| s.transcript.guess("Go to Gmail and go to Gmail and open"));
-        let ask = crate::judge::Ask { text: "Go to Gmail and open".into(), quiet: false, turn, seq: u64::MAX, base: 0 };
-        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to Gmail".into(), go: true, next: None }), 500);
+        inner.update(|s| s.transcript.guess("Go to Basecamp and go to Basecamp and open"));
+        let ask = crate::judge::Ask { text: "Go to Basecamp and open".into(), quiet: false, turn, seq: u64::MAX, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "Go to Basecamp".into(), go: true, next: None }), 500);
         ready(&inner);
         assert!(sent(&inner, &session).len() == 1 && inner.read(|s| s.rest.is_none()));
     }
@@ -1895,14 +1897,14 @@ mod tests {
     #[test]
     fn two_parts_that_never_got_there_are_not_said_to_be_done() {
         let (inner, session) = listening();
-        hear(&inner, "Go to Gmail and open");
-        hear(&inner, "Go to Gmail and open the first email and reply");
-        hear(&inner, "Go to Gmail and open the first email and reply saying yes and search");
+        hear(&inner, "Go to Basecamp and open");
+        hear(&inner, "Go to Basecamp and open the first email and reply");
+        hear(&inner, "Go to Basecamp and open the first email and reply saying yes and search");
         crate::engine::pause(&inner, true);
-        inner.update(|s| s.transcript.guess("Go to Gmail and open the first email and reply saying yes and search for flights"));
+        inner.update(|s| s.transcript.guess("Go to Basecamp and open the first email and reply saying yes and search for flights"));
         turn_over(&inner);
         let last = sent(&inner, &session).pop().unwrap();
-        assert!(last.contains("first part, “Go to Gmail”"), "{last}");
+        assert!(last.contains("first part, “Go to Basecamp”"), "{last}");
     }
 
     #[test]
@@ -1960,9 +1962,9 @@ mod tests {
     #[test]
     fn words_that_changed_after_they_were_acted_on_dont_stop_the_next_part() {
         let (inner, session) = listening();
-        hear(&inner, "Open calendar and Delta Gmail and reply");
-        inner.update(|s| s.head = Some(head(7, "Open calendar and Delta Gmail", Started::Sent)));
-        hear(&inner, "Open Calendar and go to Gmail then make a folder called Trips then open");
+        hear(&inner, "Open calendar and Delta Basecamp and reply");
+        inner.update(|s| s.head = Some(head(7, "Open calendar and Delta Basecamp", Started::Sent)));
+        hear(&inner, "Open Calendar and go to Basecamp then make a folder called Trips then open");
         // The agent is on the part before: with its next result.
         let next = inner.read(|s| s.rest.as_ref().map(|r| r.message.clone())).unwrap_or_default();
         assert!(next.contains("make a folder called Trips"), "{next:?} {:?}", sent(&inner, &session));
@@ -2343,13 +2345,24 @@ mod tests {
     }
 
     #[test]
+    fn a_site_whose_open_was_lost_still_opens() {
+        let (inner, session, desk) = listening_with_apps();
+        inner.update(|s| s.transcript.guess("chess.com. Then start"));
+        decided(&inner, &asked(&inner, "chess.com. Then start"), Some(crate::judge::Start { said: "chess.com".into(), go: true, next: None }), 0);
+        ready(&inner);
+        assert!(inner.read(|s| matches!(&s.head, Some(Head { what: Started::Opened(at), .. }) if at == "chess.com")), "{:?}", inner.read(|s| s.head.clone()));
+        assert!(sent(&inner, &session).is_empty());
+        drop(desk);
+    }
+
+    #[test]
     fn a_move_after_an_okay_is_asked_for_once() {
         let (inner, session) = listening();
-        pause_after(&inner, "Okay so go to my Gmail");
+        pause_after(&inner, "Okay so go to my Basecamp");
         assert!(inner.read(held));
         let turn = inner.read(|s| s.head_turn);
-        let ask = crate::judge::Ask { text: "Okay so go to my Gmail".into(), quiet: true, turn, seq: u64::MAX, base: 0 };
-        decided(&inner, &ask, Some(crate::judge::Start { said: "go to my Gmail".into(), go: true, next: None }), 500);
+        let ask = crate::judge::Ask { text: "Okay so go to my Basecamp".into(), quiet: true, turn, seq: u64::MAX, base: 0 };
+        decided(&inner, &ask, Some(crate::judge::Start { said: "go to my Basecamp".into(), go: true, next: None }), 500);
         ready(&inner);
         turn_over(&inner);
         agent_turn_ends(&inner);
@@ -2543,7 +2556,7 @@ mod tests {
         let (inner, session, _desk) = listening_with_apps();
         // The last request's whole still waits for the agent's next result, and they go on to another.
         inner.update(|s| {
-            s.rest = Some(crate::state::Rest { said: "Go to Gmail and reply to Sarah".into(), message: "REPLY TO SARAH".into(), had: None, opens: None, older: None });
+            s.rest = Some(crate::state::Rest { said: "Go to Basecamp and reply to Sarah".into(), message: "REPLY TO SARAH".into(), had: None, opens: None, older: None });
             (s.phase, s.head) = (Phase::Acting, Some(head(5, "Make a folder called Trips", Started::Sent)));
             s.transcript.guess("Make a folder called Trips then open Xcode and");
         });
@@ -2604,5 +2617,53 @@ mod tests {
         route::send_rest_afresh(&inner);
         let got = sent(&inner, &session);
         assert!(got.iter().any(|m| m.contains("Sarah")), "the reply to Sarah is gone: {got:#?}");
+    }
+
+    #[test]
+    fn a_name_on_screen_is_not_the_site() {
+        let (inner, _session, _desk) = listening_with_apps();
+        // A "GitHub" tab or channel in front of them: what "go to GitHub" means, as for an app's name.
+        inner.update(|s| s.screen_words = ["GitHub".to_string()].into_iter().collect());
+        assert_eq!(route::app_to_open(&inner, "Go to GitHub"), None);
+    }
+
+    #[test]
+    fn the_installed_app_in_front_is_not_its_site() {
+        struct Chat;
+        impl glide_desktop::Desktop for Chat {
+            fn permissions(&self) -> glide_core::Permissions {
+                Default::default()
+            }
+            fn request_permissions(&self) {}
+            fn observe(&self, _: &glide_desktop::ObserveOptions) -> Result<glide_desktop::Observation, glide_desktop::DesktopError> {
+                Err(glide_desktop::DesktopError::Failed("no".into()))
+            }
+            fn screenshot(&self, _: u32) -> Result<glide_desktop::Screenshot, glide_desktop::DesktopError> {
+                Err(glide_desktop::DesktopError::Failed("no".into()))
+            }
+            fn element_frame(&self, _: glide_desktop::ElementId) -> Option<glide_core::Rect> {
+                None
+            }
+            fn perform(&self, _: &glide_desktop::Action) -> Result<String, glide_desktop::DesktopError> {
+                Ok("ok".into())
+            }
+            fn pointer(&self) -> glide_core::Point {
+                Default::default()
+            }
+            fn screen(&self) -> glide_core::Rect {
+                Default::default()
+            }
+            fn watch_user(&self, _: Box<dyn Fn(glide_desktop::UserSignal) + Send + Sync>) -> Result<(), glide_desktop::DesktopError> {
+                Ok(())
+            }
+            fn app_names(&self) -> Vec<String> {
+                vec!["ChatGPT".into()]
+            }
+        }
+        let inner = Inner::new(Arc::new(Chat), Default::default(), std::env::temp_dir());
+        assert_eq!(route::app_to_open(&inner, "Go to ChatGPT").as_deref(), Some("ChatGPT"));
+        // Its name is on screen (a menu, a Dock label): still not the web site.
+        inner.update(|s| s.screen_words = ["ChatGPT".to_string()].into_iter().collect());
+        assert_ne!(route::app_to_open(&inner, "Go to ChatGPT").as_deref(), Some("chatgpt.com"));
     }
 }

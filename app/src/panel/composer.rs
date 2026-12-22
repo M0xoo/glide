@@ -1,5 +1,6 @@
 //! The input: always one line, so the panel never grows. Long text scrolls sideways under the
-//! caret; pasted line breaks become spaces. Return sends.
+//! caret; pasted line breaks become spaces. Return sends. While a question is open and nothing is
+//! typed, the arrows, numbers and Return answer it (`super::question`).
 
 use super::{controls, wave, Panel};
 use crate::theme::{self, font};
@@ -24,7 +25,7 @@ pub fn view(s: &Panel) -> El {
         .single_line()
         .on_edit(|s: &mut Panel| &mut s.draft)
         .on_submit(submit);
-    col().key("composer-box").grow(1.0).shrink().py(4.0).no_window_drag().on_layout(|_: &mut Panel, r: [f32; 4]| crate::drag::set_input_rect(r))
+    col().key("composer-box").on_key_preview(super::question::on_key).grow(1.0).shrink().py(4.0).no_window_drag().on_layout(|_: &mut Panel, r: [f32; 4]| crate::drag::set_input_rect(r))
     .child(field)
     // Over the field, which keeps the caret: typing goes on as ever.
     .children(s.shows_wave().then(|| {

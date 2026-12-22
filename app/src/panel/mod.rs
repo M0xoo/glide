@@ -29,13 +29,51 @@ pub struct Panel {
     pub picking: bool,
     /// The watch whose tip is open (a click on its chip's time).
     pub watch_tip: Option<u64>,
+    /// The open question, as the keyboard answers it.
+    pub asking: Option<question::Asking>,
     /// The user's voice, as the line draws it.
     pub wave: wave::Wave,
 }
 
+/// What a new snapshot means for the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Keys {
+    Leave,
+    /// A question opened: the panel takes the keyboard, so it can be answered at once.
+    Take,
+    /// It's answered: the keyboard goes back to the app that had it.
+    GiveBack,
+}
+
+/// Typed this recently (ms), the user is mid-sentence in another app: a question leaves the
+/// keyboard there (⌥Space brings it over).
+const TYPING_MS: u64 = 1_500;
+
 impl Panel {
     pub fn new(engine: Option<Engine>) -> Self {
-        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false, watch_tip: None, wave: Default::default() }
+        Self { engine, snap: Snapshot::default(), draft: TextEdit::new(""), frame: None, focused: false, picking: false, watch_tip: None, wave: Default::default(), asking: None }
+    }
+
+    /// Show the engine's new snapshot; the caller moves the keyboard as it says.
+    pub fn show(&mut self, snap: Snapshot) -> Keys {
+        let v = &snap.voice;
+        self.wave.hear(v.level, v.is_listening() && (v.speaking || !v.text.is_empty()));
+        self.snap = snap;
+        let before = self.asking.as_ref().map(|a| a.id);
+        let Some(r) = &self.snap.review else {
+            let took = self.asking.take().is_some_and(|a| a.took_keys);
+            return if took && self.focused && self.draft.text.is_empty() { Keys::GiveBack } else { Keys::Leave };
+        };
+        if before == Some(r.id) {
+            return Keys::Leave;
+        }
+        let mut asking = question::Asking::new(r, std::time::Instant::now());
+        let typing = self.engine.as_ref().is_some_and(|e| e.typed_within(TYPING_MS));
+        let take = question::wants_keys(r) && !self.focused && !self.picking && !typing;
+        // One question right after another: still to give back.
+        asking.took_keys = take || (self.focused && self.asking.as_ref().is_some_and(|a| a.took_keys));
+        self.asking = Some(asking);
+        if take { Keys::Take } else { Keys::Leave }
     }
 
     /// Run `f` against the engine if there is one.
@@ -61,13 +99,6 @@ impl Panel {
     pub fn shows_wave(&self) -> bool {
         let v = &self.snap.voice;
         v.is_listening() && (v.speaking || !v.text.is_empty()) && self.draft.text.is_empty()
-    }
-
-    /// What the engine published.
-    pub fn show(&mut self, snap: Snapshot) {
-        let v = &snap.voice;
-        self.wave.hear(v.level, v.is_listening() && (v.speaking || !v.text.is_empty()));
-        self.snap = snap;
     }
 
     fn is_paused(&self) -> bool {
@@ -138,7 +169,7 @@ fn card(s: &Panel, below: bool) -> Option<El> {
         return Some(training::view(t, below));
     }
     match (&s.snap.review, &s.snap.reply) {
-        (Some(r), _) => Some(question::view(r, below)),
+        (Some(r), _) => Some(question::view(s, r, below)),
         (None, Some(r)) => Some(reply::view(r, below)),
         (None, None) => None,
     }

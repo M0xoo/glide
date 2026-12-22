@@ -188,6 +188,7 @@ Signing`, and set its type to *Code Signing*. You can also use your own identity
 | **"this", "here"** | With nothing picked, Glide takes what's under your pointer. |
 | **"Point at it"** | When words won't do ("which photo?"), Glide asks you to point: the picker opens with its question. Drag or click to answer, or just say it. |
 | **Return** | Send what you typed. |
+| **When Glide asks** | **Return** takes the highlighted answer; the arrow keys or **1**–**4** pick another. Or just type or say yours. |
 | **Talk** | The mic is on by default: just speak. Turn it off with the panel's mic button, there whatever Glide is doing, or from the menu bar. |
 | **Hold right ⌥** | Push to talk, when the mic is off. |
 | **Move the mouse or type** | Take control; Glide pauses. Press **Continue** (or say "continue") to hand it back, or **Done** (or say "never mind", "I'm done with this task") to drop the task and start on something else. |

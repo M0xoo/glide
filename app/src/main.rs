@@ -106,6 +106,16 @@ fn ready_to_type(p: &OverlayHandle<Panel>) {
     p.after_presented(|_, _, tx| tx.focus("composer", false));
 }
 
+/// The panel gives up the keyboard and stays on screen. Hiding resigns the keyboard; showing
+/// again doesn't take it back. Shown again only once the hide has happened: requests in one turn
+/// are merged, so a show right after the hide cancels it and the panel keeps the keys (Glide's
+/// typing went into it).
+fn let_go(p: &OverlayHandle<Panel>) {
+    p.hide();
+    let again = p.clone();
+    p.after_hidden(move |_, _| again.show());
+}
+
 fn toggle_panel(_: &mut Hub, _: &mut Tx) {
     show_panel();
 }
@@ -163,15 +173,8 @@ fn main() {
         if let Some((engine, slot)) = engine {
             let _ = slot.set((panel.clone(), stages.clone()));
             picker::install(engine.clone(), stages.clone(), picking_changed);
-            // Hiding resigns the keyboard; showing again doesn't take it back. Shown again only
-            // once the hide has happened: requests in one turn are merged, so a show right after
-            // the hide cancels it and the panel keeps the keys (Glide's typing went into it).
             let p = panel.clone();
-            engine.on_release_keys(move || {
-                p.hide();
-                let again = p.clone();
-                p.after_hidden(move |_, _| again.show());
-            });
+            engine.on_release_keys(move || let_go(&p));
             engine.start();
             stages.fit(&rune::displays());
             ready_to_type(&panel);
@@ -202,7 +205,15 @@ fn start_engine() -> Option<(Engine, Arc<OnceLock<Handles>>)> {
         stages.show(&snap.stage, paused, snap.panel);
         // The agent asked the user to point: picking opens with its question.
         picker::asked(snap.review.as_ref().filter(|r| r.kind == glide_core::ReviewKind::Point).map(|r| (r.id, r.prompt.clone())));
-        panel.update(move |s, _| s.show(snap));
+        panel.update(move |s, _| {
+            let keys = s.show(snap);
+            let Some(p) = PANEL.get() else { return };
+            match keys {
+                panel::Keys::Take => ready_to_type(p),
+                panel::Keys::GiveBack => let_go(p),
+                panel::Keys::Leave => {}
+            }
+        });
     });
     match engine {
         Ok(e) => Some((e, slot)),
